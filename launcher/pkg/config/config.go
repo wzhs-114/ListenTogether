@@ -2,8 +2,12 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 type AppConfig struct {
@@ -18,13 +22,14 @@ type AppConfig struct {
 	BackWords     string `json:"backWords"`
 
 	// Netease
-	NeteaseCookie string `json:"neteaseCookie"`
+	NeteaseCookie  string `json:"neteaseCookie"`
 	NeteaseQuality string `json:"neteaseQuality"`
-	NeteaseEnabled bool `json:"neteaseEnabled"`
+	NeteaseEnabled bool   `json:"neteaseEnabled"`
+	NeteaseAPIPort string `json:"neteaseApiPort"`
 
 	// Bilibili
-	BiliCookie string `json:"biliCookie"`
-	BilibiliEnabled bool `json:"bilibiliEnabled"`
+	BiliCookie      string `json:"biliCookie"`
+	BilibiliEnabled bool   `json:"bilibiliEnabled"`
 
 	// Queue Settings
 	QueueMaxSize      int `json:"queueMaxSize"`
@@ -35,8 +40,8 @@ type AppConfig struct {
 	MaxPlaylistImportSize int `json:"maxPlaylistImportSize"`
 
 	// Chat Settings
-	ChatMaxHistorySize int `json:"chatMaxHistorySize"`
-	ChatMinIntervalMs  int `json:"chatMinIntervalMs"`
+	ChatMaxHistorySize   int `json:"chatMaxHistorySize"`
+	ChatMinIntervalMs    int `json:"chatMinIntervalMs"`
 	ChatMaxMessageLength int `json:"chatMaxMessageLength"`
 
 	// Cache Settings
@@ -49,7 +54,8 @@ type AppConfig struct {
 	AuthBlockDuration    int  `json:"authBlockDuration"`
 
 	// Launcher Settings
-	AutoStart  bool   `json:"autoStart"`
+	AutoStart   bool `json:"autoStart"`
+	OpenOnStart bool `json:"openOnStart"`
 }
 
 func GetBaseDir() string {
@@ -65,43 +71,105 @@ func GetConfigPath() string {
 	return filepath.Join(GetBaseDir(), "launcher_config.json")
 }
 
-func LoadConfig() *AppConfig {
-	path := GetConfigPath()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return &AppConfig{
-			ServerIP:      "0.0.0.0",
-			ServerPort:    "8080",
-			BaseURL:       "http://localhost:8080",
-			AdminPassword: "",
-			AuthorName:    "ThorNex",
-			BackWords:     "THORNEX",
-			NeteaseQuality: "exhigh",
-			NeteaseEnabled: true,
-			BilibiliEnabled: true,
-			QueueMaxSize:      1000,
-			QueueHistorySize:  50,
-			QueueMaxUserSongs: 100,
-			MaxPlaylistImportSize: 100,
-			ChatMaxHistorySize: 1000,
-			ChatMinIntervalMs:  1000,
-			ChatMaxMessageLength: 200,
-			CacheMaxSize: "1GB",
-			AuthRateLimitEnabled: true,
-			AuthMaxAttempts:      5,
-			AuthWindowSeconds:    60,
-			AuthBlockDuration:    300,
-			AutoStart:     false,
-		}
+func Defaults() *AppConfig {
+	return &AppConfig{
+		ServerIP:              "0.0.0.0",
+		ServerPort:            "8080",
+		BaseURL:               "http://localhost:8080",
+		AdminPassword:         "",
+		AuthorName:            "ThorNex",
+		BackWords:             "THORNEX",
+		NeteaseQuality:        "exhigh",
+		NeteaseEnabled:        true,
+		NeteaseAPIPort:        "3000",
+		BilibiliEnabled:       true,
+		QueueMaxSize:          1000,
+		QueueHistorySize:      50,
+		QueueMaxUserSongs:     100,
+		MaxPlaylistImportSize: 100,
+		ChatMaxHistorySize:    1000,
+		ChatMinIntervalMs:     1000,
+		ChatMaxMessageLength:  200,
+		CacheMaxSize:          "1GB",
+		AuthRateLimitEnabled:  true,
+		AuthMaxAttempts:       5,
+		AuthWindowSeconds:     60,
+		AuthBlockDuration:     300,
+		AutoStart:             false,
+		OpenOnStart:           true,
 	}
-	var cfg AppConfig
-	json.Unmarshal(data, &cfg)
-	return &cfg
 }
 
-func (c *AppConfig) Save() error {
-	path := GetConfigPath()
-	os.MkdirAll(filepath.Dir(path), 0755)
-	data, _ := json.MarshalIndent(c, "", "  ")
-	return os.WriteFile(path, data, 0644)
+func Read(path string) (*AppConfig, error) {
+	cfg := Defaults()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return cfg, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("无法读取配置文件")
+	}
+	if json.Unmarshal(data, cfg) != nil {
+		return nil, fmt.Errorf("配置文件损坏，请从 launcher_config.json.bak 恢复")
+	}
+	return cfg, nil
+}
+func LoadConfig() *AppConfig {
+	cfg, err := Read(GetConfigPath())
+	if err != nil {
+		return Defaults()
+	}
+	return cfg
+}
+func (c *AppConfig) Validate() error {
+	for _, p := range []string{c.ServerPort, c.NeteaseAPIPort} {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("端口必须是 1–65535 的整数")
+		}
+	}
+	if c.ServerPort == c.NeteaseAPIPort {
+		return fmt.Errorf("听歌页面与网易云接口需要使用不同端口")
+	}
+	if net.ParseIP(c.ServerIP) == nil {
+		return fmt.Errorf("监听地址需要填写有效 IP，例如 0.0.0.0")
+	}
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return fmt.Errorf("访问地址需要是完整的 http 或 https 地址")
+	}
+	return nil
+}
+func (c *AppConfig) Save() error { return c.SaveTo(GetConfigPath()) }
+
+// SaveTo preserves the last valid config; a malformed original is never overwritten.
+func (c *AppConfig) SaveTo(path string) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("无法创建配置目录")
+	}
+	old, err := os.ReadFile(path)
+	if err == nil {
+		if !json.Valid(old) {
+			return fmt.Errorf("原配置损坏，已保留原文件，请先恢复备份")
+		}
+		if err = os.WriteFile(path+".bak", old, 0600); err != nil {
+			return fmt.Errorf("无法备份配置，未保存修改")
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("无法读取原配置，未保存修改")
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
+		return fmt.Errorf("无法写入临时配置")
+	}
+	if err = os.Rename(path+".tmp", path); err != nil {
+		return fmt.Errorf("无法替换配置文件")
+	}
+	return nil
 }

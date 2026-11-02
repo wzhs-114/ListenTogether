@@ -1,117 +1,84 @@
 <script setup>
-import { ref, onMounted, reactive, computed } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenBrowser } from './wailsjs/go/main/App';
-import { EventsOn } from './wailsjs/runtime';
+import { ref, onMounted, onUnmounted, reactive, computed } from 'vue';
+import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, GetShareAddresses } from './wailsjs/go/main/App';
+import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
 
-const config = reactive({
-  serverIp: '0.0.0.0',
-  serverPort: '8080',
-  baseUrl: 'http://localhost:8080',
-  adminPassword: '',
-  authorName: 'ThorNex',
-  backWords: 'THORNEX',
-  neteaseCookie: '',
-  neteaseQuality: 'exhigh',
-  neteaseEnabled: true,
-  biliCookie: '',
-  bilibiliEnabled: true,
-  queueMaxSize: 1000,
-  queueHistorySize: 50,
-  queueMaxUserSongs: 100,
-  maxPlaylistImportSize: 100,
-  chatMaxHistorySize: 1000,
-  chatMinIntervalMs: 1000,
-  chatMaxMessageLength: 200,
-  cacheMaxSize: '1GB',
-  authRateLimitEnabled: true,
-  authMaxAttempts: 5,
-  authWindowSeconds: 60,
-  authBlockDuration: 300
+const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
+const logs=ref([]), logContainer=ref(null), activeTab=ref('basic');
+const serviceStatuses=reactive({NETEASE_API:false,JAVA_SERVER:false,API_READY:false,JAVA_READY:false});
+const isRunning=computed(()=>serviceStatuses.JAVA_SERVER);
+const isJavaReady=computed(()=>serviceStatuses.JAVA_READY);
+const isApiReady=computed(()=>serviceStatuses.API_READY);
+const busy=ref(''), notice=ref(''), error=ref(''), fatal=ref(false), shareAddresses=ref([]);
+const account=ref(null), restartRequired=ref(false), showCookie=ref(false);
+const qrVisible=ref(false), qrImage=ref(''), qrMessage=ref(''), qrExpired=ref(false);
+let statusTimer, qrTimer, qrGeneration=0, disposeLogs, mounted=true, pollingStatus=false;
+const systemUrl=computed(()=>`http://${config.serverIp==='0.0.0.0'||config.serverIp==='::'?'127.0.0.1':config.serverIp.includes(':')?`[${config.serverIp}]`:config.serverIp}:${config.serverPort}`);
+const accountText=computed(()=>account.value?.loggedIn?`已登录 · ${account.value.nickname}`:account.value?'登录已失效，请重新扫码':config.neteaseCookie?'已保存登录凭证，可检查状态':'尚未登录网易云');
+function report(e){ error.value=String(e?.message||e||'操作失败，请重试'); }
+async function refreshStatus(){
+ if(pollingStatus)return;pollingStatus=true;
+ try{Object.assign(serviceStatuses,await GetServiceStatuses());}catch(e){report(e);}finally{pollingStatus=false;}
+}
+async function refreshAddresses(){shareAddresses.value=await GetShareAddresses();}
+async function run(label,fn){if(busy.value||fatal.value)return;busy.value=label;error.value='';notice.value='';try{await fn();}catch(e){report(e);}finally{busy.value='';await refreshStatus();}}
+onMounted(async()=>{
+ disposeLogs=EventsOn('log',msg=>{
+  logs.value.push({id:Date.now()+Math.random(),time:new Date().toLocaleTimeString(),text:msg});
+  if(logs.value.length>500)logs.value.shift();
+  setTimeout(()=>{if(logContainer.value)logContainer.value.scrollTop=logContainer.value.scrollHeight;},20);
+ });
+ try{Object.assign(config,await LoadConfig());await refreshAddresses();await refreshStatus();}catch(e){fatal.value=true;report(e);}
+ statusTimer=setInterval(()=>{if(!busy.value)refreshStatus();},2000);
 });
-
-const isRunning = ref(false);
-const logs = ref([]);
-const logContainer = ref(null);
-const activeTab = ref('basic');
-const serviceStatuses = reactive({
-  NETEASE_API: false,
-  JAVA_SERVER: false
+onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();});
+async function save(){await SaveConfig(JSON.parse(JSON.stringify(config)));await refreshAddresses();}
+const saveOnly=()=>run('保存配置',async()=>{await save();notice.value='配置已保存，上一份配置已自动备份。';if(isRunning.value)restartRequired.value=true;});
+const toggleServices=()=>run(isRunning.value?'正在停止':'正在启动',async()=>{
+ if(isRunning.value){await StopServices();restartRequired.value=false;}
+ else{await save();await StartServices();restartRequired.value=false;notice.value='一起听已就绪，可以打开页面。';}
 });
-
-const isJavaReady = ref(false);
-const isApiReady = ref(false);
-
-const systemUrl = computed(() => {
-  const host = config.serverIp === '0.0.0.0' ? '127.0.0.1' : config.serverIp;
-  return `http://${host}:${config.serverPort}`;
-});
-
-onMounted(async () => {
-  const cfg = await LoadConfig();
-  if (cfg) Object.assign(config, cfg);
-  
-  // 轮询服务状态
-  setInterval(async () => {
-    if (isRunning.value) {
-      const statuses = await GetServiceStatuses();
-      Object.assign(serviceStatuses, statuses);
-    } else {
-      serviceStatuses.NETEASE_API = false;
-      serviceStatuses.JAVA_SERVER = false;
-    }
-  }, 2000);
-
-  EventsOn("log", (msg) => {
-    logs.value.push({
-      id: Date.now() + Math.random(),
-      time: new Date().toLocaleTimeString(),
-      text: msg
-    });
-
-    if (msg.includes("Started MusicPartyApplication")) {
-      isJavaReady.value = true;
-    }
-    if (msg.includes("server started") || msg.includes("NETEASE_API") && msg.includes("exited") === false) {
-      isApiReady.value = true;
-    }
-
-    if (logs.value.length > 1000) logs.value.shift();
-    scrollToBottom();
-  });
-});
-
-const scrollToBottom = () => {
-  setTimeout(() => {
-    if (logContainer.value) {
-      logContainer.value.scrollTop = logContainer.value.scrollHeight;
-    }
-  }, 50);
-};
-
-const toggleServices = async () => {
-  if (isRunning.value) {
-    await StopServices();
-    isRunning.value = false;
-    isJavaReady.value = false;
-    isApiReady.value = false;
-  } else {
-    await SaveConfig(JSON.parse(JSON.stringify(config)));
-    isRunning.value = true;
-    isJavaReady.value = false;
-    isApiReady.value = false;
-    logs.value = [];
-    await StartServices();
+const stopAll=()=>run('正在停止',async()=>{await StopServices();restartRequired.value=false;notice.value='后台服务已停止。';});
+const applyRestart=()=>run('正在应用并重启',async()=>{await save();await StopServices();await StartServices();restartRequired.value=false;notice.value='新配置已应用。';});
+const openWeb=()=>run('打开页面',()=>OpenPlayer());
+const copyLogs=()=>run('复制日志',async()=>{await ClipboardSetText(logs.value.map(l=>`[${l.time}] ${l.text}`).join('\n'));notice.value='日志已复制（登录凭证已隐藏）。';});
+const copyAddress=(address)=>run('复制地址',async()=>{await ClipboardSetText(address);notice.value='地址已复制；对方还需要房间密码。';});
+const checkAccount=()=>run('正在检查登录',async()=>{await save();account.value=await CheckNeteaseAccount();notice.value=account.value.loggedIn?'账号有效。':'尚未登录或凭证已失效，请扫码登录。';});
+async function beginLogin(){
+ if(busy.value||fatal.value)return;
+ qrVisible.value=true;qrImage.value='';qrExpired.value=false;qrMessage.value='正在准备登录二维码…';
+ const generation=++qrGeneration;clearTimeout(qrTimer);
+ await run('准备扫码登录',async()=>{
+  await save();const qr=await BeginNeteaseLogin();
+  if(generation!==qrGeneration||!mounted)return;
+  qrImage.value=qr.image;qrMessage.value='打开手机网易云音乐，扫一扫并确认登录';
+  qrTimer=setTimeout(()=>pollQR(generation),2500);
+ });
+ if(error.value){qrMessage.value=error.value;qrExpired.value=true;}
+}
+async function pollQR(generation){
+ if(!mounted||generation!==qrGeneration||!qrVisible.value)return;
+ try{
+  const state=await PollNeteaseLogin();
+  if(!mounted||generation!==qrGeneration)return;
+  qrMessage.value=state.message;
+  if(state.code===803){
+   // Reload only after Go has successfully persisted the new cookie.
+   Object.assign(config,await LoadConfig());account.value=null;qrImage.value='';
+   restartRequired.value=!!serviceStatuses.JAVA_SERVER;
+   notice.value=restartRequired.value?'登录凭证已保存，点击“应用并重启”生效。':'登录凭证已保存，点击“启动一起听”即可。';
+   try{account.value=await CheckNeteaseAccount();}catch{notice.value+=' 账号状态暂未能验证。';}
+   await refreshStatus();return;
   }
-};
-
-const copyLogs = () => {
-  const text = logs.value.map(l => `[${l.time}] ${l.text}`).join('\n');
-  navigator.clipboard.writeText(text);
-};
-
-const openWeb = () => {
-  OpenBrowser(systemUrl.value);
-};
+  if(state.code===800){qrExpired.value=true;qrImage.value='';return;}
+  qrTimer=setTimeout(()=>pollQR(generation),2500);
+ }catch(e){if(generation===qrGeneration){qrMessage.value=String(e?.message||e);qrExpired.value=true;qrImage.value='';}}
+}
+async function closeLogin(){
+ if(busy.value)return;
+ qrGeneration++;clearTimeout(qrTimer);qrVisible.value=false;
+ try{await CancelNeteaseLogin();}catch(e){report(e);}
+}
 </script>
 
 <template>
@@ -119,13 +86,13 @@ const openWeb = () => {
     <!-- 头部 -->
     <div class="flex justify-between items-end border-b-2 border-medical-900 pb-4">
       <div>
-        <h1 class="text-3xl font-black tracking-tighter">MusicParty</h1>
-        <p class="text-[10px] font-mono text-medical-400 mt-1 uppercase tracking-widest">> 启动器</p>
+        <h1 class="text-3xl font-black tracking-tighter">MusicParty <span class="text-accent">一起听整合版</span></h1>
+        <p class="text-[10px] font-mono text-medical-400 mt-1 uppercase tracking-widest">> 扫码登录 · 一键一起听</p>
       </div>
       <div class="flex items-center gap-6">
         <div v-if="isJavaReady" class="animate-in fade-in zoom-in duration-300">
-           <button @click="openWeb" class="px-6 py-2 bg-accent text-white font-black text-xs chamfer-br shadow-lg hover:bg-black transition-all flex items-center gap-2">
-             <span>打开网页</span>
+           <button :disabled="!!busy || restartRequired" @click="openWeb" class="px-6 py-2 bg-accent text-white font-black text-xs chamfer-br shadow-lg hover:bg-black transition-all flex items-center gap-2">
+             <span>打开听歌页面</span>
            </button>
         </div>
         <div v-else class="flex flex-col items-end">
@@ -136,6 +103,12 @@ const openWeb = () => {
       </div>
     </div>
 
+    <div v-if="error" role="alert" class="p-3 bg-red-50 border border-red-200 text-red-700 text-sm">{{ error }}</div>
+    <div v-if="notice" role="status" class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{{ notice }}</div>
+    <div v-if="restartRequired" class="flex justify-between items-center p-3 bg-amber-50 border border-amber-200 text-xs gap-4">
+      <span>配置已保存，需要重启一起听服务后生效。正在听歌的朋友会暂时断开。</span>
+      <button :disabled="!!busy" @click="applyRestart" class="px-4 py-2 bg-medical-900 text-white font-bold shrink-0">应用并重启</button>
+    </div>
     <!-- 主体内容 -->
     <div class="flex-1 min-h-0 flex gap-6">
       <!-- 左侧：设置 -->
@@ -153,9 +126,25 @@ const openWeb = () => {
           </button>
         </div>
 
-        <div class="flex-1 overflow-y-auto pr-2 space-y-4 custom-scroll">
+        <fieldset :disabled="!!busy || fatal || qrVisible" class="flex-1 min-h-0 overflow-y-auto pr-2 space-y-4 custom-scroll">
           <!-- 基础设置 -->
           <div v-if="activeTab === 'basic'" class="space-y-4">
+            <div class="bg-white p-4 border border-medical-200 space-y-3">
+              <div class="text-xs font-black">① 登录网易云音乐</div>
+              <p class="text-xs text-medical-500">{{ accountText }}</p>
+              <div class="flex gap-2">
+                <button @click="beginLogin" class="flex-1 py-2 bg-accent text-white text-sm font-bold">{{ config.neteaseCookie ? '重新扫码 / 换账号' : '扫码登录' }}</button>
+                <button @click="checkAccount" class="px-3 py-2 border border-medical-200 text-xs">检查状态</button>
+              </div>
+              <p class="text-[11px] text-medical-400">扫码确认后自动保存，无需打开开发者工具或复制 Cookie。</p>
+            </div>
+            <div class="bg-white p-4 border border-medical-200 space-y-3">
+              <div class="text-xs font-black">② 启动后邀请朋友</div>
+              <button :disabled="!isJavaReady || restartRequired" @click="openWeb" class="w-full py-2 bg-medical-900 text-white text-xs">打开听歌页面</button>
+              <p class="text-[11px] text-medical-500">本机：{{ systemUrl }}</p>
+              <button v-for="address in shareAddresses" :key="address" :disabled="!isJavaReady || restartRequired" @click="copyAddress(address)" class="w-full text-left text-[11px] p-2 bg-medical-50 break-all">复制 {{ address }}</button>
+              <p class="text-[11px] text-medical-400">局域网地址用于同一网络。异地朋友需要可访问的公网或穿透地址，可在下方填写；房间密码在听歌页面设置。</p>
+            </div>
             <div class="bg-white p-4 border border-medical-200 shadow-sm space-y-4">
               <div class="space-y-1">
                 <label class="text-[10px] font-bold text-medical-500 uppercase">监听地址</label>
@@ -173,7 +162,7 @@ const openWeb = () => {
               </div>
               <div class="space-y-1">
                 <label class="text-[10px] font-bold text-medical-500 uppercase">管理员控制台密码</label>
-                <input v-model="config.adminPassword" type="text" placeholder="留空则默认为 admin123" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-sm outline-none focus:border-medical-900" />
+                <input v-model="config.adminPassword" type="password" autocomplete="new-password" placeholder="请设置管理员密码" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-sm outline-none focus:border-medical-900" />
               </div>
             </div>
             <div class="bg-white p-4 border border-medical-200 shadow-sm space-y-4">
@@ -196,8 +185,10 @@ const openWeb = () => {
                 <input type="checkbox" v-model="config.neteaseEnabled" class="w-4 h-4 accent-medical-900" />
               </div>
               <div class="space-y-4" :class="!config.neteaseEnabled ? 'opacity-40 grayscale pointer-events-none' : ''">
-                <div class="space-y-1">
-                  <label class="text-[10px] font-bold text-medical-500 uppercase">账号 Cookie</label>
+                <button @click="beginLogin" class="w-full py-2 bg-accent text-white font-bold text-sm">扫码登录网易云</button>
+                <label class="flex gap-2 items-center text-xs"><input type="checkbox" v-model="showCookie" />显示手动 Cookie 输入</label>
+                <div v-if="showCookie" class="space-y-1">
+                  <label class="text-[10px] font-bold text-medical-500 uppercase">账号 Cookie（仅保存在本机）</label>
                   <textarea v-model="config.neteaseCookie" placeholder="用于获取高清音质和私人歌单" rows="3" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-[10px] font-mono outline-none focus:border-medical-900 resize-none"></textarea>
                 </div>
                 <div class="space-y-1">
@@ -219,13 +210,19 @@ const openWeb = () => {
               </div>
               <div class="space-y-1" :class="!config.bilibiliEnabled ? 'opacity-40 grayscale pointer-events-none' : ''">
                 <label class="text-[10px] font-bold text-medical-500 uppercase">Cookie</label>
-                <input v-model="config.biliCookie" placeholder="浏览器完整Cookie串(含SESSDATA)" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-[10px] font-mono outline-none focus:border-medical-900" />
+                <input v-model="config.biliCookie" type="password" placeholder="浏览器完整Cookie串(含SESSDATA)" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-[10px] font-mono outline-none focus:border-medical-900" />
               </div>
             </div>
           </div>
 
           <!-- 高级设置 -->
           <div v-if="activeTab === 'advanced'" class="space-y-4">
+            <div class="bg-white p-4 border border-medical-200 space-y-3 text-xs">
+              <label class="flex items-center gap-2"><input type="checkbox" v-model="config.openOnStart" />服务就绪后自动打开听歌页面</label>
+              <label class="flex items-center gap-2"><input type="checkbox" v-model="config.autoStart" />打开启动器时自动启动服务</label>
+              <label class="block">网易云接口端口<input v-model="config.neteaseApiPort" class="w-full mt-1 border p-2" /></label>
+              <p class="text-medical-400">修改接口端口前请先停止所有服务。</p>
+            </div>
             <div class="bg-white p-4 border border-medical-200 shadow-sm space-y-3">
               <h3 class="text-[10px] font-black border-b border-medical-100 pb-1 mb-2">播放队列控制</h3>
               <div class="grid grid-cols-2 gap-3">
@@ -278,15 +275,20 @@ const openWeb = () => {
               </div>
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <!-- 操作按钮 -->
-        <button 
+        <div class="flex gap-2 text-xs">
+          <button :disabled="!!busy || fatal || qrVisible" @click="saveOnly" class="flex-1 p-2 border border-medical-300 bg-white">保存配置</button>
+          <button v-if="serviceStatuses.NETEASE_API && !isRunning" :disabled="!!busy || qrVisible" @click="stopAll" class="flex-1 p-2 border border-medical-300 bg-white">停止后台服务</button>
+        </div>
+        <button
+          :disabled="!!busy || fatal || qrVisible"
           @click="toggleServices"
           :class="isRunning ? 'bg-red-600 hover:bg-red-700 shadow-red-100' : 'bg-medical-900 hover:bg-black shadow-medical-200'"
-          class="w-full py-4 text-white font-black text-xl transition-all chamfer-br active:scale-95 shadow-lg"
+          class="w-full py-3 text-white font-black text-xl transition-all chamfer-br active:scale-95 shadow-lg"
         >
-          {{ isRunning ? '停止运行' : '启动系统' }}
+          {{ busy || (isRunning ? '停止一起听' : '启动一起听') }}
         </button>
       </div>
 
@@ -294,7 +296,7 @@ const openWeb = () => {
       <div class="flex-1 flex flex-col bg-medical-900 chamfer-br p-4 overflow-hidden border-2 border-medical-900 shadow-inner relative">
         <div class="flex justify-between items-center mb-2 border-b border-white/10 pb-2">
           <div class="flex items-center gap-4">
-            <span class="text-[10px] font-mono text-white/40 uppercase tracking-widest">系统执行日志</span>
+            <span class="text-[10px] font-mono text-white/40 uppercase tracking-widest">运行状态与日志</span>
             <button @click="copyLogs" class="text-[10px] font-bold text-accent hover:underline decoration-accent-500 underline-offset-4">复制日志</button>
           </div>
           <div class="flex gap-4">
@@ -322,6 +324,20 @@ const openWeb = () => {
       </div>
     </div>
 
+    <div v-if="qrVisible" class="fixed inset-0 z-50 bg-medical-900/50 flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+      <div class="bg-white p-7 w-full max-w-sm shadow-xl border border-medical-200 text-center space-y-4">
+        <h2 id="qr-title" class="text-xl font-black">扫码登录网易云</h2>
+        <p class="text-xs text-medical-500">使用手机网易云音乐扫码，确认你要使用的账号。</p>
+        <img v-if="qrImage" :src="qrImage" alt="网易云登录二维码" class="w-60 h-60 mx-auto" />
+        <div v-else class="min-h-24 flex items-center justify-center text-medical-400">{{ qrExpired ? '请重新获取二维码' : busy ? '正在准备…' : '✓' }}</div>
+        <p role="status" class="text-sm font-bold break-words">{{ qrMessage }}</p>
+        <p class="text-xs text-medical-400">登录凭证只保存到本机配置。会员歌曲及音质取决于该账号权益。</p>
+        <div class="flex gap-3">
+          <button v-if="qrExpired" :disabled="!!busy" @click="beginLogin" class="flex-1 p-2 bg-accent text-white font-bold">刷新二维码</button>
+          <button :disabled="!!busy" @click="closeLogin" class="flex-1 p-2 border border-medical-300">{{ qrImage ? '取消' : '关闭' }}</button>
+        </div>
+      </div>
+    </div>
     <!-- 状态栏 -->
     <div class="flex justify-between items-center px-4 py-2 bg-white border border-medical-200 text-[10px] font-mono shadow-sm">
       <div class="flex gap-6">
@@ -341,13 +357,16 @@ const openWeb = () => {
       <div class="flex items-center gap-4 text-medical-400">
         <span>架构: X64</span>
         <span>平台: Windows</span>
-        <span class="text-medical-900 font-bold">MusicParty启动器</span>
+        <span class="text-medical-900 font-bold">一起听整合版</span>
       </div>
     </div>
   </div>
 </template>
 
 <style>
+button:disabled { opacity: .45; cursor: not-allowed; }
+input, textarea { user-select: text; }
+
 .terminal-scroll::-webkit-scrollbar, .custom-scroll::-webkit-scrollbar {
   width: 4px;
 }

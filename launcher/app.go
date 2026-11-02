@@ -4,49 +4,209 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"io/fs"
 	"launcher/pkg/config"
+	"launcher/pkg/login"
 	"launcher/pkg/process"
+	"net"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-
-	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"strings"
+	"sync"
+	"time"
 )
 
 //go:embed all:bin
 var embeddedBin embed.FS
 
 type App struct {
-	ctx     context.Context
-	cfg     *config.AppConfig
-	manager *process.ServiceManager
+	ctx            context.Context
+	mu             sync.Mutex
+	cfg            *config.AppConfig
+	configErr      error
+	manager        *process.ServiceManager
+	assetsReady    chan struct{}
+	assetErr       error
+	apiReady       bool
+	javaReady      bool
+	qrKey          string
+	configPath     string
+	newLoginClient func(string) *login.Client
+	playerURL      string
+	secretsMu      sync.RWMutex
+	secrets        []string
 }
 
 func NewApp() *App {
-	return &App{
-		cfg: config.LoadConfig(),
+	cfg, err := config.Read(config.GetConfigPath())
+	if cfg == nil {
+		cfg = config.Defaults()
 	}
+	a := &App{cfg: cfg, configErr: err, assetsReady: make(chan struct{}), configPath: config.GetConfigPath(), newLoginClient: login.New}
+	a.setSecrets()
+	return a
 }
-
-func (a *App) LoadConfig() *config.AppConfig {
-	a.cfg = config.LoadConfig()
-	return a.cfg
+func (a *App) LoadConfig() (*config.AppConfig, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.configErr != nil {
+		return nil, a.configErr
+	}
+	c := *a.cfg
+	return &c, nil
 }
-
-func (a *App) SaveConfig(newConfig config.AppConfig) error {
-	a.cfg = &newConfig
-	return a.cfg.Save()
+func (a *App) SaveConfig(c config.AppConfig) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.configErr != nil {
+		return a.configErr
+	}
+	if a.manager != nil && a.manager.GetStatuses()["NETEASE_API"] && c.NeteaseAPIPort != a.cfg.NeteaseAPIPort {
+		return fmt.Errorf("请先停止服务，再修改接口端口")
+	}
+	if err := c.SaveTo(a.configPath); err != nil {
+		return err
+	}
+	a.cfg = &c
+	a.setSecrets()
+	return nil
 }
-
+func (a *App) setSecrets() {
+	a.secretsMu.Lock()
+	defer a.secretsMu.Unlock()
+	a.secrets = []string{a.cfg.NeteaseCookie, a.cfg.BiliCookie, a.cfg.AdminPassword}
+}
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	// 在后台运行提取，防止阻塞 UI 启动
-	go a.extractAssets()
+	go func() {
+		a.extractAssets()
+		if a.configErr != nil {
+			a.logToTerminal("[ERROR] " + a.configErr.Error())
+			return
+		}
+		a.mu.Lock()
+		autoStart := a.cfg.AutoStart
+		a.mu.Unlock()
+		if autoStart {
+			if err := a.StartServices(); err != nil {
+				a.logToTerminal("[ERROR] " + err.Error())
+			}
+		}
+	}()
 }
-
+func (a *App) redactLog(msg string) string {
+	lower := strings.ToLower(msg)
+	for _, word := range []string{"cookie", "music_u", "sessdata", "authorization", "admin-password", "admin_password"} {
+		if strings.Contains(lower, word) {
+			msg = "[SYSTEM] 已隐藏包含登录凭证的日志"
+			break
+		}
+	}
+	a.secretsMu.RLock()
+	for _, s := range a.secrets {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, "[已隐藏]")
+		}
+	}
+	a.secretsMu.RUnlock()
+	return msg
+}
+func (a *App) logToTerminal(msg string) {
+	msg = a.redactLog(msg)
+	if a.ctx != nil {
+		wails_runtime.EventsEmit(a.ctx, "log", msg)
+	}
+}
+func (a *App) waitAssets() error {
+	if a.configErr != nil {
+		return a.configErr
+	}
+	select {
+	case <-a.assetsReady:
+		return a.assetErr
+	case <-time.After(90 * time.Second):
+		return fmt.Errorf("配套组件仍在准备，请稍后重试")
+	}
+}
+func checkPort(host, port string) error {
+	l, err := net.Listen("tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return fmt.Errorf("端口 %s 无法使用，请关闭占用它的程序或修改端口", port)
+	}
+	return l.Close()
+}
+func (a *App) ensureManager() {
+	if a.manager != nil {
+		return
+	}
+	m := process.NewServiceManager()
+	a.manager = m
+	go func() {
+		for msg := range m.LogChannel {
+			a.logToTerminal(msg)
+		}
+	}()
+}
+func waitHTTP(m *process.ServiceManager, name, url string, timeout time.Duration) error {
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
+	defer client.CloseIdleConnections()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if !m.GetStatuses()[name] {
+			return fmt.Errorf("%s 启动失败，请查看日志", name)
+		}
+		r, err := client.Get(url)
+		if err == nil {
+			r.Body.Close()
+			if r.StatusCode == 200 {
+				return nil
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("%s 启动超时，请查看日志后重试", name)
+}
+func (a *App) ensureAPI() error {
+	if err := a.waitAssets(); err != nil {
+		return err
+	}
+	if err := a.cfg.Validate(); err != nil {
+		return err
+	}
+	a.ensureManager()
+	if a.manager.GetStatuses()["NETEASE_API"] && a.apiReady {
+		return nil
+	}
+	if err := checkPort("127.0.0.1", a.cfg.NeteaseAPIPort); err != nil {
+		return err
+	}
+	exe := filepath.Join(a.getBinDir(), "netease-api.exe")
+	if err := a.manager.StartProcess("NETEASE_API", exe, config.GetBaseDir(), []string{"HOST=127.0.0.1", "PORT=" + a.cfg.NeteaseAPIPort}); err != nil {
+		return err
+	}
+	if err := waitHTTP(a.manager, "NETEASE_API", "http://127.0.0.1:"+a.cfg.NeteaseAPIPort+"/", 35*time.Second); err != nil {
+		a.stopLocked()
+		return err
+	}
+	a.apiReady = true
+	return nil
+}
+func (a *App) GetServiceStatuses() map[string]bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := map[string]bool{"NETEASE_API": false, "JAVA_SERVER": false}
+	if a.manager != nil {
+		s = a.manager.GetStatuses()
+	}
+	s["API_READY"] = s["NETEASE_API"] && a.apiReady
+	s["JAVA_READY"] = s["JAVA_SERVER"] && a.javaReady
+	return s
+}
+func (a *App) getBinDir() string { return filepath.Join(config.GetBaseDir(), "bin") }
 func (a *App) extractAssets() {
+	defer close(a.assetsReady)
 	baseDir := config.GetBaseDir()
 
 	a.logToTerminal("[SYSTEM] Preparing environment assets...")
@@ -70,9 +230,9 @@ func (a *App) extractAssets() {
 			return err
 		}
 
-		// 只有不存在或大小不一致时才写入
+		// 保留现有组件，仅补齐缺失文件
 		info, err := os.Stat(dest)
-		if err == nil && info.Size() == int64(len(data)) {
+		if err == nil && info.Size() > 0 {
 			return nil
 		}
 
@@ -86,91 +246,50 @@ func (a *App) extractAssets() {
 	})
 
 	if err != nil {
-		a.logToTerminal(fmt.Sprintf("[ERROR] Asset extraction failed: %v", err))
+		a.assetErr = fmt.Errorf("配套组件准备失败，请检查目录是否可写")
+		a.logToTerminal("[ERROR] 配套组件准备失败")
 	} else {
 		a.logToTerminal("[SYSTEM] Environment ready.")
 	}
 }
 
-func (a *App) logToTerminal(msg string) {
-	if a.ctx != nil {
-		wails_runtime.EventsEmit(a.ctx, "log", msg)
-	} else {
-		fmt.Println(msg)
+func (a *App) StartServices() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.manager != nil && a.manager.GetStatuses()["JAVA_SERVER"] {
+		return nil
 	}
-}
-
-func (a *App) GetServiceStatuses() map[string]bool {
-	if a.manager == nil {
-		return map[string]bool{
-			"NETEASE_API": false,
-			"JAVA_SERVER": false,
-		}
+	a.javaReady = false
+	a.playerURL = ""
+	if strings.TrimSpace(a.cfg.AdminPassword) == "" {
+		return fmt.Errorf("请先设置管理员密码，再启动一起听")
 	}
-	return a.manager.GetStatuses()
-}
-
-func (a *App) OpenBrowser(url string) {
-	var err error
-	switch runtime.GOOS {
-	case "linux":
-		err = exec.Command("xdg-open", url).Start()
-	case "windows":
-		err = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	case "darwin":
-		err = exec.Command("open", url).Start()
-	default:
-		err = fmt.Errorf("unsupported platform")
+	if err := a.ensureAPI(); err != nil {
+		return err
 	}
-	if err != nil {
-		fmt.Printf("Error opening browser: %v\n", err)
+	if err := checkPort(a.cfg.ServerIP, a.cfg.ServerPort); err != nil {
+		return err
 	}
-}
-
-func (a *App) StartServices() {
-	if a.manager != nil {
-		a.StopServices()
-	}
-	
-	a.manager = process.NewServiceManager()
-
-	go func() {
-		for logMsg := range a.manager.LogChannel {
-			wails_runtime.EventsEmit(a.ctx, "log", logMsg)
-		}
-	}()
-
 	binDir := a.getBinDir()
-
-	// 1. 启动 Netease API
-	apiExe := filepath.Join(binDir, "netease-api.exe")
-	if runtime.GOOS != "windows" {
-		apiExe = filepath.Join(binDir, "netease-api")
-	}
-	a.manager.StartProcess("NETEASE_API", apiExe, "-p", "3000")
-
-	// 2. 启动 Java 后端
 	javaExe := filepath.Join(binDir, "jre", "bin", "java.exe")
-	if _, err := os.Stat(javaExe); err != nil {
-		javaExe = "java"
-	}
-	
 	jarPath := filepath.Join(binDir, "server.jar")
-	os.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, p := range []string{javaExe, jarPath, filepath.Join(binDir, "ffmpeg.exe")} {
+		if _, err := os.Stat(p); err != nil {
+			return fmt.Errorf("配套组件不完整，请重新解压整合包")
+		}
+	}
+	env := []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"), "NETEASE_COOKIE=" + a.cfg.NeteaseCookie, "BILIBILI_COOKIE=" + a.cfg.BiliCookie, "ADMIN_PASSWORD=" + a.cfg.AdminPassword}
 
 	args := []string{
 		"-jar", jarPath,
 		fmt.Sprintf("--server.address=%s", a.cfg.ServerIP),
 		fmt.Sprintf("--server.port=%s", a.cfg.ServerPort),
 		fmt.Sprintf("--app.music-api.base-url=%s", a.cfg.BaseURL),
-		fmt.Sprintf("--app.music-api.admin-password=%s", a.cfg.AdminPassword),
 		fmt.Sprintf("--app.music-api.author-name=%s", a.cfg.AuthorName),
 		fmt.Sprintf("--app.music-api.back-words=%s", a.cfg.BackWords),
-		fmt.Sprintf("--app.music-api.netease.base-url=http://127.0.0.1:3000"),
-		fmt.Sprintf("--app.music-api.netease.cookie=%s", a.cfg.NeteaseCookie),
+		fmt.Sprintf("--app.music-api.netease.base-url=http://127.0.0.1:%s", a.cfg.NeteaseAPIPort),
 		fmt.Sprintf("--app.music-api.netease.quality=%s", a.cfg.NeteaseQuality),
 		fmt.Sprintf("--app.music-api.netease.enabled=%v", a.cfg.NeteaseEnabled),
-		fmt.Sprintf("--app.music-api.bilibili.cookie=%s", a.cfg.BiliCookie),
 		fmt.Sprintf("--app.music-api.bilibili.enabled=%v", a.cfg.BilibiliEnabled),
 		fmt.Sprintf("--app.music-api.queue.max-size=%d", a.cfg.QueueMaxSize),
 		fmt.Sprintf("--app.music-api.queue.history-size=%d", a.cfg.QueueHistorySize),
@@ -185,23 +304,128 @@ func (a *App) StartServices() {
 		fmt.Sprintf("--app.music-api.auth.rate-limit.window-seconds=%d", a.cfg.AuthWindowSeconds),
 		fmt.Sprintf("--app.music-api.auth.rate-limit.block-duration-seconds=%d", a.cfg.AuthBlockDuration),
 		"--logging.level.root=INFO",
-		"--logging.level.org.thornex.musicparty=DEBUG",
+		"--logging.level.org.thornex.musicparty=INFO",
 	}
-
-	a.manager.StartProcess("JAVA_SERVER", javaExe, args...)
+	if err := a.manager.StartProcess("JAVA_SERVER", javaExe, config.GetBaseDir(), env, args...); err != nil {
+		return err
+	}
+	if err := waitHTTP(a.manager, "JAVA_SERVER", a.localURL(), 50*time.Second); err != nil {
+		a.stopLocked()
+		return err
+	}
+	a.javaReady = true
+	a.playerURL = a.localURL()
+	a.logToTerminal("[SYSTEM] 听歌页面已就绪")
+	if a.cfg.OpenOnStart && a.ctx != nil {
+		wails_runtime.BrowserOpenURL(a.ctx, a.localURL())
+	}
+	return nil
 }
-
-func (a *App) getBinDir() string {
-	return filepath.Join(config.GetBaseDir(), "bin")
+func (a *App) localURL() string {
+	if a.javaReady && a.playerURL != "" {
+		return a.playerURL
+	}
+	host := a.cfg.ServerIP
+	if host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, a.cfg.ServerPort)
 }
-
-func (a *App) StopServices() {
+func (a *App) OpenPlayer() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.manager == nil || !a.manager.GetStatuses()["JAVA_SERVER"] || !a.javaReady {
+		return fmt.Errorf("请先启动一起听服务")
+	}
+	if a.ctx != nil {
+		wails_runtime.BrowserOpenURL(a.ctx, a.localURL())
+	}
+	return nil
+}
+func (a *App) stopLocked() {
 	if a.manager != nil {
 		a.manager.StopAll()
+		a.manager = nil
 	}
+	a.apiReady = false
+	a.javaReady = false
+	a.playerURL = ""
+	a.qrKey = ""
 }
-
-func (a *App) beforeClose(ctx context.Context) (prevent bool) {
-	a.StopServices()
-	return false
+func (a *App) StopServices()                        { a.mu.Lock(); defer a.mu.Unlock(); a.stopLocked() }
+func (a *App) beforeClose(ctx context.Context) bool { a.StopServices(); return false }
+func (a *App) BeginNeteaseLogin() (login.QR, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.qrKey = ""
+	if err := a.ensureAPI(); err != nil {
+		return login.QR{}, err
+	}
+	qr, err := a.newLoginClient(a.cfg.NeteaseAPIPort).Create(context.Background())
+	if err == nil {
+		a.qrKey = qr.Key
+	}
+	return qr, err
+}
+func (a *App) CancelNeteaseLogin() { a.mu.Lock(); a.qrKey = ""; a.mu.Unlock() }
+func (a *App) PollNeteaseLogin() (login.Check, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.qrKey == "" {
+		return login.Check{}, fmt.Errorf("登录已取消，请重新获取二维码")
+	}
+	r, err := a.newLoginClient(a.cfg.NeteaseAPIPort).Check(context.Background(), a.qrKey)
+	if err != nil {
+		return r, err
+	}
+	if r.Code == 800 {
+		a.qrKey = ""
+	}
+	if r.Code == 803 {
+		c := *a.cfg
+		c.NeteaseCookie = r.Cookie
+		c.NeteaseEnabled = true
+		if err = c.SaveTo(a.configPath); err != nil {
+			return login.Check{}, err
+		}
+		a.cfg = &c
+		a.setSecrets()
+		a.qrKey = ""
+		a.logToTerminal("[SYSTEM] 网易云扫码登录完成，账号配置已保存")
+	}
+	return r, nil
+}
+func (a *App) CheckNeteaseAccount() (login.Account, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cfg.NeteaseCookie == "" {
+		return login.Account{}, nil
+	}
+	if err := a.ensureAPI(); err != nil {
+		return login.Account{}, err
+	}
+	return a.newLoginClient(a.cfg.NeteaseAPIPort).Account(context.Background(), a.cfg.NeteaseCookie)
+}
+func (a *App) GetShareAddresses() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	result := []string{}
+	if u := a.cfg.BaseURL; u != "" && !strings.Contains(u, "localhost") && !strings.Contains(u, "127.0.0.1") {
+		result = append(result, u)
+	}
+	if a.cfg.ServerIP == "127.0.0.1" || a.cfg.ServerIP == "::1" {
+		return result
+	}
+	addrs, _ := net.InterfaceAddrs()
+	for _, addr := range addrs {
+		n, ok := addr.(*net.IPNet)
+		if !ok || n.IP.IsLoopback() || n.IP.To4() == nil || !n.IP.IsPrivate() {
+			continue
+		}
+		if a.cfg.ServerIP != "0.0.0.0" && a.cfg.ServerIP != n.IP.String() {
+			continue
+		}
+		result = append(result, "http://"+net.JoinHostPort(n.IP.String(), a.cfg.ServerPort))
+	}
+	return result
 }

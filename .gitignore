@@ -49,3 +49,20 @@ build/
 /.snow/
 # git worktree 工作区
 /.worktrees/
+
+# Integrated launcher: dependencies and private runtime data
+/.tools/
+/delivery/
+/launcher/bin/
+/launcher/build/
+/launcher/frontend/node_modules/
+/launcher/frontend/dist/
+/launcher/frontend/src/wailsjs/runtime/
+/launcher/frontend/src/wailsjs/go/models.ts
+/launcher_config.json
+/launcher_config.json.bak
+/launcher_config.json.tmp
+/launcher/launcher_config.json*
+/bin/
+
+/launcher/frontend/package.json.md5

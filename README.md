@@ -1,3 +1,5 @@
+> 本分支增加了 Windows 扫码登录与一键启动整合功能，使用和构建说明见 [README-INTEGRATED.md](README-INTEGRATED.md)。
+
 #  Music Party 
 > 一个高颜值的实时在线听歌Web应用。
 >
