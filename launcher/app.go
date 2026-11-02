@@ -7,7 +7,9 @@ import (
 	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"io/fs"
 	"launcher/pkg/config"
+	"launcher/pkg/gateway"
 	"launcher/pkg/login"
+	"launcher/pkg/personal"
 	"launcher/pkg/process"
 	"launcher/pkg/tunnel"
 	"net"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +42,18 @@ type App struct {
 	playerURL      string
 	secretsMu      sync.RWMutex
 	secrets        []string
+
+	// Local companion page. The loopback gateway serves the trusted JAR UI and
+	// proxies one explicitly chosen room; the personal account stays local.
+	playbackCookie  atomic.Pointer[string]
+	personalPath    string
+	portsPath       string
+	portBook        *gateway.PortBook
+	gateway         *gateway.Gateway
+	personalAccount *personal.Store
+	gatewayMode     string
+	newGateway      func(gateway.Options) (*gateway.Gateway, error)
+	loadAssets      func(string) (*gateway.Assets, error)
 }
 
 func NewApp() *App {
@@ -48,6 +63,11 @@ func NewApp() *App {
 	}
 	a := &App{cfg: cfg, configErr: err, assetsReady: make(chan struct{}), configPath: config.GetConfigPath(), newLoginClient: login.New}
 	a.setSecrets()
+	a.setPlaybackCookie(cfg.NeteaseCookie)
+	a.personalPath = filepath.Join(config.GetBaseDir(), "personal_account.json")
+	a.portsPath = filepath.Join(config.GetBaseDir(), "localweb_ports.json")
+	a.newGateway = gateway.Start
+	a.loadAssets = gateway.LoadJar
 	a.remote = tunnel.New(a.logToTerminal)
 	return a
 }
@@ -74,7 +94,18 @@ func (a *App) SaveConfig(c config.AppConfig) error {
 	}
 	a.cfg = &c
 	a.setSecrets()
+	a.setPlaybackCookie(c.NeteaseCookie)
 	return nil
+}
+func (a *App) setPlaybackCookie(cookie string) {
+	value := cookie
+	a.playbackCookie.Store(&value)
+}
+func (a *App) getPlaybackCookie() string {
+	if value := a.playbackCookie.Load(); value != nil {
+		return *value
+	}
+	return ""
 }
 func (a *App) setSecrets() {
 	a.secretsMu.Lock()
@@ -333,7 +364,11 @@ func (a *App) StartServices() error {
 	a.playerURL = a.localURL()
 	a.logToTerminal("[SYSTEM] 听歌页面已就绪")
 	if a.cfg.OpenOnStart && a.ctx != nil {
-		wails_runtime.BrowserOpenURL(a.ctx, a.localURL())
+		// Open the trusted loopback page, never the raw Java page: only the
+		// gateway can attach the host's own personal account.
+		if err := a.openLocalWebLocked(a.localRoomTarget(), "local"); err != nil {
+			a.logToTerminal("[ERROR] " + err.Error())
+		}
 	}
 	return nil
 }
@@ -347,19 +382,36 @@ func (a *App) localURL() string {
 	}
 	return "http://" + net.JoinHostPort(host, a.cfg.ServerPort)
 }
+
+// OpenPlayer opens the trusted loopback page for the host's own room. Services
+// start first (unchanged behavior), then the local gateway is opened so the
+// host's page uses the same personal account without exposing the Netease API.
 func (a *App) OpenPlayer() error {
 	a.mu.Lock()
+	ready := a.manager != nil && a.manager.GetStatuses()["JAVA_SERVER"] && a.javaReady
+	a.mu.Unlock()
+	if !ready {
+		if err := a.StartServices(); err != nil {
+			return err
+		}
+		a.mu.Lock()
+		alreadyOpened := a.gateway != nil
+		a.mu.Unlock()
+		if alreadyOpened {
+			// StartServices already opened the local page (OpenOnStart).
+			return nil
+		}
+	}
+	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.manager == nil || !a.manager.GetStatuses()["JAVA_SERVER"] || !a.javaReady {
-		return fmt.Errorf("请先启动一起听服务")
+	if !a.javaReady {
+		return fmt.Errorf("一起听服务仍在启动，请稍后重试")
 	}
-	if a.ctx != nil {
-		wails_runtime.BrowserOpenURL(a.ctx, a.localURL())
-	}
-	return nil
+	return a.openLocalWebLocked(a.localRoomTarget(), "local")
 }
 func (a *App) stopLocked() {
 	a.remote.Stop()
+	a.stopGatewayLocked()
 	if a.manager != nil {
 		a.manager.StopAll()
 		a.manager = nil
@@ -407,6 +459,7 @@ func (a *App) PollNeteaseLogin() (login.Check, error) {
 		}
 		a.cfg = &c
 		a.setSecrets()
+		a.setPlaybackCookie(r.Cookie)
 		a.qrKey = ""
 		a.logToTerminal("[SYSTEM] 网易云扫码登录完成，账号配置已保存")
 	}

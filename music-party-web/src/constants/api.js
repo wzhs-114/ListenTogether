@@ -4,6 +4,7 @@ export const WS_DEST = {
     CHAT_SEND: '/app/chat',
     CHAT_HISTORY_FETCH: '/app/chat/history/fetch',
     PLAYER_NEXT: '/app/control/next',
+    PLAYER_PREVIOUS: '/app/control/previous',
     PLAYER_PAUSE: '/app/control/toggle-pause',
     PLAYER_SHUFFLE: '/app/control/toggle-shuffle',
     PLAYER_LIKE: '/app/control/like',

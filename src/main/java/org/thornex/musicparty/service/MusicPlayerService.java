@@ -85,11 +85,20 @@ public class MusicPlayerService {
     // 保证 seek 的"校验 + 更新锚点"与异步换歌的"应用新歌"不会交错。
     private final Object playbackLock = new Object();
 
+    // 独立导航时间线：最近 50 次成功开始播放（重复歌曲保留），仅内存、不持久化，
+    // 与 queueManager 的去重播放历史完全无关。cursor 指向当前正在播放的条目；
+    // cursor=-1 表示当前播放不在时间线内（例如 DJ 语音段）。
+    private static final int NAVIGATION_HISTORY_LIMIT = 50;
+    private final List<NavigationEntry> navigationHistory = new ArrayList<>();
+    private int navigationCursor = -1;
+
     // 投票切歌状态
     private final AtomicBoolean isVoteSkipEnabled = new AtomicBoolean(false);
     private final AtomicReference<Double> voteSkipThreshold = new AtomicReference<>(0.5);
     private final AtomicReference<Integer> voteSkipWaitTime = new AtomicReference<>(15);
-    private final Set<String> skipVotes = ConcurrentHashMap.newKeySet();
+    private final Set<String> skipVotes = ConcurrentHashMap.newKeySet();       // 下一首票
+    private final Set<String> previousVotes = ConcurrentHashMap.newKeySet();   // 上一首票（独立）
+    private final AtomicReference<String> navigationVoteDirection = new AtomicReference<>(null);
 
     private final Map<String, Object> likeLock = new HashMap<>();
     private Set<String> currentLikedUserIds;
@@ -108,6 +117,9 @@ public class MusicPlayerService {
 
     // 当前播放段是否为 DJ 语音（语音段播完不进历史记录）
     private final AtomicBoolean currentIsVoice = new AtomicBoolean(false);
+
+    /** 导航时间线条目：只保存重播所需元数据，播放直链在回放时重新解析。 */
+    private record NavigationEntry(Music music, String enqueuerToken, String enqueuerName, boolean fmDj) {}
 
     public MusicPlayerService(List<IMusicApiService> apiServices, UserService userService,
                               LocalCacheService localCacheService,
@@ -208,8 +220,9 @@ public class MusicPlayerService {
                         finishedMusic.coverUrl()
                 ));
             }
-            // 历史记录 / 下一首调度都在锁外执行，避免把队列锁带进播放锁
-            playNextInQueue();
+            // 历史记录 / 下一首调度都在锁外执行，避免把队列锁带进播放锁。
+            // 若用户回退过，自然结束优先回到前进时间线，再继续原队列。
+            playNextAfterCurrent();
             return;
         }
 
@@ -270,9 +283,12 @@ public class MusicPlayerService {
             log.warn("Bilibili download failed for {}, attempting html5 direct-play rescue.", nextItem.music().name());
         }
 
-        // 增加版本号，这表示"开始一次新的播放尝试"
-        long currentVersion = playHeadVersion.incrementAndGet();
-        isLoading.set(true);
+        // 增加版本号，这表示"开始一次新的播放尝试"；与导航 apply 的版本校验共用同一把锁
+        long currentVersion;
+        synchronized (playbackLock) {
+            currentVersion = playHeadVersion.incrementAndGet();
+            isLoading.set(true);
+        }
         broadcastFullPlayerState();
         isPaused.set(false);
 
@@ -319,8 +335,11 @@ public class MusicPlayerService {
 
     /** 从私人FM/DJ 内容提供器取下一段并播放（托管 / 填充空白共用） */
     private void playFmDjNext() {
-        long version = playHeadVersion.incrementAndGet();
-        isLoading.set(true);
+        long version;
+        synchronized (playbackLock) {
+            version = playHeadVersion.incrementAndGet();
+            isLoading.set(true);
+        }
         broadcastFullPlayerState();
         privateDjService.nextSegment()
                 .timeout(Duration.ofSeconds(15))
@@ -336,8 +355,11 @@ public class MusicPlayerService {
     private void playFmMarkerNext(MusicQueueItem marker) {
         // 选中即移除（pollNext），这里立刻补回，保证"私人FM"在播放期间也常驻队列可见
         syncFmMarker();
-        long version = playHeadVersion.incrementAndGet();
-        isLoading.set(true);
+        long version;
+        synchronized (playbackLock) {
+            version = playHeadVersion.incrementAndGet();
+            isLoading.set(true);
+        }
         broadcastFullPlayerState();
         privateDjService.nextFmSegment()
                 .timeout(Duration.ofSeconds(15))
@@ -377,6 +399,24 @@ public class MusicPlayerService {
     void setPausedForTest(boolean paused) { isPaused.set(paused); }
     void setLoadingForTest(boolean loading) { isLoading.set(loading); }
     void clearCurrentPlaybackForTest() { clearCurrentPlayback(); }
+    void resetRateLimitForTest() { lastControlTimestamp.set(0); }
+    void playNextInQueueForTest() { playNextInQueue(); }
+    void setVoteSkipEnabledForTest(boolean enabled) { isVoteSkipEnabled.set(enabled); }
+    void setVoteSkipThresholdForTest(double threshold) { voteSkipThreshold.set(threshold); }
+    void setVoteSkipWaitTimeForTest(int seconds) { voteSkipWaitTime.set(seconds); }
+    int navigationHistorySizeForTest() { synchronized (playbackLock) { return navigationHistory.size(); } }
+    int navigationCursorForTest() { synchronized (playbackLock) { return navigationCursor; } }
+    long playHeadVersionForTest() { return playHeadVersion.get(); }
+
+    /** 测试用：模拟携带 expectedVersion 的导航成功结果（版本过期时不得应用）。 */
+    boolean applyNavigationResultForTest(PlayableMusic playable, MusicQueueItem item, long expectedVersion) {
+        return applyNewSong(playable, item, null, expectedVersion);
+    }
+
+    /** 测试用：直接应用一次普通（非导航回放）的成功播放。 */
+    void applyNewSongForTest(Music music, PlayableMusic playable, UserSummary enqueuer) {
+        applyNewSong(playable, new MusicQueueItem(UUID.randomUUID().toString(), music, enqueuer, QueueItemStatus.READY));
+    }
 
     private void loadFmDjPlayable(PrivateDjSegment segment, long version, boolean forceFm) {
         Mono<PlayableMusic> playableMono;
@@ -410,6 +450,8 @@ public class MusicPlayerService {
             currentLikedUserIds.clear();
             currentLikeMarkers.clear();
             skipVotes.clear();
+            previousVotes.clear();
+            navigationVoteDirection.set(null);
             currentMusic.set(music);
             currentIsVoice.set(segment instanceof PrivateDjSegment.Voice);
             currentEnqueuerId.set(MusicQueueManager.FM_MARKER_USER_TOKEN);
@@ -419,6 +461,20 @@ public class MusicPlayerService {
             isPaused.set(false);
             isLoading.set(false);
             playbackId.set(UUID.randomUUID().toString());
+
+            if (segment instanceof PrivateDjSegment.Voice) {
+                // DJ 语音不属于"歌曲"：不进入导航时间线，并丢弃已回退产生的前进分支。
+                // 停止自动模式后上一首会落在最后一条真实歌曲上，绝不会回放语音。
+                discardForwardNavigationLocked();
+                navigationCursor = -1;
+            } else {
+                recordNavigationEntryLocked(
+                        new Music(music.id(), music.name(), music.artists(), music.duration(),
+                                music.platform(), music.coverUrl()),
+                        MusicQueueManager.FM_MARKER_USER_TOKEN,
+                        currentEnqueuerName.get(),
+                        true);
+            }
         }
         fmDjFailCount.set(0);
         fmDjRetryAt.set(0);
@@ -471,12 +527,97 @@ public class MusicPlayerService {
         }
     }
 
+    // ==================== 上一首/下一首导航时间线 ====================
+
+    private boolean isAutoDjModeActive() {
+        return !"OFF".equals(appProperties.getPrivateDj().getMode());
+    }
+
+    /**
+     * 追加一条"成功开始播放"的时间线记录（调用方必须持有 playbackLock）。
+     * 若当前游标处于历史中间，说明开始了一次新的播放分支，先丢弃原来的前进分支。
+     */
+    private void recordNavigationEntryLocked(Music music, String enqueuerToken, String enqueuerName, boolean fmDj) {
+        if (music == null) return;
+        if (navigationCursor >= 0 && navigationCursor < navigationHistory.size() - 1) {
+            navigationHistory.subList(navigationCursor + 1, navigationHistory.size()).clear();
+        }
+        navigationHistory.add(new NavigationEntry(music, enqueuerToken, enqueuerName, fmDj));
+        if (navigationHistory.size() > NAVIGATION_HISTORY_LIMIT) {
+            int overflow = navigationHistory.size() - NAVIGATION_HISTORY_LIMIT;
+            navigationHistory.subList(0, overflow).clear();
+        }
+        navigationCursor = navigationHistory.size() - 1;
+    }
+
+    /** 丢弃游标之后的前进分支（调用方必须持有 playbackLock）。 */
+    private void discardForwardNavigationLocked() {
+        if (navigationCursor >= 0 && navigationCursor < navigationHistory.size() - 1) {
+            navigationHistory.subList(navigationCursor + 1, navigationHistory.size()).clear();
+        }
+    }
+
+    /** 按对象身份查找条目（重复歌曲的 record 值相等，不能用 equals）。 */
+    private int indexOfNavigationEntryLocked(NavigationEntry target) {
+        for (int i = 0; i < navigationHistory.size(); i++) {
+            if (navigationHistory.get(i) == target) return i;
+        }
+        return -1;
+    }
+
+    /** 调用方必须持有 playbackLock。 */
+    private boolean computeCanPreviousLocked() {
+        if (isAutoDjModeActive()) return false;
+        if (navigationHistory.isEmpty()) return false;
+        if (navigationCursor < 0) return true; // 当前是未记录的语音段 → 上一条真实歌曲可回
+        return navigationCursor > 0 && navigationCursor < navigationHistory.size();
+    }
+
+    /** 调用方必须持有 playbackLock。 */
+    private int previousTargetIndexLocked() {
+        if (isAutoDjModeActive() || navigationHistory.isEmpty()) return -1;
+        if (navigationCursor < 0) return navigationHistory.size() - 1;
+        if (navigationCursor >= navigationHistory.size()) return -1;
+        return navigationCursor > 0 ? navigationCursor - 1 : -1;
+    }
+
     private void applyNewSong(PlayableMusic music, MusicQueueItem queueItem) {
-        // 新歌开始：在同一把锁内发布 playbackId 与新锚点，避免 seek 与异步换歌交错
+        applyNewSong(music, queueItem, null, null);
+    }
+
+    private boolean applyNewSong(PlayableMusic music, MusicQueueItem queueItem, NavigationEntry navigationTarget) {
+        return applyNewSong(music, queueItem, navigationTarget, null);
+    }
+
+    /**
+     * 应用一首新歌。
+     * @param navigationTarget 非 null 表示这是上一首/前进时间线回放：成功后把游标提交到该条目，
+     *                         且不重复追加时间线；为 null 表示普通新播放，成功后追加并移动游标。
+     * @param expectedVersion 导航异步结果携带的 playHeadVersion；非 null 时在同一把锁内先校验，
+     *                        版本已被新导航/skip 推进则直接丢弃，避免 check 与 apply 之间被插入新状态。
+     * @return 是否真正应用（版本过期/导航目标已被截断/替换时返回 false，不覆盖新状态）
+     */
+    private boolean applyNewSong(PlayableMusic music, MusicQueueItem queueItem,
+                                NavigationEntry navigationTarget, Long expectedVersion) {
+        // 新歌开始：版本校验、状态写入与导航游标提交必须在同一把锁内完成
         synchronized (playbackLock) {
+            if (expectedVersion != null && playHeadVersion.get() != expectedVersion) {
+                return false;
+            }
+            int targetIndex = -1;
+            if (navigationTarget != null) {
+                targetIndex = indexOfNavigationEntryLocked(navigationTarget);
+                if (targetIndex < 0) {
+                    // 目标条目已被新的播放分支/50 条上限截断，丢弃这次结果
+                    return false;
+                }
+            }
+
             currentLikedUserIds.clear();
             currentLikeMarkers.clear();
             skipVotes.clear(); // 切歌时清空投票
+            previousVotes.clear();
+            navigationVoteDirection.set(null);
 
             // 重置计时器
             currentMusic.set(music);
@@ -489,6 +630,14 @@ public class MusicPlayerService {
             isPaused.set(false);
             isLoading.set(false);
             playbackId.set(UUID.randomUUID().toString());
+
+            if (targetIndex >= 0) {
+                // 仅成功播放后才提交游标；前进时间线保持不动
+                navigationCursor = targetIndex;
+            } else {
+                recordNavigationEntryLocked(queueItem.music(), queueItem.enqueuedBy().token(),
+                        queueItem.enqueuedBy().name(), false);
+            }
         }
 
         log.info("Now playing: {}", music.name());
@@ -497,6 +646,7 @@ public class MusicPlayerService {
 
         // 发布开始播放事件 (用于聊天栏展示)
         eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.PLAY_START, queueItem.enqueuedBy().token(), queueItem.enqueuedBy().name(), music.name()));
+        return true;
     }
 
     public PlayerState getCurrentPlayerState() {
@@ -510,6 +660,7 @@ public class MusicPlayerService {
         final String playbackIdSnapshot;
         final String enqueuerTokenSnapshot;
         final long seekRevisionSnapshot;
+        final boolean canPreviousSnapshot;
 
         synchronized (playbackLock) {
             PlayableMusic music = currentMusic.get();
@@ -519,6 +670,7 @@ public class MusicPlayerService {
             playbackIdSnapshot = playbackId.get();
             enqueuerTokenSnapshot = currentEnqueuerId.get();
             seekRevisionSnapshot = seekRevision.get();
+            canPreviousSnapshot = computeCanPreviousLocked();
 
             if (music != null) {
                 infoSnapshot = new NowPlayingInfo(
@@ -537,6 +689,8 @@ public class MusicPlayerService {
         // 2) 锁外组装队列 / 用户 / 投票 / 配置等剩余数据；这些读取不参与 seek 一致性。
         Set<String> onlineTokens = userService.getRecentlyActiveUserTokens();
         int currentVoteCount = (int) skipVotes.stream().filter(onlineTokens::contains).count();
+        int previousVoteCount = (int) previousVotes.stream().filter(onlineTokens::contains).count();
+        String voteDirection = resolveNavigationVoteDirection(currentVoteCount, previousVoteCount);
         int eligibleCount = calculateEligibleUsers(onlineTokens, enqueuerTokenSnapshot);
 
         PlayMode currentPlayMode = playMode.get();
@@ -584,8 +738,19 @@ public class MusicPlayerService {
                 ),
                 playbackIdSnapshot,
                 seekLockedSnapshot,
-                seekRevisionSnapshot
+                seekRevisionSnapshot,
+                canPreviousSnapshot,
+                voteDirection,
+                previousVoteCount
         );
+    }
+
+    /** 方向票数独立；方向字段只反映当前活动方向且在线票数 > 0。 */
+    private String resolveNavigationVoteDirection(int nextVotes, int prevVotes) {
+        String direction = navigationVoteDirection.get();
+        if ("PREVIOUS".equals(direction) && prevVotes > 0) return "PREVIOUS";
+        if ("NEXT".equals(direction) && nextVotes > 0) return "NEXT";
+        return null;
     }
 
     private int calculateEligibleUsers(Set<String> onlineTokens) {
@@ -657,6 +822,13 @@ public class MusicPlayerService {
         }
 
         boolean old = targetLock.getAndSet(locked);
+        if ("SKIP".equalsIgnoreCase(type) && locked) {
+            // 锁定切歌时清掉已收到的上一首票：锁定后不允许借 SYSTEM 阈值执行
+            previousVotes.clear();
+            if ("PREVIOUS".equals(navigationVoteDirection.get())) {
+                navigationVoteDirection.set(null);
+            }
+        }
         if (old != locked) {
             log.info("{} lock set to: {}", desc, locked);
             broadcastFullPlayerState();
@@ -670,6 +842,12 @@ public class MusicPlayerService {
         isSkipLocked.set(locked);
         isPlayModeLocked.set(locked);
         isSeekLocked.set(locked);
+        if (locked) {
+            previousVotes.clear();
+            if ("PREVIOUS".equals(navigationVoteDirection.get())) {
+                navigationVoteDirection.set(null);
+            }
+        }
         broadcastFullPlayerState();
         eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.WARN, PlayerAction.SYSTEM_MESSAGE, "SYSTEM",
                 locked ? "管理员锁定了所有控制" : "管理员解锁了所有控制"));
@@ -961,6 +1139,220 @@ public class MusicPlayerService {
         }
     }
 
+    // ==================== 上一首 ====================
+
+    /**
+     * 上一首入口（WS /app/control/previous、Admin PREVIOUS）。
+     * 游客拒绝；沿用 skip 锁与全局限流；私人FM/DJ 运行时禁用。
+     * 投票模式下 skip 锁必须在收票前校验，锁定时不收集任何票，也不借 SYSTEM 绕过。
+     */
+    public void previous(String sessionId) {
+        if (isRateLimited(sessionId)) return;
+        if (isAutoDjModeActive()) return;
+
+        if ("SYSTEM".equals(sessionId)) {
+            executePrevious();
+            return;
+        }
+
+        Optional<User> userOpt = userService.getUser(sessionId);
+        if (userOpt.isEmpty() || userOpt.get().isGuest()) return;
+
+        // 关键：锁定时在收票前直接拒绝，绝不能先收票、再在阈值达成后用 SYSTEM 绕过
+        if (isSkipLocked.get()) return;
+
+        if (!isVoteSkipEnabled.get()) {
+            executePrevious();
+            return;
+        }
+        handleVotePrevious(sessionId, userOpt.get());
+    }
+
+    private void handleVotePrevious(String sessionId, User user) {
+        if (isSkipLocked.get()) return; // 防御：收票前再次确认
+        if (currentMusic.get() == null) return;
+        if (previousTargetIndexLocked() < 0) return;
+
+        String token = user.getToken();
+        String enqueuerToken = currentEnqueuerId.get();
+
+        // 与 next 一致：点歌者切自己的歌视为强制操作，不走投票且不受 15 秒限制
+        if (token.equals(enqueuerToken)) {
+            log.info("Enqueuer {} forced previous.", user.getName());
+            executePrevious();
+            return;
+        }
+
+        long currentPos = calculateCurrentPosition();
+        if (currentPos < voteSkipWaitTime.get() * 1000L) {
+            return;
+        }
+
+        toggleNavigationVote("PREVIOUS", token);
+        checkVotePreviousThreshold();
+        broadcastFullPlayerState();
+    }
+
+    private void checkVotePreviousThreshold() {
+        if (!isVoteSkipEnabled.get()) return;
+        // 锁定后即使已有票也不得借 SYSTEM 执行
+        if (isSkipLocked.get()) return;
+        if (!"PREVIOUS".equals(navigationVoteDirection.get())) return;
+
+        Set<String> onlineTokens = userService.getRecentlyActiveUserTokens();
+        int previousVoteCount = (int) previousVotes.stream().filter(onlineTokens::contains).count();
+        int eligibleCount = calculateEligibleUsers(onlineTokens);
+
+        if (eligibleCount > 0 && (double) previousVoteCount / eligibleCount >= voteSkipThreshold.get()) {
+            String msg = String.format("投票上一首通过！(%d/%d 票)，正在返回上一首。", previousVoteCount, eligibleCount);
+            eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.SYSTEM_MESSAGE, "SYSTEM", msg));
+            skipVotes.clear();
+            previousVotes.clear();
+            navigationVoteDirection.set(null);
+            executePrevious();
+        }
+    }
+
+    /** 单一活动方向：切换方向时清空另一方向，保证上/下一首票永不混算。 */
+    private void toggleNavigationVote(String direction, String token) {
+        if (!direction.equals(navigationVoteDirection.get())) {
+            skipVotes.clear();
+            previousVotes.clear();
+            navigationVoteDirection.set(direction);
+        }
+        Set<String> target = "PREVIOUS".equals(direction) ? previousVotes : skipVotes;
+        if (!target.add(token)) {
+            target.remove(token);
+        }
+        if (target.isEmpty()) {
+            navigationVoteDirection.set(null);
+        }
+    }
+
+    /**
+     * 直接回到真实前一首（从 0 播放）。只有异步解析成功并真正应用后才提交游标；
+     * 失败/过期结果不会覆盖当前播放或新的导航状态。
+     */
+    private void executePrevious() {
+        NavigationEntry entry;
+        synchronized (playbackLock) {
+            int targetIndex = previousTargetIndexLocked();
+            if (targetIndex < 0) return;
+            entry = navigationHistory.get(targetIndex);
+        }
+        startNavigationPlayback(entry, false);
+    }
+
+    /** 自然结束/手动下一首：先走前进时间线，走完再回到原队列。 */
+    private void playNextAfterCurrent() {
+        if (tryPlayForwardNavigation()) return;
+        playNextInQueue();
+    }
+
+    private boolean tryPlayForwardNavigation() {
+        NavigationEntry entry;
+        synchronized (playbackLock) {
+            if (isAutoDjModeActive()) return false;
+            if (navigationCursor < 0 || navigationCursor >= navigationHistory.size() - 1) return false;
+            entry = navigationHistory.get(navigationCursor + 1);
+        }
+        startNavigationPlayback(entry, true);
+        return true;
+    }
+
+    /**
+     * 异步解析并播放导航条目。
+     * @param fallbackToQueueOnError 前进时间线失败时是否清空当前曲并回落到原队列
+     */
+    private void startNavigationPlayback(NavigationEntry entry, boolean fallbackToQueueOnError) {
+        long version;
+        // 导航发起的版本推进也必须在 playbackLock 内，才能与 apply 的版本校验互斥
+        synchronized (playbackLock) {
+            version = playHeadVersion.incrementAndGet();
+            isLoading.set(true);
+        }
+        broadcastFullPlayerState();
+
+        Mono<PlayableMusic> playableMono;
+        try {
+            playableMono = resolveNavigationPlayable(entry);
+        } catch (Exception e) {
+            handleNavigationError(version, entry, fallbackToQueueOnError, e);
+            return;
+        }
+
+        playableMono.timeout(Duration.ofSeconds(10)).subscribe(
+                playable -> {
+                    MusicQueueItem item = new MusicQueueItem(
+                            UUID.randomUUID().toString(),
+                            entry.music(),
+                            new UserSummary(entry.enqueuerToken(), entry.enqueuerToken(), entry.enqueuerName(), false),
+                            QueueItemStatus.READY);
+                    // 版本校验 + 状态应用 + 游标提交在 applyNewSong 的同一把锁内完成
+                    if (!applyNewSong(playable, item, entry, version)) {
+                        // 过期结果或目标已被截断：只有版本仍属于本次导航时才清理 loading
+                        if (clearNavigationLoadingIfCurrent(version)) {
+                            broadcastFullPlayerState();
+                        }
+                    }
+                },
+                error -> handleNavigationError(version, entry, fallbackToQueueOnError, error));
+    }
+
+    /** 仅当 playHeadVersion 仍等于本次导航版本时才清 loading，避免旧错误清掉新操作的 loading。 */
+    private boolean clearNavigationLoadingIfCurrent(long version) {
+        synchronized (playbackLock) {
+            if (playHeadVersion.get() != version) return false;
+            isLoading.set(false);
+            return true;
+        }
+    }
+
+    private Mono<PlayableMusic> resolveNavigationPlayable(NavigationEntry entry) {
+        Music music = entry.music();
+        if (entry.fmDj() && "netease".equalsIgnoreCase(music.platform())) {
+            // FM/DJ 歌曲原先是 eapi 直链，回放时优先沿用同一条解析路径，失败再回退普通点播
+            return neteaseMusicApiService.getFmDjSongUrl(music.id())
+                    .map(url -> new PlayableMusic(music.id(), music.name(), music.artists(),
+                            music.duration(), music.platform(), url, music.coverUrl(), false))
+                    .onErrorResume(e -> getApiService(music.platform()).getPlayableMusic(music.id()));
+        }
+        return getApiService(music.platform()).getPlayableMusic(music.id());
+    }
+
+    private void handleNavigationError(long version, NavigationEntry entry,
+                                       boolean fallbackToQueueOnError, Throwable error) {
+        long fallbackVersion = -1;
+        synchronized (playbackLock) {
+            // 旧错误绝不能清掉新导航/skip 刚设置的 loading 或状态
+            if (playHeadVersion.get() != version) return;
+            isLoading.set(false);
+            if (fallbackToQueueOnError) {
+                // 前进时间线失败：同一把锁内作废旧版本并清空旧曲，随后锁外回落原队列
+                fallbackVersion = playHeadVersion.incrementAndGet();
+                currentMusic.set(null);
+                positionAnchor.set(0);
+                playbackId.set("");
+            }
+        }
+
+        log.error("Navigation playback failed for {}: {}", entry.music().name(), error.getMessage());
+
+        if (fallbackToQueueOnError) {
+            broadcastFullPlayerState();
+            // 若期间已有新导航/skip 开始，放弃回落，避免旧错误覆盖新状态
+            if (playHeadVersion.get() == fallbackVersion) {
+                playNextInQueue();
+            }
+        } else {
+            // 上一首失败：保留当前播放，不提交游标
+            broadcastFullPlayerState();
+            if (currentMusic.get() == null) {
+                playNextInQueue();
+            }
+        }
+    }
+
     public void skipToNext(String sessionId) {
         if (isRateLimited(sessionId)) return;
         
@@ -996,12 +1388,8 @@ public class MusicPlayerService {
             return;
         }
 
-        // 2. 切换投票状态 (Toggle)
-        if (skipVotes.contains(token)) {
-            skipVotes.remove(token);
-        } else {
-            skipVotes.add(token);
-        }
+        // 2. 切换投票状态 (Toggle)；方向切换时清空另一方向，票数永不混算
+        toggleNavigationVote("NEXT", token);
 
         // 3. 判定是否达成条件
         checkVoteSkipThreshold();
@@ -1028,10 +1416,23 @@ public class MusicPlayerService {
             return;
         }
 
-        // 切歌时版本号自增，废弃之前的任何 pending 请求
-        playHeadVersion.incrementAndGet();
-        // 立即作废旧 playbackId：切歌窗口内的 seek 一律拒绝
-        clearCurrentPlayback();
+        // 用户回退过：先沿前进时间线回到之前的歌曲，走完再继续原队列
+        if (tryPlayForwardNavigation()) {
+            if (!"SYSTEM".equals(sessionId)) {
+                eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.SKIP, getUserToken(sessionId), null));
+            }
+            return;
+        }
+
+        // 切歌时在同一把锁内自增版本并立即作废旧 playbackId：
+        // 既拒绝切歌窗口内的 seek，也保证与导航 apply 的版本校验互斥。
+        synchronized (playbackLock) {
+            playHeadVersion.incrementAndGet();
+            currentMusic.set(null);
+            positionAnchor.set(0);
+            playbackId.set("");
+            isLoading.set(false);
+        }
 
         if (!"SYSTEM".equals(sessionId)) {
             eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.SKIP, getUserToken(sessionId), null));
@@ -1098,9 +1499,10 @@ public class MusicPlayerService {
 
         log.info(logMsg.toString().trim());
         
-        // 关键增强：如果更新了投票相关配置，立即触发一次阈值检查
+        // 关键增强：如果更新了投票相关配置，立即触发一次阈值检查（两个方向各自独立）
         if (isVoteSkipEnabled.get() && currentMusic.get() != null) {
             checkVoteSkipThreshold();
+            checkVotePreviousThreshold();
         }
 
         broadcastFullPlayerState();
@@ -1178,10 +1580,20 @@ public class MusicPlayerService {
 
     public void resetSystem() {
         log.warn("!!!SYSTEM RESET INITIATED!!!");
-        clearCurrentPlayback();
+        // 使所有 pending 的异步播放/导航结果失效，并原子清空播放/导航/投票状态
         synchronized (playbackLock) {
+            playHeadVersion.incrementAndGet();
+            currentMusic.set(null);
+            positionAnchor.set(0);
+            playbackId.set("");
+            isLoading.set(false);
             timestampAnchor.set(0);
             isPaused.set(false);
+            navigationHistory.clear();
+            navigationCursor = -1;
+            skipVotes.clear();
+            previousVotes.clear();
+            navigationVoteDirection.set(null);
         }
 
         queueManager.clearAll();
@@ -1227,9 +1639,10 @@ public class MusicPlayerService {
             enterIdleMode();
         }
         
-        // 用户变动时重新检查投票阈值
+        // 用户变动时重新检查投票阈值（成员离线后票数/方向按在线成员重算）
         if (isVoteSkipEnabled.get() && currentMusic.get() != null) {
             checkVoteSkipThreshold();
+            checkVotePreviousThreshold();
             broadcastFullPlayerState();
         }
     }

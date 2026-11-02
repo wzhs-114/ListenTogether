@@ -38,25 +38,14 @@ const toggleMobileUser = () => {
 };
 
 const handleSearchClick = () => {
-  emit('search');
+  uiStore.openSearch();
 }
 
-// 沉浸播放：临时抽屉（成员 / 队列）与退出
-const immersiveDrawer = ref(null);
-const toggleImmersiveDrawer = (drawer) => {
-  immersiveDrawer.value = immersiveDrawer.value === drawer ? null : drawer;
-};
-const exitImmersive = () => {
-  settings.setImmersive(false);
-  immersiveDrawer.value = null;
-};
-watch(() => settings.isImmersive, (enabled) => {
-  if (enabled) {
-    mobileQueueOpen.value = false;
-    mobileUserOpen.value = false;
-  } else {
-    immersiveDrawer.value = null;
-  }
+// 切换沉浸/普通模式时关闭临时浮层，避免状态残留
+watch(() => settings.isImmersive, () => {
+  mobileQueueOpen.value = false;
+  mobileUserOpen.value = false;
+  uiStore.closeDrawer();
 });
 </script>
 
@@ -178,51 +167,6 @@ watch(() => settings.isImmersive, (enabled) => {
         </Transition>
       </template>
 
-      <!-- 沉浸播放：小型入口 + 临时抽屉 -->
-      <template v-if="settings.isImmersive">
-        <div class="absolute right-3 top-3 z-[70] flex items-center gap-1.5 md:right-5 md:top-4">
-          <button class="immersive-chip" title="在线成员" @click="toggleImmersiveDrawer('members')">
-            <Users class="w-4 h-4" />
-            <span class="hidden sm:inline">成员</span>
-          </button>
-          <button class="immersive-chip" title="播放队列" @click="toggleImmersiveDrawer('queue')">
-            <ListMusic class="w-4 h-4" />
-            <span class="hidden sm:inline">队列</span>
-          </button>
-          <button class="immersive-chip" title="搜索歌曲" aria-label="搜索歌曲" @click="handleSearchClick">
-            <Search class="w-4 h-4" />
-            <span class="hidden sm:inline">搜索</span>
-          </button>
-          <button class="immersive-chip" title="设置" @click="settings.openSettings('personal')">
-            <Settings class="w-4 h-4" />
-            <span class="hidden sm:inline">设置</span>
-          </button>
-          <button id="tutorial-immersive-exit" class="immersive-chip" title="退出沉浸播放" aria-label="退出沉浸播放" @click="exitImmersive">
-            <Minimize2 class="w-4 h-4" />
-            <span class="hidden sm:inline">退出沉浸</span>
-          </button>
-        </div>
-
-        <Transition name="slide-fade">
-          <div v-if="immersiveDrawer" class="absolute inset-0 z-[80] flex">
-            <div class="flex-1 bg-scrim/35 backdrop-blur-[2px]" @click="immersiveDrawer = null"></div>
-            <div class="flex h-full w-[280px] max-w-[86vw] flex-col border-l border-medical-200 bg-surface shadow-2xl md:w-[320px]">
-              <div class="flex flex-shrink-0 items-center justify-between border-b border-medical-200 px-4 py-3">
-                <span class="text-sm font-semibold text-medical-900">
-                  {{ immersiveDrawer === 'queue' ? '播放队列' : '在线成员' }}
-                </span>
-                <button class="text-medical-400 transition-colors hover:text-medical-900" aria-label="关闭列表" @click="immersiveDrawer = null">
-                  <X class="w-4 h-4" />
-                </button>
-              </div>
-              <div class="min-h-0 flex-1 overflow-y-auto">
-                <QueueList v-if="immersiveDrawer === 'queue'" />
-                <UserList v-else />
-              </div>
-            </div>
-          </div>
-        </Transition>
-      </template>
     </div>
 
     <!-- 3. 精简模式视图 -->
@@ -317,35 +261,35 @@ watch(() => settings.isImmersive, (enabled) => {
     <div :class="settings.isImmersive ? 'absolute inset-x-0 bottom-0 z-40' : ''">
       <slot v-if="!uiStore.isLiteMode || settings.isImmersive" name="player"></slot>
     </div>
+
+    <!-- 队列/成员临时抽屉：底栏入口与普通/沉浸模式共用 -->
+    <Transition name="slide-fade">
+      <div v-if="uiStore.activeDrawer" class="absolute inset-0 z-[80] flex">
+        <div class="flex-1 bg-scrim/35 backdrop-blur-[2px]" @click="uiStore.closeDrawer()"></div>
+        <div class="flex h-full w-[300px] max-w-[86vw] flex-col border-l border-medical-200 bg-surface shadow-2xl md:w-[340px]">
+          <div class="flex flex-shrink-0 items-center justify-between border-b border-medical-200 px-4 py-3">
+            <span class="text-sm font-semibold text-medical-900">
+              {{ uiStore.activeDrawer === 'queue' ? '播放队列' : '在线成员' }}
+            </span>
+            <button class="text-medical-400 transition-colors hover:text-medical-900" aria-label="关闭列表" @click="uiStore.closeDrawer()">
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+          <div class="min-h-0 flex-1 overflow-y-auto">
+            <QueueList v-if="uiStore.activeDrawer === 'queue'" />
+            <UserList v-else />
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
-/* 沉浸播放：整个网页使用与舞台一致的封面取色底 */
+/*  immersive-root uses scene base */
 .immersive-root {
   background-color: rgb(var(--mp-bg));
   background-color: var(--console-base, rgb(var(--mp-bg)));
-}
-
-/* 沉浸播放的悬浮入口 */
-.immersive-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  background-color: rgb(var(--mp-scrim) / 0.35);
-  color: rgb(var(--mp-on-deep));
-  font-size: 12px;
-  font-weight: 600;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition: background-color 150ms ease;
-}
-.immersive-chip:hover {
-  background-color: rgb(var(--mp-scrim) / 0.55);
 }
 </style>
 

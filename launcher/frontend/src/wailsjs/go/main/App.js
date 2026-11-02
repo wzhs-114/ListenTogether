@@ -26,6 +26,10 @@ export function GetShareAddresses() {
   return window['go']['main']['App']['GetShareAddresses']();
 }
 
+export function JoinRemoteRoom(arg1) {
+  return window['go']['main']['App']['JoinRemoteRoom'](arg1);
+}
+
 export function LoadConfig() {
   return window['go']['main']['App']['LoadConfig']();
 }

@@ -22,7 +22,7 @@
     </div>
 
     <!-- 3. 主界面 (当 hasStarted 为 true 时显示) -->
-    <MainLayout v-if="hasStarted" @search="handleSearchClick">
+    <MainLayout v-if="hasStarted" >
       <!-- 中间插槽: 视觉控制台 -->
       <CenterConsole />
 
@@ -37,7 +37,7 @@
     </MainLayout>
 
     <!-- 4. 全局弹窗 -->
-    <SearchModal :isOpen="showSearch" @close="showSearch = false" />
+    <SearchModal :isOpen="uiStore.isSearchOpen" @close="uiStore.closeSearch()" />
     <NamePromptModal />
     <ChatOverlay v-if="hasStarted && (!uiStore.isLiteMode || settings.isImmersive)" />
     <TutorialOverlay v-if="hasStarted && !uiStore.isLiteMode && !settings.isImmersive" />
@@ -83,7 +83,7 @@ const settings = useSettingsStore();
 const devPreview = isDevPreviewRequested();
 if (devPreview) userStore.isAuthPassed = true;
 const hasStarted = ref(devPreview);
-const showSearch = ref(false);
+
 const toastInstance = ref(null);
 const { register, info } = useToast();
 
@@ -111,13 +111,7 @@ useEventListener(document, 'visibilitychange', () => {
 });
 
 const handleSearchClick = () => {
-  // 简单的搜索逻辑代理
-  if (userStore.isGuest) {
-    userStore.setPostNameAction(() => { showSearch.value = true; });
-    userStore.showNameModal = true;
-  } else {
-    showSearch.value = true;
-  }
+  uiStore.openSearch();
 };
 
 onMounted(() => {

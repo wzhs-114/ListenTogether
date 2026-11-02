@@ -1,7 +1,7 @@
 <template>
   <div
       class="player-root h-16 items-center gap-3 px-4 md:px-6 pt-3 relative z-50"
-      :class="settings.isImmersive ? 'player-immersive' : 'bg-surface border-t border-medical-200 shadow-lg'"
+      :class="settings.isImmersive ? 'player-immersive' : 'bg-surface shadow-lg'"
   >
     <!-- 底栏上沿进度条：视觉线 2px，命中区 12px，键盘可达 -->
     <div
@@ -22,7 +22,7 @@
         @keyup="handleProgressKeyup"
         @blur="handleProgressBlur"
     >
-      <div class="absolute inset-x-0 top-1 h-0.5 scene-track rounded-full">
+      <div class="absolute inset-x-0 top-0 h-0.5 scene-track rounded-full">
         <span
             v-for="(marker, index) in likeMarkers"
             :key="index"
@@ -39,7 +39,7 @@
 
       <div
           v-if="canSeek"
-          class="progress-thumb pointer-events-none absolute top-1 h-2.5 w-2.5 -translate-y-1/2 rounded-full border-2 border-surface bg-accent shadow transition-opacity duration-150"
+          class="progress-thumb pointer-events-none absolute top-0 h-2.5 w-2.5 -translate-y-1/2 rounded-full border-2 border-surface bg-accent shadow transition-opacity duration-150"
           :class="isDragging || isKeyboardAdjusting
             ? 'opacity-100'
             : 'opacity-0 group-hover/progress:opacity-100 group-focus-within/progress:opacity-100'"
@@ -55,9 +55,9 @@
       </div>
     </div>
 
-    <!-- 左侧：歌名/歌手（歌名沿用 tutorial-source 可点开来源） -->
-    <div class="flex min-w-0 flex-1 items-center justify-between gap-3">
-      <div class="min-w-0">
+    <!-- 左侧：歌名/歌手 + 房间点赞 / 个人网易云收藏 -->
+    <div class="flex min-w-0 flex-1 items-center gap-2 md:pr-12">
+      <div class="min-w-0 flex-1">
         <h2 class="min-w-0">
           <button
               id="tutorial-source"
@@ -87,25 +87,65 @@
         </p>
       </div>
 
-      <div class="hidden md:block font-mono text-xs flex-shrink-0 scene-muted">
+      <!-- 房间点赞（保留 sendLike / likedUserIds / likeMarkers 语义） -->
+      <button
+          class="ctl-btn"
+          :class="hasLiked ? 'is-active' : ''"
+          :disabled="!nowPlaying || hasLiked"
+          :aria-pressed="hasLiked"
+          :title="hasLiked ? '已点赞当前歌曲' : '点赞当前歌曲'"
+          :aria-label="hasLiked ? '已点赞当前歌曲' : '点赞当前歌曲'"
+          @click="handleRoomLike"
+      >
+        <ThumbsUp class="w-5 h-5" :class="hasLiked ? 'fill-current' : ''" :stroke-width="1.75" />
+      </button>
+
+      <!-- 个人网易云收藏（仅本人可见，是否可点由个人登录/平台决定） -->
+      <button
+          class="ctl-btn"
+          :class="personalLiked ? 'heart-active' : ''"
+          :disabled="personalButtonDisabled"
+          :aria-pressed="personalLiked"
+          :title="personalButtonTitle"
+          :aria-label="personalButtonTitle"
+          @click="handlePersonalLike"
+      >
+        <Heart class="w-5 h-5" :class="personalLiked ? 'fill-current' : ''" :stroke-width="1.75" />
+      </button>
+
+      <div class="hidden xl:block font-mono text-xs flex-shrink-0 scene-muted">
          <span v-if="player.isLoading" class="text-accent animate-pulse">同步中…</span>
          <span v-if="player.isBuffering" class="animate-pulse text-accent">缓冲中…</span>
          <span v-else>{{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}</span>
       </div>
     </div>
 
-    <div class="hidden md:flex flex-shrink-0 items-center gap-1.5">
+    <div class="hidden md:flex flex-shrink-0 items-center relative">
       <button
           id="tutorial-random"
           @click="player.cyclePlayMode"
           :disabled="player.isPlayModeLocked"
-          class="ctl-btn"
+          class="ctl-btn absolute right-full mr-1.5"
           :title="modeTitle"
           :aria-label="modeTitle"
       >
           <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-5 h-5" :stroke-width="1.75" />
           <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-5 h-5" :stroke-width="1.75" />
           <Repeat1 v-else class="w-5 h-5" :stroke-width="1.75" />
+      </button>
+
+      <div class="flex items-center gap-1.5">
+      <button
+          class="ctl-btn relative"
+          :disabled="isPreviousDisabled"
+          :title="previousTitle"
+          :aria-label="previousTitle"
+          @click="player.playPrevious"
+      >
+          <SkipBack class="w-5 h-5" :stroke-width="1.75" />
+          <div v-if="player.previousVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full shadow-sm">
+              {{ player.previousVotes }}
+          </div>
       </button>
 
       <button
@@ -138,9 +178,29 @@
               {{ waitTimeLeft }}s 后可投票
           </div>
       </button>
+      </div>
     </div>
 
     <div class="player-right hidden md:flex flex-shrink-0 items-center gap-1.5">
+      <!-- 队列入口：普通/沉浸都用同一临时抽屉 -->
+      <button class="ctl-btn" title="播放队列" aria-label="播放队列" @click="ui.toggleDrawer('queue')">
+        <ListMusic class="w-5 h-5" :stroke-width="1.75" />
+      </button>
+      <template v-if="settings.isImmersive">
+        <button class="ctl-btn" title="在线成员" aria-label="在线成员" @click="ui.toggleDrawer('members')">
+          <Users class="w-5 h-5" :stroke-width="1.75" />
+        </button>
+        <button class="ctl-btn" title="搜索歌曲" aria-label="搜索歌曲" @click="ui.openSearch()">
+          <Search class="w-5 h-5" :stroke-width="1.75" />
+        </button>
+        <button class="ctl-btn" title="设置" aria-label="设置" @click="settings.openSettings('personal')">
+          <SettingsIcon class="w-5 h-5" :stroke-width="1.75" />
+        </button>
+        <button id="tutorial-immersive-exit" class="ctl-btn" title="退出沉浸播放" aria-label="退出沉浸播放" @click="settings.setImmersive(false)">
+          <Minimize2 class="w-5 h-5" :stroke-width="1.75" />
+        </button>
+      </template>
+
       <button
           id="tutorial-download"
           @click="downloadCurrentMusic"
@@ -164,7 +224,7 @@
 
       <div
           ref="volumeTrackRef"
-          class="w-24 h-6 flex items-center relative cursor-pointer touch-none group/volume"
+          class="w-24 h-9 flex items-center relative cursor-pointer touch-none group/volume"
           @mousedown="handleVolumeMouseDown"
       >
         <div class="w-full h-1 scene-track rounded-full relative">
@@ -183,7 +243,11 @@
     </div>
 
     <div class="flex md:hidden flex-shrink-0 items-center gap-1">
+      <button class="ctl-btn ctl-btn-sm" title="播放队列" aria-label="播放队列" @click="ui.toggleDrawer('queue')">
+        <ListMusic class="w-[18px] h-[18px]" :stroke-width="1.75" />
+      </button>
       <button
+          v-if="!settings.isImmersive"
           id="tutorial-download-mobile"
           @click="downloadCurrentMusic"
           class="ctl-btn ctl-btn-sm"
@@ -191,6 +255,15 @@
           aria-label="下载当前歌曲"
       >
         <Download class="w-[18px] h-[18px]" :stroke-width="1.75" />
+      </button>
+      <button
+          class="ctl-btn ctl-btn-sm"
+          :disabled="isPreviousDisabled"
+          :title="previousTitle"
+          :aria-label="previousTitle"
+          @click="player.playPrevious"
+      >
+        <SkipBack class="w-[18px] h-[18px]" :stroke-width="1.75" />
       </button>
       <button
           id="tutorial-random-mobile"
@@ -230,22 +303,33 @@
               {{ player.currentVotes }}
           </div>
       </button>
+      <button
+          v-if="settings.isImmersive"
+          class="ctl-btn ctl-btn-sm"
+          title="退出沉浸播放"
+          aria-label="退出沉浸播放"
+          @click="settings.setImmersive(false)"
+      >
+        <Minimize2 class="w-[18px] h-[18px]" :stroke-width="1.75" />
+      </button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useUiStore } from '../stores/ui';
 import { useUserStore } from '../stores/user';
 import { useAdminStore } from '../stores/admin';
 import { useSettingsStore } from '../stores/settings';
+import { usePersonalAccountStore } from '../stores/personalAccount';
 import { adminApi } from '../api/admin';
-import { getCoverProxyUrl } from '../utils/cover';
 import { formatDuration } from '../utils/format';
-import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, ExternalLink, Zap, Lock } from 'lucide-vue-next';
-import CoverImage from './CoverImage.vue';
+import { isPersonalLikeSupported, PERSONAL_UNAVAILABLE_MESSAGE } from '../utils/personal';
+import { performPersonalLikeFlow } from '../utils/personalLikeFlow';
+import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, SkipBack, Play, Pause, Volume2, Volume1, VolumeX, Lock, ThumbsUp, Heart, Users, ListMusic, Search, Settings as SettingsIcon, Minimize2 } from 'lucide-vue-next';
+import { useLikedSongs } from '../composables/useLikedSongs';
 import { useToast } from '../composables/useToast';
 
 const player = usePlayerStore();
@@ -253,14 +337,95 @@ const ui = useUiStore();
 const userStore = useUserStore();
 const adminStore = useAdminStore();
 const settings = useSettingsStore();
+const personal = usePersonalAccountStore();
+const { addLikedSong } = useLikedSongs();
 const volumeTrackRef = ref(null);
 const progressTrackRef = ref(null);
 const { info, error } = useToast();
 
 const nowPlaying = computed(() => player.nowPlaying);
 const likeMarkers = computed(() => nowPlaying.value?.likeMarkers || []);
-const coverProxyUrl = computed(() => getCoverProxyUrl(nowPlaying.value?.music));
 const durationMs = computed(() => Number(nowPlaying.value?.music?.duration) || 0);
+const hasLiked = computed(() => !!nowPlaying.value?.likedUserIds?.includes(userStore.userToken));
+const personalLikeState = computed(() => personal.getLikeState(nowPlaying.value?.music));
+const personalLiked = computed(() => !!personalLikeState.value.liked);
+const personalButtonDisabled = computed(() =>
+    !nowPlaying.value || !isPersonalLikeSupported(nowPlaying.value.music) || personalLikeState.value.loading
+);
+const personalButtonTitle = computed(() => {
+    if (!nowPlaying.value) return '个人收藏';
+    if (!isPersonalLikeSupported(nowPlaying.value.music)) return '仅网易云歌曲支持个人收藏';
+    if (personalLikeState.value.loading) return '个人收藏处理中…';
+    if (!personal.checked) return '正在读取网易云账号…';
+    if (personal.available === false) return PERSONAL_UNAVAILABLE_MESSAGE;
+    if (!personal.loggedIn) return '登录网易云账号后可个人收藏';
+    return personalLiked.value ? '取消网易云收藏' : '收藏到网易云';
+});
+const isPreviousDisabled = computed(() =>
+    !player.connected || !nowPlaying.value || !player.canPrevious || player.isSkipLocked
+);
+const previousTitle = computed(() => {
+    if (!player.connected) return '未连接服务器';
+    if (!nowPlaying.value) return '当前没有歌曲';
+    if (!player.canPrevious) return '上一首暂不可用';
+    if (player.isSkipLocked) return '切歌功能已被锁定';
+    return `上一首${player.previousVotes > 0 ? ` (${player.previousVotes} 票)` : ''}`;
+});
+
+function handleRoomLike() {
+    if (!nowPlaying.value || hasLiked.value) return;
+    player.sendLike();
+    addLikedSong(nowPlaying.value.music);
+}
+
+async function handlePersonalLike() {
+    const music = nowPlaying.value?.music;
+    if (!music || !isPersonalLikeSupported(music)) return;
+    if (userStore.isGuest) {
+        userStore.showNameModal = true;
+        return;
+    }
+
+    // music 在此刻捕获；helper 会在 refresh/loadLike 后确认账号未切换
+    const flow = await performPersonalLikeFlow(music, {
+        account: personal,
+        refreshStatus: () => personal.refreshStatus(),
+        getLikeState: (target) => personal.getLikeState(target),
+        loadLike: (target) => personal.loadLike(target),
+        toggleLike: (target) => personal.toggleLike(target)
+    });
+
+    if (flow.status === 'unavailable') {
+        error(PERSONAL_UNAVAILABLE_MESSAGE);
+        return;
+    }
+    if (flow.status === 'not-logged-in') {
+        info('请在设置中登录网易云账号');
+        settings.openSettings('personal');
+        return;
+    }
+    if (flow.status === 'unknown') {
+        error('个人收藏状态未知，请稍后重试');
+        return;
+    }
+    if (flow.status === 'result' && !flow.result.ok && !flow.result.stale) {
+        error(flow.result.message || '个人收藏失败');
+    }
+    // cancelled / busy / no-track：静默取消，不误报成功
+}
+
+onMounted(() => {
+    personal.refreshStatus();
+});
+
+watch(
+    () => [nowPlaying.value?.music?.platform, nowPlaying.value?.music?.id, personal.loggedIn],
+    () => {
+        const music = nowPlaying.value?.music;
+        if (personal.loggedIn && isPersonalLikeSupported(music)) personal.loadLike(music);
+    },
+    { immediate: true }
+);
 
 const modeTitle = computed(() => {
     switch (player.playMode) {
@@ -301,7 +466,7 @@ const skipBtnTitle = computed(() => {
         if (waitTimeLeft.value > 0) return `${waitTimeLeft.value}s 后可投票`;
         return `投票切歌 (${player.currentVotes}/${player.eligibleUsers})`;
     }
-    return 'Next';
+    return '下一首';
 });
 
 // === 进度与 seek 权限 ===
@@ -632,6 +797,20 @@ onUnmounted(() => {
   width: 32px;
   height: 32px;
 }
+.ctl-btn.is-active {
+  color: rgb(var(--mp-accent));
+}
+.ctl-btn.is-active:hover {
+  color: rgb(var(--mp-accent));
+  background-color: rgb(var(--mp-accent) / 0.14);
+}
+.ctl-btn.heart-active {
+  color: #ef4444;
+}
+.ctl-btn.heart-active:hover {
+  color: #ef4444;
+  background-color: rgb(239 68 68 / 0.12);
+}
 
 /* 主播放/暂停：42px 正圆，半透明柔和底 */
 .play-circle {
@@ -696,17 +875,17 @@ onUnmounted(() => {
   box-shadow: inset 0 0 0 2px rgb(var(--mp-accent) / 0.55);
 }
 
-/* 沉浸播放：底栏使用渲染层提供的左右封面 RGB 生成半透明渐变，并叠加模糊 */
+/* 沉浸播放：较通透取色渐变 + 真实 backdrop 模糊，细节来自舞台延伸层 */
 .player-immersive {
   background-image: linear-gradient(
     90deg,
-    rgb(var(--mp-scene-left, var(--mp-bg)) / 0.90),
-    rgb(var(--mp-scene-right, var(--mp-bg)) / 0.90)
+    rgb(var(--mp-scene-left, var(--mp-bg)) / 0.40),
+    rgb(var(--mp-scene-right, var(--mp-bg)) / 0.55)
   );
-  border-top: 1px solid rgb(var(--mp-scene-muted, var(--mp-line)) / 0.25);
+  border-top: 0;
   box-shadow: none;
-  backdrop-filter: blur(20px) saturate(1.06);
-  -webkit-backdrop-filter: blur(20px) saturate(1.06);
+  backdrop-filter: blur(20px) saturate(1.12);
+  -webkit-backdrop-filter: blur(20px) saturate(1.12);
 }
 
 /* 沉浸模式文字/图标/轨道使用与封面一致的对比色，不跟随个人明暗主题 */
@@ -728,6 +907,13 @@ onUnmounted(() => {
 .player-immersive .ctl-btn:hover {
   background-color: rgb(var(--mp-scene-title, var(--mp-title)) / 0.12);
   color: rgb(var(--mp-scene-title, var(--mp-title)));
+}
+.player-immersive .ctl-btn.heart-active {
+  color: #ef4444;
+}
+.player-immersive .ctl-btn.heart-active:hover {
+  color: #ef4444;
+  background-color: rgb(239 68 68 / 0.14);
 }
 .player-immersive .play-circle {
   background-color: rgb(var(--mp-scene-title, var(--mp-title)) / 0.14);

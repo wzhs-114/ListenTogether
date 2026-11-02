@@ -16,6 +16,8 @@ export function GetServiceStatuses():Promise<Record<string, boolean>>;
 
 export function GetShareAddresses():Promise<Array<string>>;
 
+export function JoinRemoteRoom(arg1:string):Promise<void>;
+
 export function LoadConfig():Promise<config.AppConfig>;
 
 export function OpenPlayer():Promise<void>;

@@ -124,6 +124,64 @@
               </section>
 
               <section>
+                <h3 class="text-base font-semibold text-title">网易云账号</h3>
+                <div class="mt-3 space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
+                  <p v-if="!personal.checked" class="text-[13px] text-muted">正在读取账号状态…</p>
+                  <p v-else-if="personal.available === false" class="text-[13px] leading-relaxed text-muted">
+                    {{ personal.availabilityMessage }}
+                  </p>
+
+                  <template v-else-if="personal.loggedIn">
+                    <div>
+                      <p class="text-sm font-medium text-title">
+                        已登录：{{ personal.nickname || '网易云用户' }}
+                      </p>
+                      <p v-if="personal.userId" class="mt-0.5 text-[13px] text-muted">ID：{{ personal.userId }}</p>
+                      <p class="mt-1 text-[13px] text-muted">个人收藏仅自己可见，不会替换房间账号绑定。</p>
+                    </div>
+                    <button
+                        type="button"
+                        class="min-h-[36px] rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-title transition-colors hover:border-line-strong"
+                        @click="handleAccountLogout"
+                    >
+                      退出网易云账号
+                    </button>
+                  </template>
+
+                  <template v-else>
+                    <p class="text-[13px] leading-relaxed text-muted">
+                      登录后可把当前网易云歌曲收藏到个人账号；房间点赞不受影响。
+                    </p>
+                    <button
+                        type="button"
+                        class="min-h-[36px] rounded-lg border border-accent bg-accent/10 px-3 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+                        :disabled="personal.qrLoading"
+                        @click="handleAccountLogin"
+                    >
+                      {{ personal.qrLoading ? '正在获取二维码…' : '登录网易云账号' }}
+                    </button>
+
+                    <div v-if="personal.qrActive" class="flex flex-col items-start gap-2 rounded-lg border border-line bg-surface p-3">
+                      <img
+                          v-if="personal.qrImage"
+                          :src="personal.qrImage"
+                          alt="网易云登录二维码"
+                          class="h-40 w-40 rounded-md bg-white object-contain p-1"
+                      />
+                      <p class="text-[13px] leading-relaxed text-muted">{{ personal.qrMessage }}</p>
+                      <button
+                          type="button"
+                          class="min-h-[36px] rounded-lg border border-line px-3 py-2 text-sm text-title transition-colors hover:border-line-strong"
+                          @click="handleCancelQr"
+                      >
+                        取消登录
+                      </button>
+                    </div>
+                  </template>
+                </div>
+              </section>
+
+              <section>
                 <h3 class="text-base font-semibold text-title">歌词</h3>
                 <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
                   <span class="min-w-0">
@@ -251,6 +309,7 @@ import {
 import { useAdminStore } from '../stores/admin';
 import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
+import { usePersonalAccountStore } from '../stores/personalAccount';
 import { adminApi } from '../api/admin';
 import { useToast } from '../composables/useToast';
 import { APP_VERSION } from '../constants/version';
@@ -259,7 +318,8 @@ import AdminDashboard from './AdminDashboard.vue';
 const adminStore = useAdminStore();
 const userStore = useUserStore();
 const settings = useSettingsStore();
-const { success, error } = useToast();
+const personal = usePersonalAccountStore();
+const { success, error, info } = useToast();
 
 const appVersion = APP_VERSION || 'dev';
 
@@ -288,8 +348,10 @@ watch(() => settings.isOpen, async (open) => {
   if (!open) {
     password.value = '';
     errorMsg.value = '';
+    personal.cancelQr();
     return;
   }
+  personal.refreshStatus();
   if (isRoomTab.value && !adminStore.isVerified) {
     await nextTick();
     passwordInputRef.value?.focus();
@@ -304,12 +366,39 @@ watch(() => settings.activeTab, async (tab) => {
 });
 
 onMounted(async () => {
+  personal.refreshStatus();
   // 通过 //admin 或开发预览参数直接打开房间页时，也把焦点放到密码框
   if (settings.isOpen && isRoomTab.value && !adminStore.isVerified) {
     await nextTick();
     passwordInputRef.value?.focus();
   }
 });
+
+async function handleAccountLogin() {
+  if (userStore.isGuest) {
+    userStore.showNameModal = true;
+    return;
+  }
+  if (!personal.canUse) {
+    error(personal.availabilityMessage);
+    return;
+  }
+  const result = await personal.startQr();
+  if (!result.ok) error(result.message || '二维码获取失败');
+}
+
+async function handleAccountLogout() {
+  const result = await personal.logout();
+  if (result.ok) {
+    success('已退出网易云账号');
+  } else {
+    error(result.message || '退出登录失败，请重试');
+  }
+}
+
+async function handleCancelQr() {
+  await personal.cancelQr();
+}
 
 useEventListener(document, 'keydown', (event) => {
   if (event.key === 'Escape' && settings.isOpen) {

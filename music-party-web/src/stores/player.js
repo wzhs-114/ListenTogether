@@ -75,6 +75,10 @@ export const usePlayerStore = defineStore('player', () => {
     const voteSkipWaitTime = ref(15);
     const currentVotes = ref(0);
     const eligibleUsers = ref(0);
+    // 上一首 / 双向导航投票状态（后端 PlayerState 可选字段，缺省兼容）
+    const canPrevious = ref(false);
+    const previousVotes = ref(0);
+    const navigationVoteDirection = ref('');
 
     const config = ref({
         maxQueueSize: 1000,
@@ -168,6 +172,9 @@ export const usePlayerStore = defineStore('player', () => {
         voteSkipWaitTime.value = state.voteSkipWaitTime || 15;
         currentVotes.value = state.currentVotes || 0;
         eligibleUsers.value = state.eligibleUsers || 0;
+        canPrevious.value = state.canPrevious !== undefined ? !!state.canPrevious : false;
+        previousVotes.value = Number(state.previousVotes) || 0;
+        navigationVoteDirection.value = state.navigationVoteDirection || '';
 
         // 记录服务器发来的进度和收到包的时间
         if (state.nowPlaying) {
@@ -242,6 +249,7 @@ export const usePlayerStore = defineStore('player', () => {
 
     // --- 指令发送 ---
     const playNext = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_NEXT);
+    const playPrevious = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_PREVIOUS);
     const togglePause = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_PAUSE);
     const cyclePlayMode = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_SHUFFLE);
 
@@ -344,8 +352,9 @@ export const usePlayerStore = defineStore('player', () => {
         seekPreviewMs, seekPending,
         localProgress, isBuffering, isErrorState, streamListenerCount, streamActive,
         isVoteSkipEnabled, voteSkipThreshold, voteSkipWaitTime, currentVotes, eligibleUsers,
+        canPrevious, previousVotes, navigationVoteDirection,
         connect, tryReconnect, getCurrentProgress, getDisplayProgress, syncState, // 导出 syncState
-        playNext, togglePause, cyclePlayMode,
+        playNext, playPrevious, togglePause, cyclePlayMode,
         enqueue, enqueuePlaylist, topSong, removeSong,
         bindAccount, renameUser, sendChatMessage, sendLike,
         sendMemberSeek, setSeekPreview, clearSeekPreview, beginSeekPending, clearSeekPending, requestResync

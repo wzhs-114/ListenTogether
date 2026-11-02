@@ -84,10 +84,6 @@ const steps = [
     content: '点击搜索按钮寻找歌曲。在此处也可以通过搜索用户名来查看平台账号歌单。'
   },
   {
-    targetId: 'tutorial-like',
-    content: '点击中间的封面可以为当前歌曲点赞。'
-  },
-  {
     targetId: 'tutorial-queue',
     mobileTargetId: 'tutorial-queue-mobile',
     content: '这里是播放队列。悬停在歌曲上可以进行置顶或删除操作。',

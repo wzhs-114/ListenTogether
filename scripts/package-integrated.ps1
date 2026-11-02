@@ -21,11 +21,12 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'third-party\cloudflared\LICENSE'
 6. “关闭远程房间”会停用邀请链接，本机听歌可继续；停止一起听或退出启动器也会关闭远程连接。
 7. 重新开启或应用并重启后，请重新复制和发送邀请链接。
 8. 听歌页“设置”可调个人主题、歌词译文和“沉浸播放”；“房间管理”验证管理员密码后，可开放成员调整全房间进度。
+9. 想在朋友房间使用自己的网易云红心：在自己的整合版扫码，再在“加入朋友的房间”粘贴邀请链接。拇指是房间点赞，红心是个人网易云收藏；歌单搜索导入方式保持原样。
 
 第一次打开可能需要准备配套组件。临时隧道有网络波动，失败时可以重新开启。
 高级设置中的公网地址用于已有固定域名的情况，使用“开启远程房间”无需手填。
 本分发包没有预装任何账号、密码或聊天记录。
-后续生成的 launcher_config.json、.bak、data 和 cached_media 属于你的私人数据，不要整体转发。
+后续生成的 launcher_config.json、.bak、personal_account.json、localweb_ports.json、data 和 cached_media 属于你的本机数据，不要整体转发。
 远程房间默认关闭，不安装系统服务，不修改防火墙或系统代理。
 '@ | Set-Content -LiteralPath (Join-Path $destination '开始使用.txt') -Encoding utf8
 $release = Get-Content -LiteralPath (Join-Path $projectRoot 'cloudflared-release.json') -Raw | ConvertFrom-Json

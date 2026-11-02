@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState } from './wailsjs/go/main/App';
+import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom } from './wailsjs/go/main/App';
 import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
 
 const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
@@ -13,6 +13,7 @@ const isApiReady=computed(()=>serviceStatuses.API_READY);
 const busy=ref(''), notice=ref(''), error=ref(''), fatal=ref(false), shareAddresses=ref([]);
 const account=ref(null), restartRequired=ref(false), showCookie=ref(false);
 const qrVisible=ref(false), qrImage=ref(''), qrMessage=ref(''), qrExpired=ref(false);
+const joinUrl=ref('');
 let statusTimer, qrTimer, qrGeneration=0, disposeLogs, mounted=true, pollingStatus=false;
 const systemUrl=computed(()=>`http://${config.serverIp==='0.0.0.0'||config.serverIp==='::'?'127.0.0.1':config.serverIp.includes(':')?`[${config.serverIp}]`:config.serverIp}:${config.serverPort}`);
 const accountText=computed(()=>account.value?.loggedIn?`已登录 · ${account.value.nickname}`:account.value?'登录已失效，请重新扫码':config.neteaseCookie?'已保存登录凭证，可检查状态':'尚未登录网易云');
@@ -50,6 +51,10 @@ const startRemote=()=>run('正在开启远程房间',async()=>{
  await StartRemoteRoom();notice.value='正在连接，邀请链接就绪后即可复制给朋友。';
 });
 const stopRemote=()=>run('正在关闭远程房间',async()=>{await StopRemoteRoom();notice.value='远程房间已关闭，本机听歌服务继续运行。';});
+const joinRemote=()=>run('正在打开朋友的房间',async()=>{
+  await JoinRemoteRoom(joinUrl.value);
+  notice.value='已在本机浏览器打开朋友的房间页面，请填写房间密码进入。';
+});
 const checkAccount=()=>run('正在检查登录',async()=>{await save();account.value=await CheckNeteaseAccount();notice.value=account.value.loggedIn?'账号有效。':'尚未登录或凭证已失效，请扫码登录。';});
 async function beginLogin(){
  if(busy.value||fatal.value)return;
@@ -157,6 +162,12 @@ async function closeLogin(){
                   <button @click="stopRemote" class="w-full py-2 border border-medical-300 text-xs">{{ remote.phase === 'ready' ? '关闭远程房间' : '取消连接' }}</button>
                 </template>
                 <p class="text-[11px] text-medical-400">开启后，持有链接的人可访问听歌页面，请在页面设置房间密码。关闭或重开后需发送新的链接。</p>
+              </div>
+              <div class="space-y-2 p-3 bg-medical-50 border border-medical-200">
+                <p class="text-xs font-bold">加入朋友的房间</p>
+                <p class="text-[11px] text-medical-500">粘贴朋友发来的邀请链接。页面在本机打开，个人账号的点赞收藏只保存在本机，凭证不会发送给房主。</p>
+                <input v-model.trim="joinUrl" placeholder="https://xxxx.trycloudflare.com" aria-label="朋友的房间邀请链接" class="w-full bg-white border border-medical-200 px-2 py-1.5 text-[11px] font-mono outline-none focus:border-medical-900" />
+                <button :disabled="!joinUrl" @click="joinRemote" class="w-full py-2 bg-medical-900 text-white text-xs">加入朋友房间</button>
               </div>
               <button :disabled="!isJavaReady || restartRequired" @click="openWeb" class="w-full py-2 bg-medical-900 text-white text-xs">打开听歌页面</button>
               <p class="text-[11px] text-medical-500">本机：{{ systemUrl }}</p>

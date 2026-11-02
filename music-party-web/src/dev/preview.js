@@ -83,6 +83,8 @@ export function maybeBootDevPreview(pinia) {
         isSkipLocked: false,
         isPlayModeLocked: false,
         isSeekLocked: true,
+        canPrevious: true,
+        previousVotes: 0,
         seekRevision: 0,
         playbackId: 'fixture-playback-1',
         isLoading: false,

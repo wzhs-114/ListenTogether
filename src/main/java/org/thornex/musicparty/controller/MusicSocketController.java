@@ -55,6 +55,13 @@ public class MusicSocketController {
         musicPlayerService.skipToNext(sessionId);
     }
 
+    /** 上一首（与 /control/next 并列，完整目的地 /app/control/previous）。 */
+    @MessageMapping("/control/previous")
+    public void previousSong(@Header("simpSessionId") String sessionId) {
+        if (isGuest(sessionId)) return;
+        musicPlayerService.previous(sessionId);
+    }
+
     @MessageMapping("/control/toggle-shuffle")
     public void cyclePlayMode(@Header("simpSessionId") String sessionId) {
         if (isGuest(sessionId)) return;

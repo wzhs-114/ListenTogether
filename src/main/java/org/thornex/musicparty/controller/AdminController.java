@@ -99,6 +99,10 @@ public class AdminController {
                 musicPlayerService.skipToNext("SYSTEM");
                 yield "已强制跳过当前歌曲";
             }
+            case "PREVIOUS" -> {
+                musicPlayerService.previous("SYSTEM");
+                yield "已返回上一首";
+            }
             case "SHUFFLE" -> {
                 musicPlayerService.cyclePlayMode("SYSTEM");
                 yield "播放模式已切换";

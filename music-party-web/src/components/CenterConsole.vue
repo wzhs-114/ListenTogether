@@ -8,14 +8,7 @@
     <div class="console-content relative h-full w-full">
       <!-- ===== 桌面/沉浸：完整 contain 方形封面贴左，右缘单层羽化融入取色底 ===== -->
       <div class="console-hero">
-        <div
-            id="tutorial-like"
-            class="group relative h-full w-full select-none overflow-hidden"
-            :class="canLike ? 'cursor-pointer' : 'cursor-default'"
-            @mouseenter="!isMobile && canLike && (isHovering = true)"
-            @mouseleave="!isMobile && (isHovering = false)"
-            @click="handleCoverClick"
-        >
+        <div class="relative h-full w-full select-none overflow-hidden">
           <!-- 图片/占位层共用一层 mask：只羽化封面自身右缘，不做全画布二次蒙灰 -->
           <div class="scene-stack absolute inset-0">
             <div
@@ -54,38 +47,6 @@
             </span>
           </div>
 
-          <!-- 点赞交互层：封面加载/切歌过渡期间禁用，避免误点旧图 -->
-          <Transition
-              enter-active-class="transition duration-200 ease-out"
-              enter-from-class="opacity-0"
-              enter-to-class="opacity-100"
-              leave-active-class="transition duration-200 ease-in"
-              leave-from-class="opacity-100"
-              leave-to-class="opacity-0"
-          >
-            <div
-                v-if="showLikeOverlay"
-                class="absolute inset-0 z-10 flex items-center justify-center bg-scrim/40 backdrop-blur-[2px]"
-            >
-              <div class="flex flex-col items-center gap-2 text-on-deep">
-                <Heart class="h-11 w-11" :class="isBursting ? 'fill-accent text-accent' : 'text-white/85'" />
-                <span class="font-mono text-[10px] tracking-[0.22em]">
-                  {{ isBursting ? '已点赞' : (mobileLikePending ? '再次点击确认' : '点赞') }}
-                </span>
-              </div>
-            </div>
-          </Transition>
-
-          <!-- 已点赞角标：放在封面左侧不透明区域 -->
-          <div
-              v-if="hasLiked && !isBursting"
-              class="absolute left-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-scrim/45 backdrop-blur"
-          >
-            <Heart class="h-4 w-4 fill-accent text-accent" />
-          </div>
-
-          <!-- 点赞涟漪 -->
-          <span v-if="isBursting" class="like-burst pointer-events-none absolute inset-0 z-20 border-2 border-accent/80"></span>
         </div>
       </div>
 
@@ -110,17 +71,9 @@
             <p class="mt-1 truncate text-[12px] text-muted md:text-[13px]">{{ trackArtists }}</p>
           </div>
 
-          <div class="mb-2 flex items-center justify-between gap-3 px-1 md:mb-3">
-            <div class="flex items-center gap-2">
-              <span class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted md:text-[11px]">歌词 / LYRICS</span>
-              <span
-                  v-if="settings.showTranslation && hasTranslation"
-                  class="scene-badge rounded-full border px-1.5 py-0.5 font-mono text-[10px] text-muted"
-              >双语</span>
-            </div>
+          <div v-if="!isFollowing && lines.length > 0" class="mb-2 flex justify-end px-1">
             <button
-                v-if="!isFollowing && lines.length > 0"
-                class="font-mono text-[10px] text-accent transition-colors hover:text-accent-hover md:text-[11px]"
+                class="text-[13px] font-medium text-accent transition-colors hover:text-accent-hover"
                 @click="resumeFollow"
             >
               回到当前行
@@ -171,6 +124,19 @@
         </div>
       </div>
     </div>
+
+    <!-- 封面场景向下延展 64px，仅作沉浸底栏真实磨砂的取景层；不改变封面比例与歌词高度 -->
+    <div v-if="isImmersive" class="scene-extension" aria-hidden="true">
+      <img
+          v-for="(layer, index) in layers"
+          :key="`ext-${layer.id}`"
+          :src="layer.src"
+          alt=""
+          class="scene-extension-layer"
+          :class="{ 'is-active': layer.active }"
+          :style="{ zIndex: index }"
+      />
+    </div>
   </div>
 </template>
 
@@ -182,17 +148,14 @@ import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
 import { getCoverProxyUrl } from '../utils/cover';
-import { useLikedSongs } from '../composables/useLikedSongs';
 import { useCoverPalette } from '../composables/useCoverPalette';
 import { useSceneTransition } from '../composables/useSceneTransition';
-import { Heart, ImageOff, Loader2, Pause, Play } from 'lucide-vue-next';
+import { ImageOff, Loader2, Pause, Play } from 'lucide-vue-next';
 
 const player = usePlayerStore();
 const userStore = useUserStore();
 const settings = useSettingsStore();
-const { addLikedSong } = useLikedSongs();
 const { width: viewportWidth, height: viewportHeight } = useWindowSize();
-const isMobile = computed(() => viewportWidth.value < 768);
 
 // === 布局：基于中央容器实测宽高（而不是固定 56%W） ===
 const consoleRef = ref(null);
@@ -238,7 +201,7 @@ function clamp(value, min, max) {
 // === 封面场景：加载/取色 + 交叉淡入 + 根变量 700ms 过渡 ===
 const coverUrl = computed(() => player.nowPlaying?.music?.coverUrl || '');
 const proxyCoverUrl = computed(() => getCoverProxyUrl(player.nowPlaying?.music));
-const { scene, src, status, ready } = useCoverPalette(coverUrl, proxyCoverUrl);
+const { scene, src, status } = useCoverPalette(coverUrl, proxyCoverUrl);
 const { layers, reducedMotion, hasSettledLayer } = useSceneTransition({ scene, src, status });
 
 const showPlaceholder = computed(() => !hasSettledLayer.value);
@@ -271,7 +234,6 @@ const isFollowing = ref(true);
 let followTimer = null;
 
 const lines = computed(() => buildLyricLines(player.lyricText, player.translatedLyricText));
-const hasTranslation = computed(() => lines.value.some((line) => !!line.translation));
 const lyricView = computed(() => {
   if (player.lyricStatus === 'loading') return 'loading';
   if (player.lyricStatus === 'error') return 'error';
@@ -360,56 +322,6 @@ watch(lyricsHeight, async () => {
   if (isFollowing.value) scrollToActive(false);
 });
 
-// === 点赞：目标始终是当前歌曲；封面加载/切歌过渡期间禁用 ===
-const isHovering = ref(false);
-const mobileLikePending = ref(false);
-let mobileTimer = null;
-const isBursting = ref(false);
-let burstTimer = null;
-
-const hasLiked = computed(() => !!player.nowPlaying?.likedUserIds?.includes(userStore.userToken));
-const canLike = computed(() => !!player.nowPlaying && !hasLiked.value && ready.value);
-const showLikeOverlay = computed(() =>
-    canLike.value && (isBursting.value || mobileLikePending.value || isHovering.value)
-);
-
-function handleCoverClick() {
-  if (!canLike.value) return;
-  if (isMobile.value) {
-    if (!mobileLikePending.value) {
-      mobileLikePending.value = true;
-      clearTimeout(mobileTimer);
-      mobileTimer = setTimeout(() => { mobileLikePending.value = false; }, 2000);
-    } else {
-      clearTimeout(mobileTimer);
-      mobileLikePending.value = false;
-      confirmLike();
-    }
-  } else {
-    confirmLike();
-  }
-}
-
-function confirmLike() {
-  player.sendLike();
-  // 本地点赞缓存（仅本机，不上报服务器）：供搜索页 LikeSong 列表展示
-  if (player.nowPlaying?.music) addLikedSong(player.nowPlaying.music);
-  triggerBurst();
-}
-
-function triggerBurst() {
-  isBursting.value = true;
-  clearTimeout(burstTimer);
-  burstTimer = setTimeout(() => { isBursting.value = false; }, 700);
-}
-
-watch(canLike, (value) => {
-  if (value) return;
-  isHovering.value = false;
-  mobileLikePending.value = false;
-  clearTimeout(mobileTimer);
-});
-
 // === 生命周期 ===
 let tickTimer = null;
 
@@ -426,8 +338,6 @@ onMounted(() => {
 onUnmounted(() => {
   clearInterval(tickTimer);
   clearTimeout(followTimer);
-  clearTimeout(mobileTimer);
-  clearTimeout(burstTimer);
   // 根变量 / RAF / media 监听由 useSceneTransition 在 scope dispose 时清理
 });
 </script>
@@ -608,16 +518,41 @@ onUnmounted(() => {
   );
 }
 
-/* 点赞涟漪：单次播放，不常驻 */
-.like-burst {
-  animation: like-burst 700ms ease-out forwards;
+/* 沉浸底栏取景：复用同源已解码封面层向下延展，只作装饰，不参与布局 */
+.scene-extension {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--cover-size, 608px);
+  height: var(--bar-reserve, 64px);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - var(--cover-fade, 72px)), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - var(--cover-fade, 72px)), transparent 100%);
 }
-@keyframes like-burst {
-  0% { opacity: 0.9; transform: scale(0.985); }
-  100% { opacity: 0; transform: scale(1.02); }
+.scene-extension-layer {
+  position: absolute;
+  left: 0;
+  /* 先放在容器下方，再以顶边为轴垂直翻转：
+     原图底缘映射到延展容器 y=0，可见的 0..barReserve 即为底缘镜像，
+     不会再把整图翻到容器上方负坐标区域。 */
+  top: var(--cover-size, 608px);
+  width: var(--cover-size, 608px);
+  height: var(--cover-size, 608px);
+  object-fit: contain;
+  object-position: bottom center;
+  transform: scaleY(-1);
+  transform-origin: top center;
+  opacity: 0;
+  transition: opacity 700ms ease;
+  filter: brightness(0.9);
+}
+.scene-extension-layer.is-active {
+  opacity: 1;
 }
 
-/* 减少动态：图片/颜色/滚动/涟漪全部立即切换 */
+/* 减少动态：图片/颜色/滚动全部立即切换 */
 @media (prefers-reduced-motion: reduce) {
   .scene-layer,
   .lyric-line,
@@ -625,8 +560,8 @@ onUnmounted(() => {
   .lyric-translation {
     transition: none !important;
   }
-  .like-burst {
-    animation: none !important;
+  .scene-extension-layer {
+    transition: none !important;
   }
 }
 </style>

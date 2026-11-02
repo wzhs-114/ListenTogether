@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import { STORAGE_KEYS } from '../constants/keys';
 import client from '../api/client';
+import { useUserStore } from './user';
 
 export const useUiStore = defineStore('ui', () => {
     const isLiteMode = ref(false);
@@ -11,12 +12,38 @@ export const useUiStore = defineStore('ui', () => {
     const authorName = ref('ThorNex');
     const backWords = ref('THORNEX');
 
+    // 全局临时抽屉与搜索面板（底栏/头部/沉浸入口共用）
+    const activeDrawer = ref(null);   // 'queue' | 'members' | null
+    const isSearchOpen = ref(false);
+
     const toggleLiteMode = () => {
         isLiteMode.value = !isLiteMode.value;
     };
 
     const setVolume = (val) => {
         volume.value = Math.max(0, Math.min(1, val));
+    };
+
+    const toggleDrawer = (name) => {
+        activeDrawer.value = activeDrawer.value === name ? null : name;
+    };
+
+    const closeDrawer = () => {
+        activeDrawer.value = null;
+    };
+
+    const openSearch = () => {
+        const userStore = useUserStore();
+        if (userStore.isGuest) {
+            userStore.setPostNameAction(() => { isSearchOpen.value = true; });
+            userStore.showNameModal = true;
+            return;
+        }
+        isSearchOpen.value = true;
+    };
+
+    const closeSearch = () => {
+        isSearchOpen.value = false;
     };
 
     const fetchConfig = async () => {
@@ -46,6 +73,12 @@ export const useUiStore = defineStore('ui', () => {
         autoLiteMode,
         authorName,
         backWords,
+        activeDrawer,
+        isSearchOpen,
+        toggleDrawer,
+        closeDrawer,
+        openSearch,
+        closeSearch,
         fetchConfig
     };
 });

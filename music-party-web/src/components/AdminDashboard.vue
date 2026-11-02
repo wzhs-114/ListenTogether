@@ -74,11 +74,15 @@
                 </div>
                 <div class="p-4 space-y-4">
                   <!-- Control Grid -->
-                  <div class="grid grid-cols-3 gap-3">
+                  <div class="grid grid-cols-2 gap-3">
                     <button @click="execPlayerAction('PAUSE')" class="flex flex-col items-center justify-center p-4 bg-medical-50 border border-medical-200 hover:border-accent hover:text-accent transition-all group">
                       <Pause v-if="!playerStore.isPaused" class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
                       <Play v-else class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
                       <span class="text-[14px] font-bold font-mono">{{ playerStore.isPaused ? '恢复' : '暂停' }}</span>
+                    </button>
+                    <button @click="execPlayerAction('PREVIOUS')" class="flex flex-col items-center justify-center p-4 bg-medical-50 border border-medical-200 hover:border-accent hover:text-accent transition-all group">
+                      <SkipBack class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
+                      <span class="text-[14px] font-bold font-mono">上一首</span>
                     </button>
                     <button @click="execPlayerAction('SKIP')" class="flex flex-col items-center justify-center p-4 bg-medical-50 border border-medical-200 hover:border-accent hover:text-accent transition-all group">
                       <SkipForward class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
@@ -334,7 +338,7 @@ import { adminApi } from '../api/admin';
 import { useToast } from '../composables/useToast';
 import {
   Settings, X, Pause, Play, SkipForward, ListOrdered, Repeat1, Shuffle,
-  Lock, Unlock, ShieldAlert, Save, AlertTriangle,
+  Lock, Unlock, ShieldAlert, Save, AlertTriangle, SkipBack,
   PlayCircle, Database, Globe, Sliders, ShieldCheck, Radio
 } from 'lucide-vue-next';
 

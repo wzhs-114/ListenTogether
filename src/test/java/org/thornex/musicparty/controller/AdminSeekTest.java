@@ -80,6 +80,15 @@ class AdminSeekTest {
     }
 
     @Test
+    void adminPreviousDelegatesToPreviousNavigation() {
+        ResponseEntity<?> response = controller.playerAction("pw",
+                new AdminPlayerActionRequest("PREVIOUS"));
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        verify(player).previous("SYSTEM");
+    }
+
+    @Test
     void seekLockTypeIsSupported() {
         ResponseEntity<?> response = controller.setLock("pw", new AdminLockRequest("SEEK", false));
 
