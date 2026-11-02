@@ -179,9 +179,10 @@ const coverSize = computed(() => {
 const textLeft = computed(() => Math.round(coverSize.value * 0.95));
 const coverFade = computed(() => Math.max(32, Math.round(coverSize.value * 0.28)));
 const lyricsHeight = computed(() => {
-  const ratio = isCompact.value ? 0.3 : 0.42;
-  const min = isCompact.value ? 150 : 200;
-  const max = isCompact.value ? 260 : 420;
+  // 普通布局与 57de887 基线一致；仅沉浸使用更大的聚焦窗口
+  const ratio = isCompact.value ? 0.3 : (isImmersive.value ? 0.44 : 0.42);
+  const min = isCompact.value ? 150 : (isImmersive.value ? 220 : 200);
+  const max = isCompact.value ? 260 : (isImmersive.value ? 440 : 420);
   return Math.round(clamp(availableHeight.value * ratio, min, max));
 });
 const lyricsPad = computed(() => Math.round(lyricsHeight.value / 2));
@@ -397,6 +398,14 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+/* 仅沉浸：歌词列在右侧可用空间水平居中，并按实际列宽收敛字号 */
+.console-stage.is-immersive:not(.is-compact) .console-right-inner {
+  width: calc(100% - clamp(32px, 4vw, 80px));
+  max-width: 780px;
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
 /* 封面单层羽化：右缘约 28% 宽渐隐（+极轻上下羽化），不做全画布 fusion */
 .scene-stack {
   -webkit-mask-image:
@@ -463,6 +472,32 @@ onUnmounted(() => {
 .lyric-translation {
   color: rgb(var(--mp-muted));
   transition: color 200ms ease;
+}
+
+/* 仅沉浸（非 compact）：放大字号并按实际列宽响应；普通布局保持 57de887 基线 */
+.console-stage.is-immersive:not(.is-compact) .lyric-original {
+  font-size: clamp(22px, 1.7vw, 26px);
+  overflow-wrap: anywhere;
+}
+.console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
+  font-size: clamp(28px, 2.1vw, 32px);
+}
+.console-stage.is-immersive:not(.is-compact) .lyric-translation {
+  font-size: clamp(17px, 1.3vw, 20px);
+  overflow-wrap: anywhere;
+}
+
+/* 沉浸歌词列 <=420px 时按容器宽度收敛，普通布局无容器查询 */
+@container (max-width: 420px) {
+  .console-stage.is-immersive:not(.is-compact) .lyric-original {
+    font-size: clamp(20px, 7cqi, 22px);
+  }
+  .console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
+    font-size: clamp(24px, 8.2cqi, 26px);
+  }
+  .console-stage.is-immersive:not(.is-compact) .lyric-translation {
+    font-size: clamp(15px, 5cqi, 16px);
+  }
 }
 
 /* 沉浸画布上给歌词一点局部阴影，提升中等亮度底上的可读性（不抹灰整幅封面） */
