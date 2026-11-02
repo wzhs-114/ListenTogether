@@ -38,6 +38,8 @@
 
   /* CenterConsole 封面虚化背景的透明度（暗色下收敛，避免过亮） */
   --mp-cover-bg-opacity: 0.5;
+  /* 播放舞台底色里封面取色的占比：浅色保持清晰，暗色更深更暖 */
+  --console-tint-strength: 45%;
 }
 
 :root[data-theme='dark'] {
@@ -65,6 +67,7 @@
   --mp-accent-hover: 234 88 12;
 
   --mp-cover-bg-opacity: 0.38;
+  --console-tint-strength: 20%;
 }
 
 html,

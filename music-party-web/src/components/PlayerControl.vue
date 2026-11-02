@@ -1,5 +1,8 @@
 <template>
-  <div class="h-24 bg-surface border-t border-medical-200 flex items-center px-4 md:px-8 relative z-50 shadow-lg">
+  <div
+      class="h-24 flex items-center px-4 md:px-8 relative z-50"
+      :class="settings.isImmersive ? 'player-immersive' : 'bg-surface border-t border-medical-200 shadow-lg'"
+  >
     <!-- 封面 -->
     <div
         id="tutorial-source"
@@ -593,3 +596,14 @@ onUnmounted(() => {
   releaseDragPointerCapture();
 });
 </script>
+
+<style scoped>
+/* 沉浸播放：底栏半透明融入舞台取色底，不硬接白/黑块 */
+.player-immersive {
+  background-color: color-mix(in srgb, var(--console-base, rgb(var(--mp-bg))) 86%, transparent);
+  border-top: 1px solid color-mix(in srgb, rgb(var(--mp-line)) 40%, transparent);
+  box-shadow: none;
+  backdrop-filter: blur(18px) saturate(1.05);
+  -webkit-backdrop-filter: blur(18px) saturate(1.05);
+}
+</style>

@@ -225,12 +225,18 @@ const consoleVars = computed(() => {
   if (palette.value) {
     const tint = `${palette.value.r} ${palette.value.g} ${palette.value.b}`;
     vars['--mp-tint'] = tint;
-    vars['--console-base'] = `color-mix(in srgb, rgb(${tint}) 45%, rgb(var(--mp-bg)))`;
+    vars['--console-base'] = `color-mix(in srgb, rgb(${tint}) var(--console-tint-strength, 45%), rgb(var(--mp-bg)))`;
   } else {
     vars['--console-base'] = 'rgb(var(--mp-bg))';
   }
   return vars;
 });
+
+// 沉浸播放时底部播放条与舞台共用同一取色 surface：把统一底色同步到文档根变量
+watch(consoleVars, (vars) => {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.setProperty('--console-base', vars['--console-base']);
+}, { immediate: true });
 
 const trackTitle = computed(() => player.nowPlaying?.music?.name || '等待播放');
 const trackArtists = computed(() => {
@@ -381,6 +387,7 @@ onUnmounted(() => {
   clearTimeout(followTimer);
   clearTimeout(mobileTimer);
   clearTimeout(burstTimer);
+  document.documentElement.style.removeProperty('--console-base');
 });
 </script>
 

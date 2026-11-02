@@ -1,6 +1,6 @@
 <!-- src/components/layout/MainLayout.vue -->
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { Search, Users, ListMusic, X, Minimize2, Maximize2, Volume2, Activity, Settings, Sun, Moon, Monitor } from 'lucide-vue-next';
 import UserList from '../UserList.vue';
 import QueueList from '../QueueList.vue';
@@ -40,12 +40,33 @@ const toggleMobileUser = () => {
 const handleSearchClick = () => {
   emit('search');
 }
+
+// 沉浸播放：临时抽屉（成员 / 队列）与退出
+const immersiveDrawer = ref(null);
+const toggleImmersiveDrawer = (drawer) => {
+  immersiveDrawer.value = immersiveDrawer.value === drawer ? null : drawer;
+};
+const exitImmersive = () => {
+  settings.setImmersive(false);
+  immersiveDrawer.value = null;
+};
+watch(() => settings.isImmersive, (enabled) => {
+  if (enabled) {
+    mobileQueueOpen.value = false;
+    mobileUserOpen.value = false;
+  } else {
+    immersiveDrawer.value = null;
+  }
+});
 </script>
 
 <template>
-  <div class="h-[100dvh] w-screen flex flex-col relative overflow-hidden bg-medical-50">
+  <div
+      class="h-[100dvh] w-screen flex flex-col relative overflow-hidden"
+      :class="settings.isImmersive ? 'immersive-root' : 'bg-medical-50'"
+  >
     <!-- 1. 顶部栏 Header -->
-    <header v-if="!uiStore.isLiteMode" class="h-14 bg-surface border-b border-medical-200 flex justify-between items-center px-4 md:px-6 flex-shrink-0 relative z-50">
+    <header v-if="!uiStore.isLiteMode && !settings.isImmersive" class="h-14 bg-surface border-b border-medical-200 flex justify-between items-center px-4 md:px-6 flex-shrink-0 relative z-50">
       <div class="flex items-center gap-2 flex-shrink-0">
         <div class="w-2.5 h-2.5 md:w-3 md:h-3 bg-accent flex-shrink-0"></div>
         <div class="flex items-baseline gap-1">
@@ -97,9 +118,12 @@ const handleSearchClick = () => {
       </div>
     </header>
 
-    <!-- 2. 主体内容区 -->
-    <div v-if="!uiStore.isLiteMode" class="flex-1 flex overflow-hidden relative">
-      <aside class="w-44 2xl:w-52 bg-medical-50 border-r border-medical-200 hidden md:flex flex-col overflow-hidden">
+    <!-- 2. 主体内容区（沉浸播放时为铺满网页的舞台） -->
+    <div
+        v-if="!uiStore.isLiteMode || settings.isImmersive"
+        :class="settings.isImmersive ? 'absolute inset-0' : 'flex-1 flex overflow-hidden relative'"
+    >
+      <aside v-if="!settings.isImmersive" class="w-44 2xl:w-52 bg-medical-50 border-r border-medical-200 hidden md:flex flex-col overflow-hidden">
         <div class="flex-1 overflow-y-auto">
           <UserList />
         </div>
@@ -117,39 +141,88 @@ const handleSearchClick = () => {
         </div>
       </aside>
 
-      <main class="flex-1 bg-medical-100/30 relative flex flex-col overflow-hidden z-10">
+      <main :class="settings.isImmersive ? 'absolute inset-0 z-10' : 'flex-1 bg-medical-100/30 relative flex flex-col overflow-hidden z-10'">
         <slot></slot>
       </main>
 
-      <aside class="w-56 2xl:w-64 bg-surface border-l border-medical-200 hidden md:block overflow-hidden">
+      <aside v-if="!settings.isImmersive" class="w-56 2xl:w-64 bg-surface border-l border-medical-200 hidden md:block overflow-hidden">
         <QueueList />
       </aside>
 
-      <div class="md:hidden absolute top-4 right-4 z-40">
-        <button id="tutorial-queue-mobile" @click="toggleMobileQueue" class="p-2 bg-surface shadow border border-medical-200 rounded-sm">
-          <ListMusic class="w-5 h-5 text-medical-600"/>
-        </button>
-      </div>
-
-      <Transition name="slide-fade">
-        <div v-if="mobileQueueOpen" class="md:hidden absolute inset-0 bg-surface z-30 pt-4 overflow-y-auto overscroll-contain">
-          <div class="px-4 pb-2 border-b border-medical-100 mb-2 flex justify-between">
-            <span class="text-xs font-mono text-medical-400">QUEUE</span>
-            <button @click="mobileQueueOpen = false"><X class="w-4 h-4"/></button>
-          </div>
-          <QueueList />
+      <!-- 普通模式：移动端临时列表入口 -->
+      <template v-if="!settings.isImmersive">
+        <div class="md:hidden absolute top-4 right-4 z-40">
+          <button id="tutorial-queue-mobile" @click="toggleMobileQueue" class="p-2 bg-surface shadow border border-medical-200 rounded-sm">
+            <ListMusic class="w-5 h-5 text-medical-600"/>
+          </button>
         </div>
-      </Transition>
 
-      <Transition name="slide-fade">
-        <div v-if="mobileUserOpen" class="md:hidden absolute inset-0 bg-medical-50 z-30 pt-4 overflow-y-auto overscroll-contain">
-          <div class="px-4 pb-2 border-b border-medical-200 mb-2 flex justify-between">
-            <span class="text-xs font-mono text-medical-400">OPERATIVES</span>
-            <button @click="mobileUserOpen = false"><X class="w-4 h-4"/></button>
+        <Transition name="slide-fade">
+          <div v-if="mobileQueueOpen" class="md:hidden absolute inset-0 bg-surface z-30 pt-4 overflow-y-auto overscroll-contain">
+            <div class="px-4 pb-2 border-b border-medical-100 mb-2 flex justify-between">
+              <span class="text-xs font-mono text-medical-400">QUEUE</span>
+              <button @click="mobileQueueOpen = false"><X class="w-4 h-4"/></button>
+            </div>
+            <QueueList />
           </div>
-          <UserList />
+        </Transition>
+
+        <Transition name="slide-fade">
+          <div v-if="mobileUserOpen" class="md:hidden absolute inset-0 bg-medical-50 z-30 pt-4 overflow-y-auto overscroll-contain">
+            <div class="px-4 pb-2 border-b border-medical-200 mb-2 flex justify-between">
+              <span class="text-xs font-mono text-medical-400">OPERATIVES</span>
+              <button @click="mobileUserOpen = false"><X class="w-4 h-4"/></button>
+            </div>
+            <UserList />
+          </div>
+        </Transition>
+      </template>
+
+      <!-- 沉浸播放：小型入口 + 临时抽屉 -->
+      <template v-if="settings.isImmersive">
+        <div class="absolute right-3 top-3 z-[70] flex items-center gap-1.5 md:right-5 md:top-4">
+          <button class="immersive-chip" title="在线成员" @click="toggleImmersiveDrawer('members')">
+            <Users class="w-4 h-4" />
+            <span class="hidden sm:inline">成员</span>
+          </button>
+          <button class="immersive-chip" title="播放队列" @click="toggleImmersiveDrawer('queue')">
+            <ListMusic class="w-4 h-4" />
+            <span class="hidden sm:inline">队列</span>
+          </button>
+          <button class="immersive-chip" title="搜索歌曲" aria-label="搜索歌曲" @click="handleSearchClick">
+            <Search class="w-4 h-4" />
+            <span class="hidden sm:inline">搜索</span>
+          </button>
+          <button class="immersive-chip" title="设置" @click="settings.openSettings('personal')">
+            <Settings class="w-4 h-4" />
+            <span class="hidden sm:inline">设置</span>
+          </button>
+          <button id="tutorial-immersive-exit" class="immersive-chip" title="退出沉浸播放" aria-label="退出沉浸播放" @click="exitImmersive">
+            <Minimize2 class="w-4 h-4" />
+            <span class="hidden sm:inline">退出沉浸</span>
+          </button>
         </div>
-      </Transition>
+
+        <Transition name="slide-fade">
+          <div v-if="immersiveDrawer" class="absolute inset-0 z-[80] flex">
+            <div class="flex-1 bg-scrim/35 backdrop-blur-[2px]" @click="immersiveDrawer = null"></div>
+            <div class="flex h-full w-[280px] max-w-[86vw] flex-col border-l border-medical-200 bg-surface shadow-2xl md:w-[320px]">
+              <div class="flex flex-shrink-0 items-center justify-between border-b border-medical-200 px-4 py-3">
+                <span class="text-sm font-semibold text-medical-900">
+                  {{ immersiveDrawer === 'queue' ? '播放队列' : '在线成员' }}
+                </span>
+                <button class="text-medical-400 transition-colors hover:text-medical-900" aria-label="关闭列表" @click="immersiveDrawer = null">
+                  <X class="w-4 h-4" />
+                </button>
+              </div>
+              <div class="min-h-0 flex-1 overflow-y-auto">
+                <QueueList v-if="immersiveDrawer === 'queue'" />
+                <UserList v-else />
+              </div>
+            </div>
+          </div>
+        </Transition>
+      </template>
     </div>
 
     <!-- 3. 精简模式视图 -->
@@ -241,9 +314,40 @@ const handleSearchClick = () => {
       </div>
     </div>
 
-    <slot v-if="!uiStore.isLiteMode" name="player"></slot>
+    <div :class="settings.isImmersive ? 'absolute inset-x-0 bottom-0 z-40' : ''">
+      <slot v-if="!uiStore.isLiteMode || settings.isImmersive" name="player"></slot>
+    </div>
   </div>
 </template>
+
+<style scoped>
+/* 沉浸播放：整个网页使用与舞台一致的封面取色底 */
+.immersive-root {
+  background-color: rgb(var(--mp-bg));
+  background-color: var(--console-base, rgb(var(--mp-bg)));
+}
+
+/* 沉浸播放的悬浮入口 */
+.immersive-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background-color: rgb(var(--mp-scrim) / 0.35);
+  color: rgb(var(--mp-on-deep));
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background-color 150ms ease;
+}
+.immersive-chip:hover {
+  background-color: rgb(var(--mp-scrim) / 0.55);
+}
+</style>
 
 <style scoped>
 .slide-fade-enter-active, .slide-fade-leave-active { transition: all 0.3s ease; }

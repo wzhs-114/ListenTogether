@@ -31,11 +31,21 @@ function readShowTranslation() {
     }
 }
 
+function readImmersive() {
+    try {
+        // 默认关闭：只有显式存成 'true' 才开启
+        return localStorage.getItem(STORAGE_KEYS.IMMERSIVE) === 'true';
+    } catch (e) {
+        return false;
+    }
+}
+
 export const useSettingsStore = defineStore('settings', () => {
     // === 个人偏好 ===
     const themeMode = ref(readThemeMode());      // system | light | dark
     const resolvedTheme = ref('light');          // 实际生效：light | dark
     const showTranslation = ref(readShowTranslation());
+    const isImmersive = ref(readImmersive());    // 沉浸播放（铺满网页），独立本机记忆
 
     // === 设置面板 ===
     const isOpen = ref(false);
@@ -87,6 +97,10 @@ export const useSettingsStore = defineStore('settings', () => {
         showTranslation.value = !showTranslation.value;
     };
 
+    const setImmersive = (value) => {
+        isImmersive.value = !!value;
+    };
+
     const openSettings = (tab = 'personal') => {
         activeTab.value = tab === 'room' ? 'room' : 'personal';
         isOpen.value = true;
@@ -109,16 +123,24 @@ export const useSettingsStore = defineStore('settings', () => {
         } catch (e) { /* 忽略 */ }
     });
 
+    watch(isImmersive, (value) => {
+        try {
+            localStorage.setItem(STORAGE_KEYS.IMMERSIVE, value ? 'true' : 'false');
+        } catch (e) { /* 忽略 */ }
+    });
+
     return {
         themeMode,
         resolvedTheme,
         showTranslation,
+        isImmersive,
         isOpen,
         activeTab,
         initTheme,
         setThemeMode,
         setShowTranslation,
         toggleTranslation,
+        setImmersive,
         openSettings,
         closeSettings
     };

@@ -105,6 +105,25 @@
               </section>
 
               <section>
+                <h3 class="text-[13px] font-semibold text-title">沉浸播放</h3>
+                <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
+                  <span class="min-w-0">
+                    <span class="block text-[13px] font-medium text-title">铺满网页显示封面与歌词</span>
+                    <span class="mt-1 block text-[11px] leading-relaxed text-muted">
+                      开启后收起顶部栏和常驻列表，底部播放控制仍可用；可随时从右上角退出。只影响本机。
+                    </span>
+                  </span>
+                  <input
+                      v-model="settings.isImmersive"
+                      type="checkbox"
+                      class="mt-0.5 h-4 w-4 flex-shrink-0 cursor-pointer rounded border-line"
+                      style="accent-color: rgb(var(--mp-accent));"
+                      aria-label="沉浸播放"
+                  />
+                </label>
+              </section>
+
+              <section>
                 <h3 class="text-[13px] font-semibold text-title">歌词</h3>
                 <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
                   <span class="min-w-0">

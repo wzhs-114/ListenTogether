@@ -39,8 +39,8 @@
     <!-- 4. 全局弹窗 -->
     <SearchModal :isOpen="showSearch" @close="showSearch = false" />
     <NamePromptModal />
-    <ChatOverlay v-if="hasStarted && !uiStore.isLiteMode" />
-    <TutorialOverlay v-if="hasStarted && !uiStore.isLiteMode" />
+    <ChatOverlay v-if="hasStarted && (!uiStore.isLiteMode || settings.isImmersive)" />
+    <TutorialOverlay v-if="hasStarted && !uiStore.isLiteMode && !settings.isImmersive" />
     <AdminAuthModal />
     <AdminDashboard />
     <SettingsModal />
@@ -54,6 +54,7 @@ import { usePlayerStore } from './stores/player';
 import { useUserStore } from './stores/user';
 import { useUiStore } from './stores/ui';
 import { useAdminStore } from './stores/admin';
+import { useSettingsStore } from './stores/settings';
 import { useToast } from './composables/useToast';
 
 // Components
@@ -76,6 +77,7 @@ const player = usePlayerStore();
 const userStore = useUserStore();
 const uiStore = useUiStore();
 const adminStore = useAdminStore();
+const settings = useSettingsStore();
 // 显式开发预览（?preview=fixtures）时跳过房间密码与启动页；
 // 生产构建中该判定恒为 false。
 const devPreview = isDevPreviewRequested();
@@ -103,7 +105,7 @@ const maybeShowPwaHint = () => {
 
 // 自动性能优化：切后台自动进入精简模式
 useEventListener(document, 'visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && hasStarted.value && !player.isPaused && uiStore.autoLiteMode) {
+  if (document.visibilityState === 'hidden' && hasStarted.value && !player.isPaused && uiStore.autoLiteMode && !settings.isImmersive) {
     uiStore.isLiteMode = true;
   }
 });
