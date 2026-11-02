@@ -114,7 +114,7 @@ const steps = [
   },
   {
     targetId: 'tutorial-source',
-    content: '点击底部的小封面，可以跳转到歌曲的源网页。'
+    content: '点击底部的歌名，可以跳转到歌曲的源网页。'
   }
 ];
 

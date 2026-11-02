@@ -1,191 +1,215 @@
 // src/composables/useCoverPalette.js
 //
-// 从封面图提取“低饱和主色”，用于 CenterConsole 的背景氛围光。
+// 封面「场景取色」加载器（浏览器侧）。
 //
-// 取色策略（对应固定接口契约）：
-//   1. 优先正常封面图取色（同源 / 带 CORS / data URI）
-//   2. 失败时尝试同源封面代理 /api/music/cover/...（失败即可）
-//   3. 都失败 → palette=null，调用方回退主题默认色
+// 纯算法在 ../utils/scenePalette.js（无 DOM，可 node:test 覆盖）；本文件只负责：
+//   1. 正常封面 URL 优先；加载/CORS/取色失败时回退到同源已知曲目代理 URL。
+//   2. 单张图片 8s 超时；必须 decode 完成后才交付新场景。
+//   3. 场景缓存 LRU <= 64（模块级共享），并发请求去重（同一 URL 只加载一次）。
+//   4. 请求版本护栏：快速切歌时，旧请求晚到不得覆盖新场景。
+//   5. 切歌期间保留旧 scene/src（调用方继续显示旧封面），新图就绪后再替换。
+//   6. 失败/缺图回退主题默认场景（跟随个人浅色/深色），绝不永久保留上一首封面。
 //
-// 约束：
-//   - 只按封面 URL 缓存，LRU 上限 64 条，避免随歌曲数量无限增长
-//   - 单张图片加载超时 8s，避免 pending 永远悬挂
-//   - 异步结果带请求序号，快速切歌时旧结果不会污染新封面
-import { ref, watch } from 'vue';
+// 本文件不写 document 根变量、不做 700ms RAF 动画；这些由 CenterConsole 集成阶段统一处理。
+// 对外输出 scene（left/right/title/muted + 对比度）与 src（实际可展示的图片地址）。
+//
+// 兼容：继续导出 palette（右底色 {r,g,b} | null），旧 CenterConsole 无需改动即可工作。
+import { computed, onScopeDispose, ref, watch } from 'vue';
+import {
+    SCENE_SAMPLE_GRID,
+    THEME_FALLBACK,
+    buildScene,
+    createSceneCache,
+    parseRgbTriplet,
+    sampleCoverRegions,
+    sceneFromTheme,
+    sceneToCssVars
+} from '../utils/scenePalette.js';
+import { loadCoverImage } from '../utils/coverLoader.js';
 
 const MAX_CACHE_ENTRIES = 64;
-const LOAD_TIMEOUT_MS = 8000;
-const cache = new Map(); // url -> { r, g, b } | null，插入顺序即 LRU 顺序
 
-function cacheGet(url) {
-    if (!cache.has(url)) return undefined;
-    const value = cache.get(url);
-    cache.delete(url);
-    cache.set(url, value);
-    return value;
+// 模块级缓存：跨组件实例/切歌复用；只缓存成功取色的场景（失败不缓存，允许重试）
+const sceneCache = createSceneCache(MAX_CACHE_ENTRIES);
+const inflight = new Map(); // url -> Promise<{ scene, src }>
+
+let samplingCanvas = null;
+let samplingContext = null;
+
+function normalizeSource(value) {
+    return typeof value === 'string' ? value.trim() : '';
 }
 
-function cacheSet(url, value) {
-    if (cache.has(url)) cache.delete(url);
-    cache.set(url, value);
-    while (cache.size > MAX_CACHE_ENTRIES) {
-        const oldest = cache.keys().next().value;
-        cache.delete(oldest);
-    }
+function readCssRgb(name, fallback) {
+    if (typeof document === 'undefined' || !document.documentElement) return fallback;
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(name);
+    return parseRgbTriplet(raw) || fallback;
 }
 
-function rgbToHsl(r, g, b) {
-    r /= 255; g /= 255; b /= 255;
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    let h = 0;
-    let s = 0;
-    const l = (max + min) / 2;
-    if (max !== min) {
-        const d = max - min;
-        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-        switch (max) {
-            case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-            case g: h = (b - r) / d + 2; break;
-            default: h = (r - g) / d + 4;
-        }
-        h /= 6;
-    }
-    return { h, s, l };
-}
-
-function hslToRgb(h, s, l) {
-    let r, g, b;
-    if (s === 0) {
-        r = g = b = l;
-    } else {
-        const hue2rgb = (p, q, t) => {
-            if (t < 0) t += 1;
-            if (t > 1) t -= 1;
-            if (t < 1 / 6) return p + (q - p) * 6 * t;
-            if (t < 1 / 2) return q;
-            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-            return p;
-        };
-        const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-        const p = 2 * l - q;
-        r = hue2rgb(p, q, h + 1 / 3);
-        g = hue2rgb(p, q, h);
-        b = hue2rgb(p, q, h - 1 / 3);
-    }
-    return {
-        r: Math.round(r * 255),
-        g: Math.round(g * 255),
-        b: Math.round(b * 255)
-    };
-}
-
-/**
- * 压低饱和度并限制明度，得到适合大面积背景的柔和主色。
- * 不做“霓虹”效果：饱和度上限 0.4，明度限制在 0.3~0.62。
- */
-function toMutedColor(r, g, b) {
-    const { h, s, l } = rgbToHsl(r, g, b);
-    return hslToRgb(h, Math.min(s, 0.4), Math.min(0.62, Math.max(0.3, l)));
-}
-
-function loadImage(src) {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            img.src = '';
-            reject(new Error('cover image load timeout'));
-        }, LOAD_TIMEOUT_MS);
-
-        // CORS 失败时不要卡住页面：加载失败/取色失败都走主题回退色
-        img.crossOrigin = 'anonymous';
-        img.decoding = 'async';
-        img.onload = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            resolve(img);
-        };
-        img.onerror = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            reject(new Error('cover image load failed'));
-        };
-        img.src = src;
+/** 读取当前主题 token，生成缺图/失败时的默认场景。 */
+function resolveThemeScene() {
+    return sceneFromTheme({
+        bg: readCssRgb('--mp-bg', THEME_FALLBACK.light.bg),
+        title: readCssRgb('--mp-title', THEME_FALLBACK.light.title),
+        muted: readCssRgb('--mp-muted', THEME_FALLBACK.light.muted)
     });
 }
 
-async function extractColor(src) {
-    const cached = cacheGet(src);
-    if (cached !== undefined) return cached;
-
-    let result = null;
-    try {
-        const img = await loadImage(src);
-        const size = 32;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) throw new Error('canvas unavailable');
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-
-        let r = 0, g = 0, b = 0, count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-            if (data[i + 3] < 128) continue;
-            r += data[i];
-            g += data[i + 1];
-            b += data[i + 2];
-            count++;
-        }
-        if (!count) throw new Error('empty image');
-        result = toMutedColor(r / count, g / count, b / count);
-    } catch (e) {
-        // 跨域图片会被 canvas 标记为 tainted：失败后用代理图再试一次，仍失败则回退主题色
-        result = null;
+function getSamplingContext() {
+    if (typeof document === 'undefined') return null;
+    if (!samplingCanvas) {
+        samplingCanvas = document.createElement('canvas');
+        samplingCanvas.width = SCENE_SAMPLE_GRID;
+        samplingCanvas.height = SCENE_SAMPLE_GRID;
+        samplingContext = samplingCanvas.getContext('2d', { willReadFrequently: true });
     }
+    return samplingContext;
+}
 
-    cacheSet(src, result);
-    return result;
+/** 绘制 64×64 缩略图并运行纯算法；跨域污染会在这里抛错，由调用方回退代理。 */
+function sampleSceneFromImage(img) {
+    const ctx = getSamplingContext();
+    if (!ctx) throw new Error('canvas unavailable');
+    ctx.clearRect(0, 0, SCENE_SAMPLE_GRID, SCENE_SAMPLE_GRID);
+    ctx.drawImage(img, 0, 0, SCENE_SAMPLE_GRID, SCENE_SAMPLE_GRID);
+    const { data } = ctx.getImageData(0, 0, SCENE_SAMPLE_GRID, SCENE_SAMPLE_GRID);
+    const regions = sampleCoverRegions(data, SCENE_SAMPLE_GRID, SCENE_SAMPLE_GRID);
+    if (!regions.ok) throw new Error(regions.reason || 'cover image has no usable pixels');
+    const scene = buildScene(regions);
+    if (!scene) throw new Error('scene build failed');
+    return scene;
+}
+
+async function loadScene(url) {
+    const cached = sceneCache.get(url);
+    if (cached) {
+        // 颜色已缓存，但仍需 decode 图片用于展示；decode/加载失败则视为本次失败
+        await loadCoverImage(url);
+        return { scene: cached, src: url };
+    }
+    const img = await loadCoverImage(url);
+    const scene = sampleSceneFromImage(img);
+    sceneCache.set(url, scene);
+    return { scene, src: url };
+}
+
+/** 同一 URL 的并发加载只执行一次；失败/成功后从 inflight 移除。 */
+function getSceneTask(url) {
+    const existing = inflight.get(url);
+    if (existing) return existing;
+    const task = loadScene(url).finally(() => {
+        inflight.delete(url);
+    });
+    inflight.set(url, task);
+    return task;
 }
 
 /**
  * @param {import('vue').Ref<string>|import('vue').ComputedRef<string>} primarySource 正常封面 URL
  * @param {import('vue').Ref<string>|import('vue').ComputedRef<string>} fallbackSource 同源代理 URL
- * @returns {{ palette: import('vue').Ref<{r:number,g:number,b:number}|null>, status: import('vue').Ref<string> }}
- *          status: idle | loading | ok | failed
+ * @returns {{
+ *   palette: import('vue').Ref<{r:number,g:number,b:number}|null>, // 兼容旧调用方：右底色
+ *   scene: import('vue').Ref<object|null>,   // { left,right,title,muted,base,source,neutral,contrast,... }
+ *   src: import('vue').Ref<string>,          // 已 decode、可展示的封面地址（失败/缺图为 ''）
+ *   status: import('vue').Ref<'idle'|'loading'|'ok'|'failed'>,
+ *   ready: import('vue').ComputedRef<boolean>, // 当前 scene/src 是否已对应当前曲目
+ *   tokenVars: import('vue').ComputedRef<Record<string,string>>, // 4 个 RGB 变量 + --console-base
+ *   isNeutral: import('vue').ComputedRef<boolean>
+ * }}
  */
 export function useCoverPalette(primarySource, fallbackSource) {
     const palette = ref(null);
+    const scene = ref(null);
+    const src = ref('');
     const status = ref('idle');
-    let requestId = 0;
+    let requestToken = 0;
 
-    watch([primarySource, fallbackSource], async ([primary, fallback]) => {
-        const currentId = ++requestId;
+    const ready = computed(() => status.value !== 'loading');
+    const tokenVars = computed(() => (scene.value ? sceneToCssVars(scene.value) : {}));
+    const isNeutral = computed(() => !!scene.value?.neutral);
+
+    function applyThemeScene(nextStatus) {
+        scene.value = resolveThemeScene();
+        src.value = '';
         palette.value = null;
+        status.value = nextStatus;
+    }
 
-        if (!primary && !fallback) {
-            status.value = 'idle';
+    async function resolveSources(primary, fallback, token) {
+        const urls = [];
+        for (const value of [primary, fallback]) {
+            const url = normalizeSource(value);
+            if (url && !urls.includes(url)) urls.push(url);
+        }
+
+        if (urls.length === 0) {
+            if (token !== requestToken) return;
+            applyThemeScene('idle');
             return;
         }
+
         status.value = 'loading';
-
-        let color = primary ? await extractColor(primary) : null;
-        if (currentId !== requestId) return;
-
-        if (!color && fallback && fallback !== primary) {
-            color = await extractColor(fallback);
-            if (currentId !== requestId) return;
+        let result = null;
+        for (const url of urls) {
+            try {
+                const candidate = await getSceneTask(url);
+                if (token !== requestToken) return; // 旧请求晚到：丢弃
+                result = candidate;
+                break;
+            } catch (e) {
+                if (token !== requestToken) return;
+                // 继续尝试下一个来源（通常是同源代理）
+            }
         }
 
-        palette.value = color;
-        status.value = color ? 'ok' : 'failed';
+        if (token !== requestToken) return;
+        if (result) {
+            scene.value = result.scene;
+            src.value = result.src;
+            palette.value = result.scene.right;
+            status.value = 'ok';
+        } else {
+            // 失败必须回退「当前曲目」的默认场景，不能保留上一首封面
+            applyThemeScene('failed');
+        }
+    }
+
+    watch([primarySource, fallbackSource], ([primary, fallback]) => {
+        const token = ++requestToken;
+        const hasSource = !!(normalizeSource(primary) || normalizeSource(fallback));
+        if (!hasSource) {
+            applyThemeScene('idle');
+            return;
+        }
+        // 保留旧 scene/src，等新图 decode + 取色完成后再交付（切歌期间显示旧封面）
+        status.value = 'loading';
+        resolveSources(primary, fallback, token);
     }, { immediate: true });
 
-    return { palette, status };
+    // 主题切换：缺图/失败场景跟随个人主题；有封面的场景与主题无关。
+    let themeObserver = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+        themeObserver = new MutationObserver(() => {
+            const hasSource = !!(normalizeSource(primarySource.value) || normalizeSource(fallbackSource.value));
+            if (status.value === 'failed' || (!hasSource && status.value === 'idle')) {
+                const themeScene = resolveThemeScene();
+                scene.value = themeScene;
+                if (status.value === 'failed') palette.value = null;
+            }
+        });
+        themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['data-theme']
+        });
+    }
+
+    onScopeDispose(() => {
+        requestToken += 1; // 使在途请求失效
+        if (themeObserver) {
+            themeObserver.disconnect();
+            themeObserver = null;
+        }
+    });
+
+    return { palette, scene, src, status, ready, tokenVars, isNeutral };
 }

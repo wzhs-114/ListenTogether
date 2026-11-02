@@ -1,272 +1,235 @@
 <template>
   <div
-      class="h-24 flex items-center px-4 md:px-8 relative z-50"
+      class="player-root h-16 items-center gap-3 px-4 md:px-6 pt-3 relative z-50"
       :class="settings.isImmersive ? 'player-immersive' : 'bg-surface border-t border-medical-200 shadow-lg'"
   >
-    <!-- 封面：轻微圆角缩略图，无硬边框/切角/扫描线 -->
+    <!-- 底栏上沿进度条：视觉线 2px，命中区 12px，键盘可达 -->
     <div
-        id="tutorial-source"
-        @click="openSourcePage"
-        class="w-16 h-16 -mt-6 md:mt-0 flex-shrink-0 relative z-10 bg-deep cursor-pointer group overflow-hidden rounded-md"
-        title="打开歌曲来源页面"
-        aria-label="打开歌曲来源页面"
+        ref="progressTrackRef"
+        class="progress-hit group/progress absolute inset-x-0 top-0 z-30 h-3 select-none touch-none outline-none"
+        :class="canSeek ? 'cursor-pointer' : 'cursor-not-allowed'"
+        role="slider"
+        :tabindex="canSeek ? 0 : -1"
+        :aria-valuemin="0"
+        :aria-valuemax="durationMs"
+        :aria-valuenow="Math.round(displayProgressMs)"
+        :aria-valuetext="`${formatDuration(displayProgressMs)} / ${formatDuration(durationMs)}`"
+        :aria-disabled="!canSeek"
+        :title="seekTitle"
+        aria-label="播放进度"
+        @pointerdown="handleProgressPointerDown"
+        @keydown="handleProgressKeydown"
+        @keyup="handleProgressKeyup"
+        @blur="handleProgressBlur"
     >
-      <CoverImage
-          :src="nowPlaying?.music.coverUrl"
-          :fallback-src="coverProxyUrl"
-          :scanline="false"
-          class="w-full h-full transition-transform duration-300 group-hover:scale-105 group-hover:opacity-70"
-      />
+      <div class="absolute inset-x-0 top-1 h-0.5 scene-track rounded-full">
+        <span
+            v-for="(marker, index) in likeMarkers"
+            :key="index"
+            class="absolute top-1/2 z-20 h-1 w-1 -translate-y-1/2 rounded-full bg-accent/80"
+            :style="{ left: (marker / (durationMs || 1)) * 100 + '%' }"
+        ></span>
 
-      <!-- 悬浮时的遮罩和图标 -->
-      <div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-black/40">
-        <ExternalLink class="w-5 h-5 text-white" :stroke-width="1.75" />
+        <div
+            class="absolute inset-y-0 left-0 rounded-full transition-all duration-200 ease-linear"
+            :class="player.isErrorState ? 'bg-red-500' : 'bg-accent'"
+            :style="{ width: progressPercent + '%' }"
+        ></div>
+      </div>
+
+      <div
+          v-if="canSeek"
+          class="progress-thumb pointer-events-none absolute top-1 h-2.5 w-2.5 -translate-y-1/2 rounded-full border-2 border-surface bg-accent shadow transition-opacity duration-150"
+          :class="isDragging || isKeyboardAdjusting
+            ? 'opacity-100'
+            : 'opacity-0 group-hover/progress:opacity-100 group-focus-within/progress:opacity-100'"
+          :style="{ left: `calc(${progressPercent}% - 5px)` }"
+      ></div>
+
+      <div
+          v-if="isDragging || isKeyboardAdjusting"
+          class="pointer-events-none absolute top-5 -translate-x-1/2 whitespace-nowrap rounded bg-deep px-2 py-0.5 font-mono text-xs text-on-deep shadow"
+          :style="{ left: `${progressPercent}%` }"
+      >
+        {{ formatDuration(displayProgressMs) }}
       </div>
     </div>
 
-    <!-- 中间：信息与进度 -->
-    <div class="flex-1 ml-4 mr-4 md:mr-8 flex flex-col justify-center min-w-0">
-      <div class="flex justify-between items-end mb-1">
-        <div class="overflow-hidden w-full">
-          <!-- 标题显示逻辑与样式 -->
-          <h2 class="text-lg font-bold truncate leading-tight transition-colors duration-300"
-              :class="!player.connected ? 'text-orange-600 animate-pulse' : 'text-medical-900'"
+    <!-- 左侧：歌名/歌手（歌名沿用 tutorial-source 可点开来源） -->
+    <div class="flex min-w-0 flex-1 items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h2 class="min-w-0">
+          <button
+              id="tutorial-source"
+              type="button"
+              @click="openSourcePage"
+              class="block max-w-full truncate border-0 bg-transparent p-0 text-left text-base font-semibold leading-tight transition-colors duration-300 cursor-pointer hover:text-accent scene-title"
+              :class="!player.connected ? 'text-orange-600 animate-pulse' : ''"
+              title="打开歌曲来源页面"
+              aria-label="打开歌曲来源页面"
           >
             {{
               !player.connected
                   ? '!CONNECTION LOST!'
                   : (nowPlaying ? nowPlaying.music.name : 'WAITING FOR SIGNAL...')
             }}
-          </h2>
+          </button>
+        </h2>
 
-          <!-- 副标题显示逻辑与样式 -->
-          <p class="text-xs font-sans truncate transition-colors duration-300"
-             :class="!player.connected ? 'text-orange-500 animate-pulse' : 'text-medical-800/60'"
-          >
-            {{
-              !player.connected
-                  ? 'RECONNECT SERVER...'
-                  : (nowPlaying ? nowPlaying.music.artists.join(' / ') : 'SYSTEM STANDBY')
-            }}
-          </p>
-        </div>
-
-        <!-- 时间显示 -->
-        <div class="hidden md:block font-mono text-xs text-medical-800/60 flex-shrink-0 ml-2">
-           <span v-if="player.isLoading" class="text-accent animate-pulse">SYNCING SERVER...</span>
-           <span v-if="player.isBuffering" class="animate-pulse text-accent">BUFFERING...</span>
-           <span v-else>{{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}</span>
-        </div>
+        <p class="mt-0.5 truncate text-xs leading-tight transition-colors duration-300 scene-muted"
+           :class="!player.connected ? 'text-orange-500 animate-pulse' : ''"
+        >
+          {{
+            !player.connected
+                ? 'RECONNECT SERVER...'
+                : (nowPlaying ? nowPlaying.music.artists.join(' / ') : 'SYSTEM STANDBY')
+          }}
+        </p>
       </div>
 
-      <!-- 可拖拽进度条（拖动只预览；pointerup / 键盘提交各只发一次） -->
-      <div
-          ref="progressTrackRef"
-          class="group/progress relative -my-1.5 w-full select-none touch-none rounded py-2 outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          :class="canSeek ? 'cursor-pointer' : 'cursor-not-allowed'"
-          role="slider"
-          :tabindex="canSeek ? 0 : -1"
-          :aria-valuemin="0"
-          :aria-valuemax="durationMs"
-          :aria-valuenow="Math.round(displayProgressMs)"
-          :aria-valuetext="`${formatDuration(displayProgressMs)} / ${formatDuration(durationMs)}`"
-          :aria-disabled="!canSeek"
-          :title="seekTitle"
-          aria-label="播放进度"
-          @pointerdown="handleProgressPointerDown"
-          @keydown="handleProgressKeydown"
-          @keyup="handleProgressKeyup"
-          @blur="handleProgressBlur"
-      >
-        <div class="relative h-1.5 w-full rounded-full bg-medical-200">
-          <!-- 点赞打点 -->
-          <div
-              v-for="(marker, index) in likeMarkers"
-              :key="index"
-              class="absolute z-20 transition-all duration-300 transform -translate-y-1/2 top-1/2"
-              :style="{ left: (marker / (durationMs || 1)) * 100 + '%' }"
-          >
-            <Zap class="w-3 h-3 drop-shadow-md text-accent fill-accent" />
-          </div>
-
-          <!-- 进度填充 -->
-          <div
-              class="absolute inset-y-0 left-0 rounded-full transition-all duration-200 ease-linear"
-              :class="player.isErrorState ? 'bg-red-500' : 'bg-accent'"
-              :style="{ width: progressPercent + '%' }"
-          ></div>
-        </div>
-
-        <!-- 可拖动时的滑块（悬停/聚焦/拖动显示） -->
-        <div
-            v-if="canSeek"
-            class="pointer-events-none absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-surface bg-accent shadow transition-opacity duration-150"
-            :class="isDragging || isKeyboardAdjusting
-              ? 'opacity-100'
-              : 'opacity-0 group-hover/progress:opacity-100 group-focus-within/progress:opacity-100'"
-            :style="{ left: `calc(${progressPercent}% - 6px)` }"
-        ></div>
-
-        <!-- 拖动/键盘预览时间 -->
-        <div
-            v-if="isDragging || isKeyboardAdjusting"
-            class="pointer-events-none absolute -top-6 -translate-x-1/2 whitespace-nowrap rounded bg-deep px-1.5 py-0.5 font-mono text-[10px] text-on-deep shadow"
-            :style="{ left: `${progressPercent}%` }"
-        >
-          {{ formatDuration(displayProgressMs) }}
-        </div>
-      </div>
-      
-      <!-- 移动端简易控制：圆形图标按钮 -->
-      <div class="flex md:hidden items-center justify-end gap-2 mt-2">
-        <button
-            id="tutorial-download-mobile"
-            @click="downloadCurrentMusic"
-            class="ctl-btn ctl-btn-sm"
-            title="下载当前歌曲"
-            aria-label="下载当前歌曲"
-        >
-          <Download class="w-[18px] h-[18px]" :stroke-width="1.75" />
-        </button>
-        <button
-            id="tutorial-random-mobile"
-            @click="player.cyclePlayMode"
-            :disabled="!player.connected || player.isPlayModeLocked"
-            class="ctl-btn ctl-btn-sm"
-            :title="modeTitle"
-            :aria-label="modeTitle"
-        >
-          <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-[18px] h-[18px]" :stroke-width="1.75" />
-          <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-[18px] h-[18px]" :stroke-width="1.75" />
-          <Repeat1 v-else class="w-[18px] h-[18px]" :stroke-width="1.75" />
-        </button>
-         <button
-             id="tutorial-pause-mobile"
-             @click="player.togglePause"
-             :disabled="player.isPauseLocked && !player.isPaused"
-             class="play-circle play-circle-sm"
-             :title="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
-             :aria-label="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
-         >
-             <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-[18px] h-[18px]" :stroke-width="1.75" />
-             <template v-else>
-                 <Play v-if="player.isPaused" class="w-5 h-5" :stroke-width="1.8" />
-                 <Pause v-else class="w-5 h-5" :stroke-width="1.8" />
-             </template>
-         </button>
-         <button
-             @click="player.playNext"
-             :disabled="isSkipDisabled"
-             class="ctl-btn ctl-btn-sm relative"
-             :title="skipBtnTitle"
-             :aria-label="skipBtnTitle"
-         >
-             <SkipForward class="w-[18px] h-[18px]" :stroke-width="1.75" />
-             <!-- Badge -->
-             <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[8px] font-bold px-1 min-w-[12px] h-3 flex items-center justify-center rounded-full shadow-sm">
-                {{ player.currentVotes }}
-             </div>
-         </button>
+      <div class="hidden md:block font-mono text-xs flex-shrink-0 scene-muted">
+         <span v-if="player.isLoading" class="text-accent animate-pulse">同步中…</span>
+         <span v-if="player.isBuffering" class="animate-pulse text-accent">缓冲中…</span>
+         <span v-else>{{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}</span>
       </div>
     </div>
 
-    <!-- PC端：右侧控制区（圆形图标按钮，去掉方块与竖向分隔线） -->
-    <div class="hidden md:flex items-center gap-4 flex-shrink-0">
-      
-      <!-- 播放控制 -->
-      <div class="flex items-center gap-1.5">
-        <button
-            id="tutorial-download"
-            @click="downloadCurrentMusic"
-            class="ctl-btn"
-            title="下载当前歌曲"
-            aria-label="下载当前歌曲"
-        >
-          <Download class="w-5 h-5" :stroke-width="1.75" />
-        </button>
+    <div class="hidden md:flex flex-shrink-0 items-center gap-1.5">
+      <button
+          id="tutorial-random"
+          @click="player.cyclePlayMode"
+          :disabled="player.isPlayModeLocked"
+          class="ctl-btn"
+          :title="modeTitle"
+          :aria-label="modeTitle"
+      >
+          <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-5 h-5" :stroke-width="1.75" />
+          <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-5 h-5" :stroke-width="1.75" />
+          <Repeat1 v-else class="w-5 h-5" :stroke-width="1.75" />
+      </button>
 
-        <button
-            id="tutorial-random"
-            @click="player.cyclePlayMode"
-            :disabled="player.isPlayModeLocked"
-            class="ctl-btn"
-            :title="modeTitle"
-            :aria-label="modeTitle"
-        >
-            <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-5 h-5" :stroke-width="1.75" />
-            <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-5 h-5" :stroke-width="1.75" />
-            <Repeat1 v-else class="w-5 h-5" :stroke-width="1.75" />
-        </button>
-        
-        <button 
-            id="tutorial-pause"
-            @click="player.togglePause" 
-            :disabled="player.isPauseLocked && !player.isPaused"
-            class="play-circle"
-            :title="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
-            :aria-label="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
-        >
-            <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-[18px] h-[18px]" :stroke-width="1.75" />
-            <template v-else>
-                <Play v-if="player.isPaused" class="w-5 h-5" :stroke-width="1.8" />
-                <Pause v-else class="w-5 h-5" :stroke-width="1.8" />
-            </template>
-        </button>
+      <button
+          id="tutorial-pause"
+          @click="player.togglePause"
+          :disabled="player.isPauseLocked && !player.isPaused"
+          class="play-circle"
+          :title="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+          :aria-label="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+      >
+          <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+          <template v-else>
+              <Play v-if="player.isPaused" class="w-5 h-5" :stroke-width="1.8" />
+              <Pause v-else class="w-5 h-5" :stroke-width="1.8" />
+          </template>
+      </button>
 
-        <button 
-            @click="player.playNext" 
-            :disabled="isSkipDisabled" 
-            class="ctl-btn relative group/skip"
-            :title="skipBtnTitle"
-            :aria-label="skipBtnTitle"
-        >
-            <SkipForward class="w-5 h-5" :stroke-width="1.75" />
-            <!-- Badge -->
-            <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-sm shadow-sm">
-                {{ player.currentVotes }}
-            </div>
-            <!-- Wait Timer Hint -->
-            <div v-if="player.isVoteSkipEnabled && canVote && waitTimeLeft > 0" class="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-deep text-on-deep text-[8px] px-1 py-0.5 rounded-sm opacity-0 group-hover/skip:opacity-100 transition-opacity whitespace-nowrap">
-                {{ waitTimeLeft }}s 后可投票
-            </div>
-        </button>
-      </div>
+      <button
+          @click="player.playNext"
+          :disabled="isSkipDisabled"
+          class="ctl-btn relative group/skip"
+          :title="skipBtnTitle"
+          :aria-label="skipBtnTitle"
+      >
+          <SkipForward class="w-5 h-5" :stroke-width="1.75" />
+          <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full shadow-sm">
+              {{ player.currentVotes }}
+          </div>
+          <div v-if="player.isVoteSkipEnabled && canVote && waitTimeLeft > 0" class="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-deep text-on-deep text-[11px] px-1.5 py-0.5 rounded opacity-0 group-hover/skip:opacity-100 transition-opacity whitespace-nowrap">
+              {{ waitTimeLeft }}s 后可投票
+          </div>
+      </button>
+    </div>
 
-      <!-- 音量控制 -->
-      <div class="flex items-center gap-1.5">
-        <button
-            @click="toggleMute"
-            class="ctl-btn"
-            :title="ui.volume === 0 ? '取消静音' : '静音'"
-            :aria-label="ui.volume === 0 ? '取消静音' : '静音'"
-        >
-          <VolumeX v-if="ui.volume === 0" class="w-5 h-5" :stroke-width="1.75" />
-          <Volume1 v-else-if="ui.volume < 0.5" class="w-5 h-5" :stroke-width="1.75" />
-          <Volume2 v-else class="w-5 h-5" :stroke-width="1.75" />
-        </button>
+    <div class="player-right hidden md:flex flex-shrink-0 items-center gap-1.5">
+      <button
+          id="tutorial-download"
+          @click="downloadCurrentMusic"
+          class="ctl-btn"
+          title="下载当前歌曲"
+          aria-label="下载当前歌曲"
+      >
+        <Download class="w-5 h-5" :stroke-width="1.75" />
+      </button>
 
-        <!-- 滑块容器 -->
-        <div
-            ref="volumeTrackRef"
-            class="w-24 h-6 flex items-center relative cursor-pointer touch-none group/volume"
-            @mousedown="handleVolumeMouseDown"
-        >
-          <!-- 圆头轨道 -->
-          <div class="w-full h-1 bg-medical-200 rounded-full relative">
-            <!-- 橙色填充层与圆形小滑块 -->
-            <div
-                class="h-full bg-accent transition-colors relative rounded-full"
-                :style="{ width: (ui.volume * 100) + '%' }"
-            >
-              <div class="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-accent border border-surface shadow-sm transition-transform group-hover/volume:scale-110"></div>
-            </div>
+      <button
+          @click="toggleMute"
+          class="ctl-btn"
+          :title="ui.volume === 0 ? '取消静音' : '静音'"
+          :aria-label="ui.volume === 0 ? '取消静音' : '静音'"
+      >
+        <VolumeX v-if="ui.volume === 0" class="w-5 h-5" :stroke-width="1.75" />
+        <Volume1 v-else-if="ui.volume < 0.5" class="w-5 h-5" :stroke-width="1.75" />
+        <Volume2 v-else class="w-5 h-5" :stroke-width="1.75" />
+      </button>
+
+      <div
+          ref="volumeTrackRef"
+          class="w-24 h-6 flex items-center relative cursor-pointer touch-none group/volume"
+          @mousedown="handleVolumeMouseDown"
+      >
+        <div class="w-full h-1 scene-track rounded-full relative">
+          <div
+              class="h-full bg-accent transition-colors relative rounded-full"
+              :style="{ width: (ui.volume * 100) + '%' }"
+          >
+            <div class="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-accent border border-surface shadow-sm transition-transform group-hover/volume:scale-110"></div>
           </div>
         </div>
-
-        <div class="w-8 text-[10px] font-mono text-medical-400 text-right">
-          {{ Math.round(ui.volume * 100) }}%
-        </div>
       </div>
+
+      <div class="w-8 text-xs font-mono scene-muted text-right">
+        {{ Math.round(ui.volume * 100) }}%
+      </div>
+    </div>
+
+    <div class="flex md:hidden flex-shrink-0 items-center gap-1">
+      <button
+          id="tutorial-download-mobile"
+          @click="downloadCurrentMusic"
+          class="ctl-btn ctl-btn-sm"
+          title="下载当前歌曲"
+          aria-label="下载当前歌曲"
+      >
+        <Download class="w-[18px] h-[18px]" :stroke-width="1.75" />
+      </button>
+      <button
+          id="tutorial-random-mobile"
+          @click="player.cyclePlayMode"
+          :disabled="!player.connected || player.isPlayModeLocked"
+          class="ctl-btn ctl-btn-sm"
+          :title="modeTitle"
+          :aria-label="modeTitle"
+      >
+        <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+        <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+        <Repeat1 v-else class="w-[18px] h-[18px]" :stroke-width="1.75" />
+      </button>
+      <button
+          id="tutorial-pause-mobile"
+          @click="player.togglePause"
+          :disabled="player.isPauseLocked && !player.isPaused"
+          class="play-circle play-circle-sm"
+          :title="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+          :aria-label="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+      >
+          <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+          <template v-else>
+              <Play v-if="player.isPaused" class="w-5 h-5" :stroke-width="1.8" />
+              <Pause v-else class="w-5 h-5" :stroke-width="1.8" />
+          </template>
+      </button>
+      <button
+          @click="player.playNext"
+          :disabled="isSkipDisabled"
+          class="ctl-btn ctl-btn-sm relative"
+          :title="skipBtnTitle"
+          :aria-label="skipBtnTitle"
+      >
+          <SkipForward class="w-[18px] h-[18px]" :stroke-width="1.75" />
+          <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[12px] h-3 flex items-center justify-center rounded-full shadow-sm">
+              {{ player.currentVotes }}
+          </div>
+      </button>
     </div>
   </div>
 </template>
@@ -705,12 +668,73 @@ onUnmounted(() => {
   height: 42px;
 }
 
-/* 沉浸播放：底栏半透明融入舞台取色底，不硬接白/黑块 */
+/* 桌面：三栏 grid，中间控制组严格居中，右侧功能组靠右 */
+.player-root {
+  display: flex;
+}
+@media (min-width: 768px) {
+  .player-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .player-right {
+    justify-self: end;
+  }
+}
+
+/* 场景文字/轨道：普通模式跟随主题 */
+.scene-title {
+  color: rgb(var(--mp-title));
+}
+.scene-muted {
+  color: rgb(var(--mp-muted));
+}
+.scene-track {
+  background-color: rgb(var(--mp-line));
+}
+.progress-hit:focus-visible {
+  box-shadow: inset 0 0 0 2px rgb(var(--mp-accent) / 0.55);
+}
+
+/* 沉浸播放：底栏使用渲染层提供的左右封面 RGB 生成半透明渐变，并叠加模糊 */
 .player-immersive {
-  background-color: color-mix(in srgb, var(--console-base, rgb(var(--mp-bg))) 86%, transparent);
-  border-top: 1px solid color-mix(in srgb, rgb(var(--mp-line)) 40%, transparent);
+  background-image: linear-gradient(
+    90deg,
+    rgb(var(--mp-scene-left, var(--mp-bg)) / 0.90),
+    rgb(var(--mp-scene-right, var(--mp-bg)) / 0.90)
+  );
+  border-top: 1px solid rgb(var(--mp-scene-muted, var(--mp-line)) / 0.25);
   box-shadow: none;
-  backdrop-filter: blur(18px) saturate(1.05);
-  -webkit-backdrop-filter: blur(18px) saturate(1.05);
+  backdrop-filter: blur(20px) saturate(1.06);
+  -webkit-backdrop-filter: blur(20px) saturate(1.06);
+}
+
+/* 沉浸模式文字/图标/轨道使用与封面一致的对比色，不跟随个人明暗主题 */
+.player-immersive .scene-title {
+  color: rgb(var(--mp-scene-title, var(--mp-title)));
+}
+.player-immersive .scene-muted {
+  color: rgb(var(--mp-scene-muted, var(--mp-muted)));
+}
+.player-immersive .scene-track {
+  background-color: rgb(var(--mp-scene-muted, var(--mp-line)) / 0.30);
+}
+.player-immersive .progress-thumb {
+  border-color: rgb(var(--mp-scene-right, var(--mp-bg)));
+}
+.player-immersive .ctl-btn {
+  color: rgb(var(--mp-scene-muted, var(--mp-muted)));
+}
+.player-immersive .ctl-btn:hover {
+  background-color: rgb(var(--mp-scene-title, var(--mp-title)) / 0.12);
+  color: rgb(var(--mp-scene-title, var(--mp-title)));
+}
+.player-immersive .play-circle {
+  background-color: rgb(var(--mp-scene-title, var(--mp-title)) / 0.14);
+  color: rgb(var(--mp-scene-title, var(--mp-title)));
+}
+.player-immersive .play-circle:hover {
+  background-color: rgb(var(--mp-accent) / 0.20);
+  color: rgb(var(--mp-accent));
 }
 </style>

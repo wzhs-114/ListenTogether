@@ -14,8 +14,8 @@
           @click.self="settings.closeSettings()"
       >
         <div
-            class="flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
-            :class="isEmbeddedAdmin ? 'max-h-[92vh] max-w-[1200px]' : 'max-h-[86vh] max-w-[720px]'"
+            class="settings-readable flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+            :class="isEmbeddedAdmin ? 'max-h-[92vh] max-w-[1200px]' : 'max-h-[86vh] max-w-[780px]'"
         >
           <!-- Header -->
           <div class="flex flex-shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 md:px-6">
@@ -24,7 +24,7 @@
                 <Settings class="h-4 w-4 text-accent" />
                 设置
               </h2>
-              <p class="mt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-subtle">
+              <p class="mt-1 text-[13px] text-muted">
                 个人偏好 / 房间设置
               </p>
             </div>
@@ -42,7 +42,7 @@
             <button
                 v-for="tab in tabs"
                 :key="tab.value"
-                class="relative flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium transition-colors"
+                class="relative flex min-h-[40px] items-center gap-2 px-3 py-2.5 text-sm font-medium transition-colors"
                 :class="settings.activeTab === tab.value ? 'text-title' : 'text-muted hover:text-content'"
                 @click="settings.activeTab = tab.value"
             >
@@ -54,7 +54,7 @@
               ></span>
             </button>
             <span class="flex-1"></span>
-            <span class="hidden items-center gap-1 self-center pb-2 font-mono text-[10px] text-subtle md:flex">
+            <span class="hidden items-center gap-1 self-center pb-2 text-[13px] text-muted md:flex">
               <Lock class="h-3 w-3" />
               房间页需管理员验证
             </span>
@@ -69,8 +69,8 @@
             <div v-if="settings.activeTab === 'personal'" class="space-y-7">
               <section>
                 <div class="mb-3">
-                  <h3 class="text-[13px] font-semibold text-title">外观主题</h3>
-                  <p class="mt-1 text-[12px] leading-relaxed text-muted">
+                  <h3 class="text-base font-semibold text-title">外观主题</h3>
+                  <p class="mt-1 text-[13px] leading-relaxed text-muted">
                     跟随系统会随设备的明暗设置切换；主题只影响本机。
                   </p>
                 </div>
@@ -91,25 +91,25 @@
                       <component :is="option.icon" class="h-4 w-4" />
                     </span>
                     <span class="min-w-0">
-                      <span class="flex items-center gap-1.5 text-[13px] font-medium text-title">
+                      <span class="flex items-center gap-1.5 text-sm font-medium text-title">
                         {{ option.label }}
                         <Check v-if="settings.themeMode === option.value" class="h-3.5 w-3.5 text-accent" />
                       </span>
-                      <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ option.desc }}</span>
+                      <span class="mt-0.5 block text-[13px] leading-snug text-muted">{{ option.desc }}</span>
                     </span>
                   </button>
                 </div>
-                <p class="mt-2 font-mono text-[10px] text-subtle">
+                <p class="mt-2 text-[13px] text-muted">
                   当前生效：{{ settings.resolvedTheme === 'dark' ? '深色' : '浅色' }}
                 </p>
               </section>
 
               <section>
-                <h3 class="text-[13px] font-semibold text-title">沉浸播放</h3>
+                <h3 class="text-base font-semibold text-title">沉浸播放</h3>
                 <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
                   <span class="min-w-0">
-                    <span class="block text-[13px] font-medium text-title">铺满网页显示封面与歌词</span>
-                    <span class="mt-1 block text-[11px] leading-relaxed text-muted">
+                    <span class="block text-sm font-medium text-title">铺满网页显示封面与歌词</span>
+                    <span class="mt-1 block text-[13px] leading-relaxed text-muted">
                       开启后收起顶部栏和常驻列表，底部播放控制仍可用；可随时从右上角退出。只影响本机。
                     </span>
                   </span>
@@ -124,11 +124,11 @@
               </section>
 
               <section>
-                <h3 class="text-[13px] font-semibold text-title">歌词</h3>
+                <h3 class="text-base font-semibold text-title">歌词</h3>
                 <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
                   <span class="min-w-0">
-                    <span class="block text-[13px] font-medium text-title">显示歌词译文（双语）</span>
-                    <span class="mt-1 block text-[11px] leading-relaxed text-muted">
+                    <span class="block text-sm font-medium text-title">显示歌词译文（双语）</span>
+                    <span class="mt-1 block text-[13px] leading-relaxed text-muted">
                       勾选后原文下方显示译文；译文缺失时仅显示原文。默认勾选。
                     </span>
                   </span>
@@ -144,14 +144,14 @@
 
               <section class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="rounded-xl border border-line px-3 py-2.5">
-                  <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-subtle">当前身份</p>
-                  <p class="mt-1 truncate text-[13px] font-medium text-title">{{ userStore.currentUser.name || '游客' }}</p>
-                  <p class="text-[11px] text-muted">{{ userStore.isGuest ? '游客（需设置名字）' : '正式成员' }}</p>
+                  <p class="text-[13px] text-muted">当前身份</p>
+                  <p class="mt-1 truncate text-base font-medium text-title">{{ userStore.currentUser.name || '游客' }}</p>
+                  <p class="text-[13px] text-muted">{{ userStore.isGuest ? '游客（需设置名字）' : '正式成员' }}</p>
                 </div>
                 <div class="rounded-xl border border-line px-3 py-2.5">
-                  <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-subtle">版本</p>
-                  <p class="mt-1 truncate font-mono text-[13px] text-title">{{ appVersion }}</p>
-                  <p class="text-[11px] text-muted">个人设置只影响本机</p>
+                  <p class="text-[13px] text-muted">版本</p>
+                  <p class="mt-1 truncate text-base text-title">{{ appVersion }}</p>
+                  <p class="text-[13px] text-muted">个人设置只影响本机</p>
                 </div>
               </section>
             </div>
@@ -163,14 +163,14 @@
                 <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
                   <Lock class="h-5 w-5" />
                 </div>
-                <h3 class="mt-4 text-[15px] font-semibold text-title">房间管理已锁定</h3>
-                <p class="mx-auto mt-2 max-w-[360px] text-[12px] leading-relaxed text-muted">
+                <h3 class="mt-4 text-lg font-semibold text-title">房间管理已锁定</h3>
+                <p class="mx-auto mt-2 max-w-[460px] text-[13px] leading-relaxed text-muted">
                   房间管理会影响所有成员。请输入管理员密码进行验证。
                 </p>
 
                 <form class="mt-5 space-y-3 text-left" @submit.prevent="handleVerify">
                   <div>
-                    <label class="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-subtle" for="room-admin-password">
+                    <label class="mb-1.5 block text-[13px] text-muted" for="room-admin-password">
                       管理员密码
                     </label>
                     <input
@@ -180,23 +180,23 @@
                         type="password"
                         autocomplete="off"
                         placeholder="输入管理员密码"
-                        class="w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-[13px] text-title outline-none transition-colors placeholder:text-subtle focus:border-accent"
+                        class="w-full rounded-lg border border-line bg-canvas px-3 py-3 min-h-[40px] text-base text-title outline-none transition-colors placeholder:text-subtle focus:border-accent"
                         @keyup.enter="handleVerify"
                     />
                   </div>
                   <button
                       type="submit"
-                      class="flex w-full items-center justify-center gap-2 rounded-lg bg-strong px-3 py-2.5 text-[13px] font-semibold text-on-strong transition-opacity hover:opacity-90 disabled:opacity-50"
+                      class="flex w-full items-center justify-center gap-2 rounded-lg bg-strong px-3 py-3 min-h-[40px] text-sm font-semibold text-on-strong transition-opacity hover:opacity-90 disabled:opacity-50"
                       :disabled="loading || !password.trim()"
                   >
                     <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
                     <ShieldCheck v-else class="h-4 w-4" />
                     {{ loading ? '验证中…' : '验证并进入' }}
                   </button>
-                  <p v-if="errorMsg" class="text-[12px] text-red-500">{{ errorMsg }}</p>
+                  <p v-if="errorMsg" class="text-[13px] text-red-500">{{ errorMsg }}</p>
                 </form>
 
-                <p class="mt-4 font-mono text-[10px] leading-relaxed text-subtle">
+                <p class="mt-4 text-[13px] leading-relaxed text-muted">
                   也可以在聊天框输入 //admin 打开此页
                 </p>
               </div>
@@ -209,12 +209,12 @@
                       <ShieldCheck class="h-4 w-4" />
                     </span>
                     <div>
-                      <p class="text-[13px] font-semibold text-title">管理员已验证</p>
-                      <p class="text-[11px] text-muted">房间设置会影响所有成员，请谨慎操作</p>
+                      <p class="text-base font-semibold text-title">管理员已验证</p>
+                      <p class="text-[13px] text-muted">房间设置会影响所有成员，请谨慎操作</p>
                     </div>
                   </div>
                   <button
-                      class="flex-shrink-0 text-[11px] font-medium text-muted underline-offset-2 transition-colors hover:text-title hover:underline"
+                      class="flex min-h-[36px] flex-shrink-0 items-center text-sm font-medium text-muted underline-offset-2 transition-colors hover:text-title hover:underline"
                       @click="handleLogout"
                   >
                     退出验证
@@ -228,9 +228,9 @@
 
           <!-- Footer -->
           <div class="flex flex-shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-2.5 md:px-6">
-            <span class="font-mono text-[10px] text-subtle">ESC 关闭</span>
+            <span class="text-[13px] text-muted">ESC 关闭</span>
             <button
-                class="rounded-md px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-title"
+                class="rounded-md px-3 py-2 min-h-[36px] text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-title"
                 @click="settings.closeSettings()"
             >
               完成
@@ -350,3 +350,16 @@ function handleLogout() {
   error('已退出管理员验证');
 }
 </script>
+
+<style scoped>
+/* 可读性：控件高度与行高，不改变任何认证/接口逻辑 */
+.settings-readable {
+  line-height: 1.5;
+}
+.settings-readable input:not([type='checkbox']) {
+  min-height: 36px;
+}
+.settings-readable button {
+  min-height: 36px;
+}
+</style>

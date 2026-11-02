@@ -15,6 +15,7 @@
           : 'fixed inset-0 z-[120] flex items-center justify-center p-4 bg-scrim/45 backdrop-blur-md'"
     >
       <div
+          class="admin-readable"
           :class="embedded
             ? 'flex w-full flex-col overflow-hidden rounded-xl border border-line bg-canvas/30'
             : 'w-full max-w-5xl h-[90vh] bg-medical-50 shadow-2xl border border-medical-200 flex flex-col chamfer-br overflow-hidden'"
@@ -36,11 +37,11 @@
             </h2>
             <p
                 v-if="!embedded"
-                class="text-[10px] font-mono text-medical-400 mt-1 uppercase tracking-[0.2em]"
+                class="text-[14px] font-mono text-medical-400 mt-1 uppercase tracking-[0.2em]"
             >修改会同步给所有成员</p>
             <p
                 v-else
-                class="mt-1 font-mono text-[10px] uppercase tracking-[0.16em] text-subtle"
+                class="mt-1 font-mono text-[14px] uppercase tracking-[0.16em] text-subtle"
             >修改会同步给所有成员</p>
           </div>
           <div v-if="!embedded" class="flex items-center gap-4">
@@ -57,19 +58,19 @@
               : 'flex-1 overflow-y-auto p-4 md:p-6 space-y-6 custom-scroll bg-medical-50/50'"
         >
           
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
             
             <!-- Left Column: Playback & Parameters (7 cols) -->
-            <div class="lg:col-span-7 space-y-6">
+            <div class="space-y-5">
               
               <!-- Section: Playback Mastery -->
               <div class="bg-surface border border-medical-200 shadow-sm overflow-hidden chamfer-br">
                 <div class="p-3 bg-deep text-on-deep flex items-center justify-between">
                   <div class="flex items-center gap-2">
                     <PlayCircle class="w-4 h-4 text-accent" />
-                    <span class="text-xs font-bold uppercase tracking-widest font-mono">播放核心</span>
+                    <span class="admin-section-title text-sm font-bold">播放核心</span>
                   </div>
-                  <span class="text-[9px] font-mono opacity-60">{{ playerStore.isPaused ? '已暂停' : '播放中' }}</span>
+                  <span class="text-[14px] font-mono opacity-60">{{ playerStore.isPaused ? '已暂停' : '播放中' }}</span>
                 </div>
                 <div class="p-4 space-y-4">
                   <!-- Control Grid -->
@@ -77,17 +78,17 @@
                     <button @click="execPlayerAction('PAUSE')" class="flex flex-col items-center justify-center p-4 bg-medical-50 border border-medical-200 hover:border-accent hover:text-accent transition-all group">
                       <Pause v-if="!playerStore.isPaused" class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
                       <Play v-else class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
-                      <span class="text-[10px] font-bold font-mono">{{ playerStore.isPaused ? '恢复' : '暂停' }}</span>
+                      <span class="text-[14px] font-bold font-mono">{{ playerStore.isPaused ? '恢复' : '暂停' }}</span>
                     </button>
                     <button @click="execPlayerAction('SKIP')" class="flex flex-col items-center justify-center p-4 bg-medical-50 border border-medical-200 hover:border-accent hover:text-accent transition-all group">
                       <SkipForward class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
-                      <span class="text-[10px] font-bold font-mono">切歌</span>
+                      <span class="text-[14px] font-bold font-mono">切歌</span>
                     </button>
                     <button @click="execPlayerAction('SHUFFLE')" class="flex flex-col items-center justify-center p-4 bg-medical-50 border border-medical-200 hover:border-accent hover:text-accent transition-all group">
                       <ListOrdered v-if="playerStore.playMode === 'SEQUENTIAL'" class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
                       <Shuffle v-else-if="playerStore.playMode === 'SHUFFLE'" class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
                       <Repeat1 v-else class="w-6 h-6 mb-2 group-hover:scale-110 transition-transform" />
-                      <span class="text-[10px] font-bold font-mono">{{ playerStore.playMode === 'SEQUENTIAL' ? '顺序' : playerStore.playMode === 'SHUFFLE' ? '随机' : '单曲循环' }}</span>
+                      <span class="text-[14px] font-bold font-mono">{{ playerStore.playMode === 'SEQUENTIAL' ? '顺序' : playerStore.playMode === 'SHUFFLE' ? '随机' : '单曲循环' }}</span>
                     </button>
                   </div>
 
@@ -97,20 +98,20 @@
                     <div v-if="playerStore.isShuffle" class="grid grid-cols-2 gap-3 pb-3 border-b border-medical-100">
                       <div class="flex items-center justify-between">
                         <div class="flex flex-col">
-                          <span class="text-[10px] font-bold text-medical-800">{{ playerStore.isFairShuffle ? '公平模式' : '全部随机' }}</span>
-                          <span class="text-[8px] text-medical-400 font-mono uppercase">算法类型</span>
+                          <span class="text-[14px] font-bold text-medical-800">{{ playerStore.isFairShuffle ? '公平模式' : '全部随机' }}</span>
+                          <span class="text-[14px] text-medical-400 font-mono uppercase">算法类型</span>
                         </div>
-                        <button @click="execPlayerAction('TOGGLE_FAIR_SHUFFLE')" class="w-8 h-4 rounded-full relative transition-colors" :class="playerStore.isFairShuffle ? 'bg-accent' : 'bg-medical-300'">
-                          <div class="absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300" :style="{ transform: playerStore.isFairShuffle ? 'translateX(16px)' : 'translateX(0)' }"></div>
+                        <button @click="execPlayerAction('TOGGLE_FAIR_SHUFFLE')" class="admin-switch" role="switch" aria-label="公平随机模式" :aria-checked="playerStore.isFairShuffle">
+                          <span class="admin-switch-track" :class="{ 'is-on': playerStore.isFairShuffle }"><span class="admin-switch-knob"></span></span>
                         </button>
                       </div>
                       <div class="flex items-center justify-between border-l border-medical-100 pl-3">
                         <div class="flex flex-col">
-                          <span class="text-[10px] font-bold text-medical-800">{{ playerStore.allowOfflineShuffle ? '含离线' : '仅在线' }}</span>
-                          <span class="text-[8px] text-medical-400 font-mono uppercase">曲库范围</span>
+                          <span class="text-[14px] font-bold text-medical-800">{{ playerStore.allowOfflineShuffle ? '含离线' : '仅在线' }}</span>
+                          <span class="text-[14px] text-medical-400 font-mono uppercase">曲库范围</span>
                         </div>
-                        <button @click="execPlayerAction('TOGGLE_ALLOW_OFFLINE')" class="w-8 h-4 rounded-full relative transition-colors" :class="playerStore.allowOfflineShuffle ? 'bg-accent' : 'bg-medical-300'">
-                          <div class="absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300" :style="{ transform: playerStore.allowOfflineShuffle ? 'translateX(16px)' : 'translateX(0)' }"></div>
+                        <button @click="execPlayerAction('TOGGLE_ALLOW_OFFLINE')" class="admin-switch" role="switch" aria-label="随机包含离线成员歌曲" :aria-checked="playerStore.allowOfflineShuffle">
+                          <span class="admin-switch-track" :class="{ 'is-on': playerStore.allowOfflineShuffle }"><span class="admin-switch-knob"></span></span>
                         </button>
                       </div>
                     </div>
@@ -119,30 +120,30 @@
                     <div class="space-y-3">
                       <div class="flex items-center justify-between">
                         <div class="flex flex-col">
-                          <span class="text-[10px] font-bold text-medical-800">投票切歌模式</span>
-                          <span class="text-[8px] text-medical-400 font-mono uppercase">投票切歌</span>
+                          <span class="text-[14px] font-bold text-medical-800">投票切歌模式</span>
+                          <span class="text-[14px] text-medical-400 font-mono uppercase">投票切歌</span>
                         </div>
-                        <button @click="updateInstantConfig({ voteSkipEnabled: !playerStore.config.voteSkipEnabled })" class="w-8 h-4 rounded-full relative transition-colors" :class="playerStore.config.voteSkipEnabled ? 'bg-accent' : 'bg-medical-300'">
-                          <div class="absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300" :style="{ transform: playerStore.config.voteSkipEnabled ? 'translateX(16px)' : 'translateX(0)' }"></div>
+                        <button @click="updateInstantConfig({ voteSkipEnabled: !playerStore.config.voteSkipEnabled })" class="admin-switch" role="switch" aria-label="投票切歌模式" :aria-checked="playerStore.config.voteSkipEnabled">
+                          <span class="admin-switch-track" :class="{ 'is-on': playerStore.config.voteSkipEnabled }"><span class="admin-switch-knob"></span></span>
                         </button>
                       </div>
                       <div v-if="playerStore.config.voteSkipEnabled" class="grid grid-cols-2 gap-3 pt-1 border-t border-medical-100">
                         <div class="space-y-1">
-                          <label class="block text-[8px] font-bold text-medical-400 uppercase">比例 (0.1-1.0)</label>
+                          <label class="block text-[14px] font-bold text-medical-400 uppercase">比例 (0.1-1.0)</label>
                           <input 
                             :value="playerStore.config.voteSkipThreshold" 
                             @change="e => updateInstantConfig({ voteSkipThreshold: parseFloat(e.target.value) })"
                             type="number" step="0.1" min="0.1" max="1.0" 
-                            class="w-full bg-canvas border border-medical-200 px-2 py-1 text-[10px] outline-none focus:border-accent"
+                            class="w-full bg-canvas border border-medical-200 px-2 py-1 text-[14px] outline-none focus:border-accent"
                           />
                         </div>
                         <div class="space-y-1">
-                          <label class="block text-[8px] font-bold text-medical-400 uppercase">等待时间 (秒)</label>
+                          <label class="block text-[14px] font-bold text-medical-400 uppercase">等待时间 (秒)</label>
                           <input 
                             :value="playerStore.config.voteSkipWaitTime" 
                             @change="e => updateInstantConfig({ voteSkipWaitTime: parseInt(e.target.value) })"
                             type="number" min="0" 
-                            class="w-full bg-canvas border border-medical-200 px-2 py-1 text-[10px] outline-none focus:border-accent"
+                            class="w-full bg-canvas border border-medical-200 px-2 py-1 text-[14px] outline-none focus:border-accent"
                           />
                         </div>
                       </div>
@@ -151,7 +152,7 @@
 
                   <!-- Permission Locks -->
                   <div class="grid grid-cols-2 gap-2">
-                    <button v-for="lock in locks" :key="lock.key" @click="toggleLock(lock.key, !lock.value)" class="flex items-center justify-center gap-2 py-2 px-1 border transition-all text-[9px] font-bold font-mono" :class="lock.value ? 'bg-red-500/10 border-red-500/30 text-red-500' : 'bg-surface border-medical-200 text-medical-400 hover:border-accent hover:text-accent'">
+                    <button v-for="lock in locks" :key="lock.key" @click="toggleLock(lock.key, !lock.value)" class="flex items-center justify-center gap-2 py-2 px-1 border transition-all text-[14px] font-bold font-mono" :class="lock.value ? 'bg-red-500/10 border-red-500/30 text-red-500' : 'bg-surface border-medical-200 text-medical-400 hover:border-accent hover:text-accent'">
                       <Lock v-if="lock.value" class="w-3 h-3" />
                       <Unlock v-else class="w-3 h-3" />
                       {{ lock.cnLabel }}
@@ -164,36 +165,39 @@
               <div class="bg-surface border border-medical-200 shadow-sm overflow-hidden chamfer-br">
                 <div class="p-3 bg-deep text-on-deep flex items-center gap-2">
                   <Radio class="w-4 h-4" />
-                  <span class="text-xs font-bold uppercase tracking-widest font-mono">私人电台</span>
+                  <span class="admin-section-title text-sm font-bold">私人电台</span>
                 </div>
                 <div class="p-4 space-y-4">
                   <!-- 模式开关（两个开关都是"点选开启、再点关闭"；全关即整体关闭，无需独立"关闭"按钮） -->
                   <div class="space-y-1">
-                    <span class="text-[9px] font-bold text-medical-400 font-mono uppercase">模式 · 开关</span>
+                    <span class="text-[14px] font-bold text-medical-400 font-mono uppercase">模式 · 开关</span>
                     <div class="grid grid-cols-2 gap-1 p-1 bg-medical-50 border border-medical-100">
                       <button @click="setPrivateDjMode(privateDj.mode === 'FM' ? 'OFF' : 'FM')"
-                              class="py-1.5 text-[10px] font-bold transition-colors"
+                              class="py-1.5 text-[14px] font-bold transition-colors"
                               :class="privateDj.mode === 'FM' ? 'bg-accent text-white' : 'text-medical-500 hover:bg-medical-200'">私人FM</button>
                       <button @click="setPrivateDjMode(privateDj.mode === 'DJ' ? 'OFF' : 'DJ')"
-                              class="py-1.5 text-[10px] font-bold transition-colors"
+                              class="py-1.5 text-[14px] font-bold transition-colors"
                               :class="privateDj.mode === 'DJ' ? 'bg-accent text-white' : 'text-medical-500 hover:bg-medical-200'">私人DJ</button>
                     </div>
-                    <p class="text-[8px] text-medical-400">点选即开启，再点已选中的模式即关闭；私人DJ模式=先播语音再播歌；加入队列功能固定为私人FM</p>
+                    <p class="text-[14px] text-medical-400">点选即开启，再点已选中的模式即关闭；私人DJ模式=先播语音再播歌；加入队列功能固定为私人FM</p>
                   </div>
 
                   <!-- 三个功能开关 -->
                   <div class="space-y-2">
                     <div v-for="sw in privateDjSwitches" :key="sw.field" class="flex items-center justify-between p-2 bg-medical-50 border border-medical-100">
                       <div class="flex flex-col">
-                        <span class="text-[10px] font-bold text-medical-800">{{ sw.label }}</span>
-                        <span class="text-[8px] text-medical-400 font-mono uppercase">{{ sw.hint }}</span>
+                        <span class="text-[14px] font-bold text-medical-800">{{ sw.label }}</span>
+                        <span class="text-[14px] text-medical-400 font-mono uppercase">{{ sw.hint }}</span>
                       </div>
                       <button @click="togglePrivateDjSwitch(sw.field)"
-                              class="w-8 h-4 rounded-full relative transition-colors disabled:opacity-40"
-                              :class="privateDj[sw.field] ? 'bg-accent' : 'bg-medical-300'"
+                              class="admin-switch"
+                              role="switch"
+                              :aria-label="sw.label + '开关'"
+                              :aria-checked="privateDj[sw.field]"
                               :disabled="privateDj.mode === 'OFF'">
-                        <div class="absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300"
-                             :style="{ transform: privateDj[sw.field] ? 'translateX(16px)' : 'translateX(0)' }"></div>
+                        <span class="admin-switch-track" :class="{ 'is-on': privateDj[sw.field] }">
+                          <span class="admin-switch-knob"></span>
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -204,17 +208,17 @@
               <div class="bg-surface border border-medical-200 shadow-sm overflow-hidden chamfer-br">
                 <div class="p-3 bg-deep text-on-deep flex items-center gap-2">
                   <Sliders class="w-4 h-4" />
-                  <span class="text-xs font-bold uppercase tracking-widest font-mono">系统参数</span>
+                  <span class="admin-section-title text-sm font-bold">系统参数</span>
                 </div>
                 <div class="p-4 space-y-4">
                   <div class="grid grid-cols-2 gap-x-4 gap-y-3">
                   <div v-for="(val, key) in systemFields" :key="key" class="space-y-1">
-                      <label class="block text-[9px] font-bold text-medical-400 font-mono uppercase">{{ key }}</label>
-                      <input v-model.number="configProxy[val.field]" type="number" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-xs outline-none focus:border-accent font-mono" />
+                      <label class="block text-[14px] font-bold text-medical-400 font-mono uppercase">{{ key }}</label>
+                      <input v-model.number="configProxy[val.field]" type="number" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-sm outline-none focus:border-accent font-mono" />
                     </div>
                   </div>
 
-                  <button @click="saveSystemConfig" class="w-full bg-strong text-on-strong py-2 text-xs font-bold hover:bg-accent hover:text-white transition-colors flex items-center justify-center gap-2">
+                  <button @click="saveSystemConfig" class="w-full bg-strong text-on-strong py-2 text-sm font-bold hover:bg-accent hover:text-white transition-colors flex items-center justify-center gap-2">
                     <Save class="w-4 h-4" /> 应用并保存所有更改
                   </button>
                 </div>
@@ -222,37 +226,37 @@
             </div>
 
             <!-- Right Column: Environment & Danger Zone (5 cols) -->
-            <div class="lg:col-span-5 space-y-6">
+            <div class="space-y-5">
               
               <!-- Section: Room Environment -->
               <div class="bg-surface border border-medical-200 shadow-sm overflow-hidden chamfer-br">
                 <div class="p-3 bg-deep text-on-deep flex items-center gap-2">
                   <Globe class="w-4 h-4" />
-                  <span class="text-xs font-bold uppercase tracking-widest font-mono">环境配置</span>
+                  <span class="admin-section-title text-sm font-bold">环境配置</span>
                 </div>
                 <div class="p-4 space-y-4">
                   <!-- Password -->
                   <div class="space-y-2">
-                    <label class="block text-[10px] font-bold text-medical-400 uppercase font-mono">房间进入密码</label>
+                    <label class="block text-[14px] font-bold text-medical-400 uppercase font-mono">房间进入密码</label>
                     <div class="flex gap-2">
-                      <input v-model="roomPassword" placeholder="留空则设为公开" class="flex-1 bg-medical-50 border border-medical-200 px-3 py-1.5 text-xs outline-none focus:border-accent" />
-                      <button @click="updateRoomPassword" class="bg-strong text-on-strong px-3 py-1.5 text-[10px] font-bold hover:bg-accent hover:text-white">设置</button>
+                      <input v-model="roomPassword" placeholder="留空则设为公开" class="flex-1 bg-medical-50 border border-medical-200 px-3 py-1.5 text-sm outline-none focus:border-accent" />
+                      <button @click="updateRoomPassword" class="bg-strong text-on-strong px-3 py-1.5 text-[14px] font-bold hover:bg-accent hover:text-white">设置</button>
                     </div>
                   </div>
                   <!-- Toggles -->
                   <div class="grid grid-cols-2 gap-3">
                     <div class="p-3 bg-medical-50 border border-medical-100 flex flex-col items-center gap-2 rounded-sm">
-                      <span class="text-[9px] font-bold text-medical-400 uppercase font-mono">直播推流</span>
-                      <button @click="toggleStream" class="w-10 h-5 rounded-full relative transition-colors" :class="playerStore.streamActive ? 'bg-accent' : 'bg-medical-300'">
-                        <div class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform duration-300" :style="{ transform: playerStore.streamActive ? 'translateX(20px)' : 'translateX(0)' }"></div>
+                      <span class="text-[14px] font-bold text-medical-400 uppercase font-mono">直播推流</span>
+                      <button @click="toggleStream" class="admin-switch" role="switch" aria-label="直播推流" :aria-checked="playerStore.streamActive">
+                        <span class="admin-switch-track is-wide" :class="{ 'is-on': playerStore.streamActive }"><span class="admin-switch-knob"></span></span>
                       </button>
                     </div>
                     <div class="p-3 bg-medical-50 border border-medical-100 flex flex-col gap-2 rounded-sm">
-                      <span class="text-[9px] font-bold text-medical-400 uppercase font-mono text-center">数据清理</span>
+                      <span class="text-[14px] font-bold text-medical-400 uppercase font-mono text-center">数据清理</span>
                       <div class="flex flex-col gap-1 w-full">
-                        <button @click="clearData('QUEUE')" class="w-full py-1 border border-medical-200 text-[8px] font-bold hover:bg-red-50 hover:text-red-500 transition-all">清理播放队列</button>
-                        <button @click="clearData('OFFLINE')" class="w-full py-1 border border-medical-200 text-[8px] font-bold hover:bg-red-50 hover:text-red-500 transition-all">清理不在线成员歌曲</button>
-                        <button @click="clearData('CHAT')" class="w-full py-1 border border-medical-200 text-[8px] font-bold hover:bg-red-50 hover:text-red-500 transition-all">清理聊天记录</button>
+                        <button @click="clearData('QUEUE')" class="w-full py-1 border border-medical-200 text-[14px] font-bold hover:bg-red-50 hover:text-red-500 transition-all">清理播放队列</button>
+                        <button @click="clearData('OFFLINE')" class="w-full py-1 border border-medical-200 text-[14px] font-bold hover:bg-red-50 hover:text-red-500 transition-all">清理不在线成员歌曲</button>
+                        <button @click="clearData('CHAT')" class="w-full py-1 border border-medical-200 text-[14px] font-bold hover:bg-red-50 hover:text-red-500 transition-all">清理聊天记录</button>
                       </div>
                     </div>
                   </div>
@@ -263,18 +267,22 @@
               <div class="bg-surface border border-medical-200 shadow-sm overflow-hidden chamfer-br">
                 <div class="p-3 bg-deep text-on-deep flex items-center gap-2">
                   <Database class="w-4 h-4" />
-                  <span class="text-xs font-bold uppercase tracking-widest font-mono">平台凭据</span>
+                  <span class="admin-section-title text-sm font-bold">平台凭据</span>
                 </div>
                 <div class="p-4 space-y-4">
                    <div v-for="plat in platforms" :key="plat.id" class="space-y-2 border-b border-medical-50 pb-3 last:border-0 last:pb-0">
                     <div class="flex justify-between items-center">
-                      <span class="text-[10px] font-bold text-medical-600 font-mono">{{ plat.name }} // {{ plat.tokenName }}</span>
+                      <span class="text-[14px] font-bold text-medical-600 font-mono">{{ plat.name }} // {{ plat.tokenName }}</span>
                       <button 
                         @click="togglePlatform(plat.id)"
-                        class="w-8 h-4 rounded-full relative transition-colors"
-                        :class="playerStore.config[`${plat.id}Enabled`] ? 'bg-accent' : 'bg-medical-300'"
+                        class="admin-switch"
+                        role="switch"
+                        :aria-label="plat.name + '平台启用'"
+                        :aria-checked="playerStore.config[`${plat.id}Enabled`]"
                       >
-                        <div class="absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300" :style="{ transform: playerStore.config[`${plat.id}Enabled`] ? 'translateX(16px)' : 'translateX(0)' }"></div>
+                        <span class="admin-switch-track" :class="{ 'is-on': playerStore.config[`${plat.id}Enabled`] }">
+                          <span class="admin-switch-knob"></span>
+                        </span>
                       </button>
                     </div>
                     <div class="flex gap-2">
@@ -282,9 +290,9 @@
                         type="password"
                         v-model="plat.value" 
                         :placeholder="'输入新 ' + plat.tokenName + '...'" 
-                        class="flex-1 bg-medical-50 border border-medical-200 px-3 py-2 text-[10px] outline-none focus:border-accent font-mono"
+                        class="flex-1 bg-medical-50 border border-medical-200 px-3 py-2 text-[14px] outline-none focus:border-accent font-mono"
                       />
-                      <button @click="updateCookie(plat.id, plat.value)" class="bg-strong text-on-strong px-3 font-bold text-[10px] hover:bg-accent hover:text-white transition-colors">更新</button>
+                      <button @click="updateCookie(plat.id, plat.value)" class="bg-strong text-on-strong px-3 font-bold text-[14px] hover:bg-accent hover:text-white transition-colors">更新</button>
                     </div>
                   </div>
                 </div>
@@ -292,10 +300,10 @@
 
               <!-- Danger Zone -->
               <div class="p-4 bg-red-500/10 border border-red-500/25 chamfer-br flex flex-col gap-3">
-                <h4 class="text-red-600 text-[10px] font-black flex items-center gap-2 uppercase tracking-tighter">
+                <h4 class="text-red-600 admin-section-title flex items-center gap-2">
                   <AlertTriangle class="w-4 h-4" /> 危险区域
                 </h4>
-                <button @click="handleReset" class="w-full py-2 bg-red-600 text-white font-bold text-[10px] hover:bg-red-700 transition-all uppercase tracking-widest shadow-sm">
+                <button @click="handleReset" class="w-full py-2 bg-red-600 text-white font-bold text-[14px] hover:bg-red-700 transition-all uppercase tracking-widest shadow-sm">
                   全系统重置 (慎用)
                 </button>
               </div>
@@ -307,8 +315,8 @@
         <!-- Footer -->
         <div
             :class="embedded
-              ? 'flex items-center justify-between border-t border-line bg-surface px-4 py-2 text-[9px] font-mono text-subtle'
-              : 'p-3 bg-medical-100 border-t border-medical-200 flex justify-between items-center text-[9px] font-mono text-medical-400'"
+              ? 'flex items-center justify-between border-t border-line bg-surface px-4 py-2 text-[14px] font-mono text-subtle'
+              : 'p-3 bg-medical-100 border-t border-medical-200 flex justify-between items-center text-[14px] font-mono text-medical-400'"
         >
           <span class="flex items-center gap-1"><ShieldCheck class="w-3 h-3 text-green-500" /> 管理员已验证</span>
           <span>设置会对所有成员生效</span>
@@ -520,4 +528,96 @@ const handleReset = async () => {
 .custom-scroll::-webkit-scrollbar-track { background: transparent; }
 .custom-scroll::-webkit-scrollbar-thumb { @apply bg-medical-200 rounded-full; }
 .custom-scroll::-webkit-scrollbar-thumb:hover { @apply bg-medical-300; }
+
+/* ===== 可读性：统一最小字号、控件高度与 sans 正文字体 ===== */
+.admin-readable {
+  line-height: 1.5;
+}
+.admin-readable .text-\[8px\],
+.admin-readable .text-\[9px\],
+.admin-readable .text-\[10px\],
+.admin-readable .text-\[11px\],
+.admin-readable .text-\[12px\],
+.admin-readable .text-sm {
+  font-size: 14px !important;
+  line-height: 1.5 !important;
+}
+.admin-readable .font-mono {
+  font-family: inherit !important;
+  letter-spacing: normal !important;
+}
+.admin-readable .uppercase {
+  text-transform: none !important;
+  letter-spacing: normal !important;
+}
+.admin-section-title {
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 700;
+}
+.admin-readable input:not([type='checkbox']):not([type='range']) {
+  min-height: 36px;
+}
+.admin-readable button {
+  min-height: 36px;
+}
+
+/* 开关：按钮提供 >=36px 点击区域，视觉轨道保持原尺寸 */
+.admin-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+.admin-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.admin-switch:focus-visible {
+  outline: 2px solid rgb(var(--mp-accent) / 0.65);
+  outline-offset: 2px;
+}
+.admin-switch-track {
+  position: relative;
+  display: block;
+  width: 32px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: rgb(var(--mp-line-strong));
+  transition: background-color 200ms ease;
+}
+.admin-switch-track.is-wide {
+  width: 40px;
+  height: 20px;
+}
+.admin-switch-track.is-on {
+  background-color: rgb(var(--mp-accent));
+}
+.admin-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background-color: #fff;
+  transition: transform 200ms ease;
+}
+.admin-switch-track.is-wide .admin-switch-knob {
+  width: 16px;
+  height: 16px;
+}
+.admin-switch-track.is-on .admin-switch-knob {
+  transform: translateX(16px);
+}
+.admin-switch-track.is-wide.is-on .admin-switch-knob {
+  transform: translateX(20px);
+}
 </style>
