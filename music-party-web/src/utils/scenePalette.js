@@ -713,6 +713,131 @@ export function cloneScene(scene) {
     };
 }
 
+// ---------------------------------------------------------------------------
+// 沉浸派生场景
+// ---------------------------------------------------------------------------
+
+function smoothstep(edge0, edge1, value) {
+    const t = clamp((value - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+/** 保持色相/饱和关系，用 RGB 等比缩放把颜色亮度调到目标附近。 */
+function scaleToLuminance(color, targetLuminance) {
+    const source = normalizeRgb(color);
+    if (!source) return null;
+    const current = relativeLuminance(source);
+    if (!(targetLuminance > 0) || current <= 0) return { ...source };
+    let low = 0;
+    let high = 2.5;
+    for (let i = 0; i < 30; i += 1) {
+        const mid = (low + high) / 2;
+        if (relativeLuminance(scaleRgb(source, mid)) <= targetLuminance) low = mid;
+        else high = mid;
+    }
+    return scaleRgb(source, low);
+}
+
+/** 只向白色提亮，不反向压黑：用于保持沉浸场景的浅色标题/次级文字。 */
+function ensureLightContrast(background, foreground, target) {
+    let out = normalizeRgb(foreground) || { r: 255, g: 255, b: 255 };
+    for (let i = 0; i < 40; i += 1) {
+        if (contrastRatio(background, out) >= target) break;
+        out = mixRgb(out, { r: 255, g: 255, b: 255 }, 0.08);
+    }
+    return out;
+}
+
+/**
+ * 从现有封面 scene 派生「沉浸场景」。
+ *
+ * 只调整背景明度/色彩延展，不修改输入、不改变 buildScene / 采样 / 缓存 /
+ * sceneFromTheme 的默认输出。theme / 缺图 / 中性灰场景原样深拷贝，避免把无图弄成彩色。
+ *
+ * 曲线（基于 base.right 低分位色调 + raw 元信息）：
+ *   - base 亮度偏高（亮彩封面）：向 raw 的高光亮度温和提亮，并混入少量 raw 色彩，
+ *     保留更多明度与适度色彩（不荧光、不压成灰蓝）。
+ *   - base 亮度偏低（暗暖封面）：继续压深，维持深色延展，不把亮橙高光当背景。
+ *   - 左底：中性白底可保留少量来自白底的明度并轻微接色；彩色/暗左底保持深色。
+ *   - 文字：保持浅色，当前大字号歌词对比 >= 3:1，metadata 略低；不把高亮改黑。
+ *
+ * 输出保留 left/right/base/title/muted/source/neutral/raw/contrast 及 regionSource，
+ * 可直接用于 sceneToCssVars / interpolateScene。
+ *
+ * @param {object|null} baseScene useCoverPalette 的 scene（buildScene / sceneFromTheme）
+ * @returns {object|null}
+ */
+export function createImmersiveScene(baseScene) {
+    if (!baseScene) return null;
+    // theme / 缺图 / 中性灰：安全原样回退，绝不染色
+    if (baseScene.source !== 'cover' || baseScene.neutral) return cloneScene(baseScene);
+
+    const right = normalizeRgb(baseScene.right);
+    if (!right) return cloneScene(baseScene);
+    const left = normalizeRgb(baseScene.left) || right;
+    const rawRight = normalizeRgb(baseScene.raw?.right) || right;
+    const rawLeft = normalizeRgb(baseScene.raw?.left) || left;
+
+    const baseLum = relativeLuminance(right);
+    const rawLum = relativeLuminance(rawRight);
+    const lift = smoothstep(0.06, 0.15, baseLum);
+    const liftedLum = Math.min(0.24, baseLum + Math.max(0, rawLum - baseLum) * 0.22);
+    const deepenedLum = baseLum * 0.30;
+    const targetLum = deepenedLum + (liftedLum - deepenedLum) * lift;
+
+    // 保留 base 低分位色调，只做 RGB 等比明度调整 + 少量 raw 色彩混合
+    const baseTarget = scaleToLuminance(right, targetLum) || right;
+    const rawTarget = scaleToLuminance(rawRight, targetLum) || rawRight;
+    const rawWeight = 0.10 + 0.30 * lift;
+    const derivedRight = mixRgb(baseTarget, rawTarget, rawWeight);
+
+    // 左底：中性白底保留一点明度并轻微接色；暗/彩色左底继续深色延展
+    const leftHsv = rgbToHsv(left.r, left.g, left.b);
+    const leftLum = relativeLuminance(left);
+    const rawLeftLum = relativeLuminance(rawLeft);
+    let derivedLeft;
+    if (leftHsv.s < 0.12 && rawLeftLum > 0.5) {
+        const leftTargetLum = Math.min(0.13, leftLum + (rawLeftLum - leftLum) * 0.08);
+        const liftedLeft = scaleToLuminance(left, leftTargetLum) || left;
+        derivedLeft = mixRgb(liftedLeft, derivedRight, 0.15);
+    } else if (leftLum < 0.05) {
+        derivedLeft = scaleToLuminance(left, leftLum * 0.8) || left;
+    } else {
+        derivedLeft = { ...left };
+    }
+
+    // 保持浅色文字：大字号当前歌词 >= 3:1，metadata 略低；只提亮不压黑
+    const baseTitle = normalizeRgb(baseScene.title);
+    const baseMuted = normalizeRgb(baseScene.muted);
+    const titleSource = baseTitle && relativeLuminance(baseTitle) >= 0.35
+        ? baseTitle
+        : { r: 246, g: 248, b: 251 };
+    const mutedSource = baseMuted && relativeLuminance(baseMuted) >= 0.30
+        ? baseMuted
+        : { r: 214, g: 224, b: 233 };
+    const title = ensureLightContrast(derivedRight, titleSource, 3.0);
+    const muted = ensureLightContrast(derivedRight, mutedSource, 2.8);
+
+    return {
+        ...baseScene,
+        left: derivedLeft,
+        right: derivedRight,
+        base: derivedRight,
+        title,
+        muted,
+        source: 'cover',
+        neutral: false,
+        regionSource: baseScene.regionSource
+            ? { ...baseScene.regionSource }
+            : baseScene.regionSource,
+        raw: { left: { ...rawLeft }, right: { ...rawRight } },
+        contrast: {
+            title: contrastRatio(derivedRight, title),
+            muted: contrastRatio(derivedRight, muted)
+        }
+    };
+}
+
 /**
  * 场景颜色插值（供 700ms 颜色过渡逐帧调用）。
  * 任一场景为 null 时返回另一侧的拷贝；t 会被夹在 0~1。

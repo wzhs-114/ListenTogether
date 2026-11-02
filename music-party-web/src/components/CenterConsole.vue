@@ -6,6 +6,20 @@
       :style="consoleStyle"
   >
     <div class="console-content relative h-full w-full">
+      <!-- 沉浸装饰：同源封面模糊层，只向右侧取色底渗纹理，位于前景与文字之后 -->
+      <div v-if="isImmersive && !isCompact" class="scene-fusion" aria-hidden="true">
+        <img
+            v-for="(layer, index) in layers"
+            :key="`fusion-${layer.id}`"
+            :src="layer.src"
+            alt=""
+            draggable="false"
+            class="scene-fusion-layer"
+            :class="{ 'is-active': layer.active }"
+            :style="{ zIndex: index }"
+        />
+      </div>
+
       <!-- ===== 桌面/沉浸：完整 contain 方形封面贴左，右缘单层羽化融入取色底 ===== -->
       <div class="console-hero">
         <div class="relative h-full w-full select-none overflow-hidden">
@@ -53,6 +67,7 @@
       <!-- ===== 右侧：标题 + 聚焦歌词 ===== -->
       <div class="console-right">
         <div class="console-right-inner">
+          <div class="console-meta">
           <div class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-muted/80">
             <span v-if="requesterLabel" class="truncate">{{ requesterLabel }}</span>
             <span v-if="requesterLabel" class="text-muted/40">·</span>
@@ -70,8 +85,10 @@
             </h2>
             <p class="mt-1 truncate text-[12px] text-muted md:text-[13px]">{{ trackArtists }}</p>
           </div>
+          </div>
 
-          <div v-if="!isFollowing && lines.length > 0" class="mb-2 flex justify-end px-1">
+          <div class="console-lyrics-panel">
+          <div v-if="!isFollowing && lines.length > 0" class="lyrics-resume mb-2 flex justify-end px-1">
             <button
                 class="text-[13px] font-medium text-accent transition-colors hover:text-accent-hover"
                 @click="resumeFollow"
@@ -124,6 +141,7 @@
         </div>
       </div>
     </div>
+  </div>
 
     <!-- 封面场景向下延展 64px，仅作沉浸底栏真实磨砂的取景层；不改变封面比例与歌词高度 -->
     <div v-if="isImmersive" class="scene-extension" aria-hidden="true">
@@ -148,6 +166,7 @@ import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
 import { getCoverProxyUrl } from '../utils/cover';
+import { createImmersiveScene } from '../utils/scenePalette';
 import { useCoverPalette } from '../composables/useCoverPalette';
 import { useSceneTransition } from '../composables/useSceneTransition';
 import { ImageOff, Loader2, Pause, Play } from 'lucide-vue-next';
@@ -202,7 +221,9 @@ function clamp(value, min, max) {
 // === 封面场景：加载/取色 + 交叉淡入 + 根变量 700ms 过渡 ===
 const coverUrl = computed(() => player.nowPlaying?.music?.coverUrl || '');
 const proxyCoverUrl = computed(() => getCoverProxyUrl(player.nowPlaying?.music));
-const { scene, src, status } = useCoverPalette(coverUrl, proxyCoverUrl);
+const { scene: coverScene, src, status } = useCoverPalette(coverUrl, proxyCoverUrl);
+// 普通模式保持原 baseScene；仅沉浸派生融合场景，切模式仍走 useSceneTransition 的 700ms 变量过渡
+const scene = computed(() => isImmersive.value ? createImmersiveScene(coverScene.value) : coverScene.value);
 const { layers, reducedMotion, hasSettledLayer } = useSceneTransition({ scene, src, status });
 
 const showPlaceholder = computed(() => !hasSettledLayer.value);
@@ -398,6 +419,54 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+/* 普通/compact：metadata 与歌词面板不产生额外盒，保持 98a3ef7 原排版 */
+.console-meta,
+.console-lyrics-panel {
+  display: contents;
+}
+
+/* 仅沉浸：标题固定在右上，歌词独立落位在中下区，同一左对齐轴 */
+.console-stage.is-immersive:not(.is-compact) .console-right {
+  justify-content: flex-start;
+  z-index: 2;
+}
+.console-stage.is-immersive:not(.is-compact) .console-right-inner {
+  position: relative;
+  height: 100%;
+}
+.console-stage.is-immersive:not(.is-compact) .console-meta {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 12.5%;
+}
+.console-stage.is-immersive:not(.is-compact) .console-meta > div {
+  padding-left: 0;
+  padding-right: 0;
+}
+.console-stage.is-immersive:not(.is-compact) .console-lyrics-panel {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 58%;
+  height: var(--lyrics-height);
+  transform: translateY(-50%);
+}
+.console-stage.is-immersive:not(.is-compact) .lyrics-resume {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  margin: 0;
+  padding: 0;
+}
+.console-stage.is-immersive:not(.is-compact) .lyric-line {
+  padding-left: 0;
+  border-left-width: 0;
+}
+
 /* 仅沉浸：歌词列在右侧可用空间水平居中，并按实际列宽收敛字号 */
 .console-stage.is-immersive:not(.is-compact) .console-right-inner {
   width: calc(100% - clamp(32px, 4vw, 80px));
@@ -416,6 +485,68 @@ onUnmounted(() => {
     linear-gradient(to right, #000 0%, #000 calc(100% - var(--cover-fade, 72px)), transparent 100%),
     linear-gradient(to bottom, transparent 0%, #000 2%, #000 98%, transparent 100%);
   mask-composite: intersect;
+}
+
+/* 仅沉浸：更宽的自然右缘羽化，去掉普通布局的上下 2% 暗边 */
+.console-stage.is-immersive:not(.is-compact) .scene-stack {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    #000 52%,
+    rgb(0 0 0 / 0.85) 64%,
+    rgb(0 0 0 / 0.35) 80%,
+    transparent 100%
+  );
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    #000 52%,
+    rgb(0 0 0 / 0.85) 64%,
+    rgb(0 0 0 / 0.35) 80%,
+    transparent 100%
+  );
+  mask-composite: intersect;
+}
+
+/* 仅沉浸：模糊封面装饰层，只向右侧取色底渗纹理，不参与布局/交互 */
+.console-stage.is-immersive:not(.is-compact) .console-hero {
+  z-index: 1;
+}
+.scene-fusion {
+  position: absolute;
+  left: 0;
+  top: calc((100% - var(--bar-reserve, 0px)) / 2);
+  transform: translateY(-50%);
+  width: calc(var(--cover-size, 608px) + clamp(64px, 10vw, 140px));
+  height: var(--cover-size, 608px);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  -webkit-mask-image:
+    linear-gradient(to right, #000 0%, #000 45%, rgb(0 0 0 / 0.5) 65%, transparent 82%),
+    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, #000 0%, #000 45%, rgb(0 0 0 / 0.5) 65%, transparent 82%),
+    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+  mask-composite: intersect;
+}
+.scene-fusion-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--cover-size, 608px);
+  height: var(--cover-size, 608px);
+  object-fit: contain;
+  opacity: 0;
+  transform: scale(1.02);
+  transform-origin: center;
+  filter: blur(40px) saturate(1.04);
+  transition: opacity 700ms ease;
+}
+.scene-fusion-layer.is-active {
+  opacity: 0.5;
 }
 
 .scene-layer {
@@ -474,20 +605,24 @@ onUnmounted(() => {
   transition: color 200ms ease;
 }
 
-/* 仅沉浸（非 compact）：放大字号并按实际列宽响应；普通布局保持 57de887 基线 */
+/* 仅沉浸（非 compact）：收紧字重与字号；普通布局保持 98a3ef7 基线 */
 .console-stage.is-immersive:not(.is-compact) .lyric-original {
-  font-size: clamp(22px, 1.7vw, 26px);
+  font-size: clamp(22px, 1.6vw, 24px);
   overflow-wrap: anywhere;
+  transition: color 200ms ease;
+  text-shadow: none;
 }
 .console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
-  font-size: clamp(28px, 2.1vw, 32px);
+  font-size: clamp(26px, 1.9vw, 28px);
+  font-weight: 500;
 }
 .console-stage.is-immersive:not(.is-compact) .lyric-translation {
-  font-size: clamp(17px, 1.3vw, 20px);
+  font-size: clamp(16px, 1.2vw, 18px);
   overflow-wrap: anywhere;
+  text-shadow: none;
 }
 
-/* 沉浸歌词列 <=420px 时按容器宽度收敛，普通布局无容器查询 */
+/* 沉浸窄歌词列继续按实际容器宽度收敛 */
 @container (max-width: 420px) {
   .console-stage.is-immersive:not(.is-compact) .lyric-original {
     font-size: clamp(20px, 7cqi, 22px);
@@ -500,10 +635,15 @@ onUnmounted(() => {
   }
 }
 
-/* 沉浸画布上给歌词一点局部阴影，提升中等亮度底上的可读性（不抹灰整幅封面） */
-.console-stage.is-immersive .lyric-original,
-.console-stage.is-immersive .lyric-translation {
-  text-shadow: 0 1px 10px rgb(0 0 0 / 0.22);
+/* 沉浸滚动条视觉隐藏，滚轮/5s 跟随/回到当前行行为不变 */
+.console-stage.is-immersive:not(.is-compact) .lyrics-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.console-stage.is-immersive:not(.is-compact) .lyrics-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .scene-badge {
@@ -596,6 +736,9 @@ onUnmounted(() => {
     transition: none !important;
   }
   .scene-extension-layer {
+    transition: none !important;
+  }
+  .scene-fusion-layer {
     transition: none !important;
   }
 }
