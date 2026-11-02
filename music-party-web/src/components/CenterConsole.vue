@@ -1,203 +1,168 @@
-// ... existing code ...
 <template>
-  <div class="relative w-full h-full flex items-center justify-center overflow-hidden">
-
-    <!-- LAYER 0: 静态背景层 (最底层) -->
-    <div class="absolute inset-0 z-0 pointer-events-none">
-      <div class="absolute inset-0 bg-[linear-gradient(rgba(17,24,39,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(17,24,39,0.03)_1px,transparent_1px)] bg-[size:40px_40px]"></div>
-      <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[12vw] font-black text-medical-200/40 select-none whitespace-nowrap tracking-tighter blur-sm">
-        {{ uiStore.backWords.toUpperCase() }}
-      </div>
-      <!-- 四角标记 (移动端下移，避开右上角浮动队列按钮) -->
-      <div class="absolute top-14 md:top-8 left-8 w-8 h-8 border-t-2 border-l-2 border-medical-300"></div>
-      <div class="absolute top-14 md:top-8 right-8 w-8 h-8 border-t-2 border-r-2 border-medical-300"></div>
-      <div class="absolute bottom-8 left-8 w-8 h-8 border-b-2 border-l-2 border-medical-300"></div>
-      <div class="absolute bottom-8 right-8 w-8 h-8 border-b-2 border-r-2 border-medical-300"></div>
+  <div ref="consoleRef" class="console-stage relative w-full h-full overflow-hidden" :style="consoleVars">
+    <!-- ===== 氛围背景层：手机保留旧叠层；桌面以封面取色统一底色为主 ===== -->
+    <div class="absolute inset-0 pointer-events-none" aria-hidden="true">
+      <img
+          v-if="backgroundCoverUrl"
+          :src="backgroundCoverUrl"
+          alt=""
+          draggable="false"
+          class="absolute inset-0 w-full h-full object-cover scale-125 blur-[72px] saturate-[0.85] console-bg-image"
+      />
+      <div class="absolute inset-0 console-ambient md:hidden" :class="{ 'console-ambient--fallback': !palette }"></div>
+      <div class="absolute inset-0 console-scrim md:hidden"></div>
     </div>
 
-    <!-- LAYER 1: 动态视觉层 (Canvas) -->
-    <!-- 移动端随封面一起上移，保持背景圆环与封面同心 -->
-    <div class="absolute inset-0 z-10 flex items-center justify-center pointer-events-none -translate-y-12 md:translate-y-0">
-      <canvas
-          ref="canvasRef"
-          width="1200"
-          height="1200"
-          class="absolute left-1/2 top-1/2 -translate-x-1/4 -translate-y-1/3 w-[160vw] h-[160vw] md:w-[1000px] md:h-[1000px]"
-      ></canvas>
+    <!-- ===== 内容层：大封面贴左融合画布 + 右侧标题/歌词 ===== -->
+    <div class="relative h-full w-full flex flex-col items-center justify-center gap-6 px-4 py-4 md:block md:p-0">
 
-      <!-- 旋转圈圈 (CSS动画) -->
-      <div class="absolute inset-0 w-[320px] h-[320px] m-auto border border-medical-200 rounded-full animate-[spin_10s_linear_infinite] opacity-30 border-dashed"></div>
-      <div class="absolute inset-0 w-[340px] h-[340px] m-auto border border-medical-200 rounded-full animate-[spin_15s_linear_infinite_reverse] opacity-20"></div>
-    </div>
-
-    <!-- LAYER 2: 信息层 (歌词 & 日志) -->
-    <div class="absolute inset-0 z-20 pointer-events-none">
-      <!-- 左侧：同步歌词 -->
-      <div class="absolute font-mono transition-all duration-300
-                  inset-x-0 bottom-14 flex flex-col items-center justify-end h-72 pb-2
-                  md:inset-auto md:bottom-8 md:left-10 md:items-start md:justify-end md:h-auto md:w-80
-      ">
-        <div class="hidden md:block text-[10px] text-accent/80 mb-1 tracking-widest border-b border-accent/30 pb-1 w-16">
-          LYRIC_SYSTEM
-        </div>
-        <div class="w-full space-y-1 text-xs font-normal text-medical-900 leading-tight mix-blend-normal md:mix-blend-multiply md:text-medical-600 flex flex-col md:justify-end min-h-0">
-          <div v-if="parsedLyrics.length === 0" class="opacity-50 flex items-center justify-center md:justify-start">
-            <span class="text-accent/50 mr-2 text-[10px]">></span>NO_DATA_STREAM
-          </div>
-          <!-- 移动端歌词单行显示：过长歌词左右滚动（不再换行/顶出边框），桌面端保持换行 -->
-          <div
-              v-else
-              v-for="(line, i) in activeLines"
-              :key="`${line.time}-${i}`"
-              class="w-full transition-all duration-300"
-              :class="i === activeLines.length - 1 ? 'opacity-100 scale-105 md:scale-100 text-medical-900' : 'opacity-40 blur-[0.5px]'"
-          >
-            <div
-                :ref="el => setLineRef(el, i)"
-                class="flex items-center overflow-hidden whitespace-nowrap md:whitespace-normal"
-                :class="[
-                  // 当前行且文字溢出：黑色背景槽固定在容器上（居中，至多占屏幕 70%），文字在槽内滚动
-                  i === activeLines.length - 1 && isMobile && isOverflowing(i) ? 'bg-medical-900 text-white' : '',
-                  // 溢出行（当前或刚结束）：文字起始贴槽左缘，滚动/定格位置一致；其余行居中（桌面左对齐）
-                  isOverflowing(i) ? 'justify-start' : 'justify-center md:justify-start'
-                ]"
-                :style="isOverflowing(i) ? { maxWidth: `${Math.round(width * 0.7)}px`, width: 'fit-content', marginLeft: 'auto', marginRight: 'auto' } : {}"
-            >
-              <span class="hidden md:inline text-accent mr-2 text-[10px] flex-shrink-0" :class="{'animate-pulse': i === activeLines.length - 1}">></span>
-              <span
-                  class="inline-block whitespace-nowrap md:whitespace-normal will-change-transform"
-                  :class="[
-                    // 已测量且未溢出的当前行：保留紧凑黑底高亮（未测量前不渲染背景，避免闪全幅黑条）
-                    {'bg-medical-900 text-white px-1': i === activeLines.length - 1 && isMobile && isShort(i)},
-                    {'marquee-scroll': i === activeLines.length - 1 && isOverflowing(i) && isMobile}
-                  ]"
-                  :style="i === activeLines.length - 1 && isOverflowing(i) ? {
-                    animationDuration: marqueeDuration(line.text, line.time),
-                    '--mp-scroll-dist': `-${scrollDist(i)}px`   // 首字贴左缘 → 末字右缘贴右缘
-                  } : (isOverflowing(i) ? {
-                    transform: `translateX(-${scrollDist(i)}px)` // 刚结束的溢出行：无黑底，定格在滚动末尾位置
-                  } : {})"
-              >{{ line.text }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 右侧：伪系统日志 -->
-      <div class="absolute bottom-10 right-10 font-mono text-[10px] text-medical-400 text-right space-y-1 hidden md:block opacity-60">
-        <div v-for="(log, i) in logs" :key="i" class="animate-pulse">
-          {{ log }} <
-        </div>
-      </div>
-    </div>
-
-    <!-- LAYER 3: 核心实体层 (封面) -->
-    <!-- 移动端上移，给底部歌词腾出空间，观感更平衡 -->
-    <div class="relative z-30 flex items-center justify-center pointer-events-auto -translate-y-12 md:translate-y-0">
-      <div class="relative">
-        <div v-if="player.nowPlaying?.enqueuedById" class="absolute -top-4 right-0 text-[10px] font-mono text-accent flex items-center gap-2 z-20 select-none">
-          <span>REQ_BY</span>
-          <span class="font-bold text-medical-500 border-b border-medical-300 leading-tight">
-            {{ userStore.resolveName(player.nowPlaying.enqueuedById, player.nowPlaying.enqueuedByName) }}
-          </span>
-        </div>
-
+      <!-- 桌面左侧大视觉层：尺寸 min(中央实际高度, 中央宽约65%)，右缘渐隐融入同一底色 -->
+      <div class="console-hero">
         <div
             id="tutorial-like"
-            class="relative w-64 h-64 md:w-72 md:h-72 bg-medical-50 chamfer-br flex items-center justify-center overflow-hidden transition-all duration-500 cursor-pointer border border-white shadow-2xl"
-            :class="[
-                 // 仅保留暂停时的缩放/灰度
-                 player.isPaused ? 'scale-95 grayscale' : 'scale-100',
-                 hasLiked ? 'cursor-default' : 'cursor-pointer'
-             ]"
+            class="group relative h-full w-full select-none overflow-hidden"
+            :class="canLike ? 'cursor-pointer' : 'cursor-default'"
             @mouseenter="!isMobile && (isHovering = true)"
             @mouseleave="!isMobile && (isHovering = false)"
             @click="handleCoverClick"
         >
-          <!-- Loading 状态 -->
-          <div v-if="player.isLoading" class="absolute inset-0 z-50 bg-medical-900/50 backdrop-blur-sm flex flex-col items-center justify-center text-white">
-            <div class="w-12 h-12 border-4 border-white/30 border-t-white animate-spin mb-4"></div>
-            <span class="font-mono text-xs animate-pulse tracking-widest">FETCHING_AUDIO...</span>
+          <!-- 主封面：完整方图，object-contain，不做灰度化、不裁剪主体 -->
+          <CoverImage
+              :src="coverUrl"
+              :fallback-src="proxyCoverUrl"
+              fit="contain"
+              :scanline="false"
+              class="absolute inset-0 h-full w-full !bg-transparent"
+              @resolved="onCoverResolved"
+              @failed="onCoverFailed"
+          />
+
+          <!-- 加载态 -->
+          <div
+              v-if="player.isLoading"
+              class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-scrim/45 text-on-deep backdrop-blur-sm"
+          >
+            <Loader2 class="w-6 h-6 animate-spin" />
+            <span class="font-mono text-[10px] tracking-[0.22em]">载入中</span>
           </div>
 
-          <!-- [MODIFIED START] 交互遮罩层：全息HUD风格 -->
+          <!-- 点赞交互层（保留原点赞能力） -->
           <Transition
-              enter-active-class="transition-all duration-300 ease-out"
-              enter-from-class="opacity-0 scale-90"
-              enter-to-class="opacity-100 scale-100"
-              leave-active-class="transition-all duration-300 ease-in"
-              leave-from-class="opacity-100 scale-100"
-              leave-to-class="opacity-0 scale-95"
+              enter-active-class="transition duration-200 ease-out"
+              enter-from-class="opacity-0"
+              enter-to-class="opacity-100"
+              leave-active-class="transition duration-200 ease-in"
+              leave-from-class="opacity-100"
+              leave-to-class="opacity-0"
           >
             <div
-                v-if="isBursting || (!hasLiked && (isHovering || mobileLikePending)) || hasLiked"
-                class="absolute inset-0 z-40 flex items-center justify-center select-none"
-                :class="[
-                    // 已点赞状态下，只显示极淡的角落标记，不遮挡封面
-                    hasLiked && !isBursting ? 'opacity-100' : '',
-                    // 交互或爆发时，增加暗色扫描背景
-                    (isBursting || (!hasLiked && (isHovering || mobileLikePending))) ? 'bg-medical-900/40' : ''
-                ]"
+                v-if="showLikeOverlay"
+                class="absolute inset-0 z-10 flex items-center justify-center bg-scrim/40 backdrop-blur-[2px]"
             >
-              <!-- 1. 动态网格背景 (仅在交互时显示) -->
-              <div v-if="!hasLiked || isHovering" class="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.1)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.1)_1px,transparent_1px)] bg-[size:20px_20px] opacity-20"></div>
-
-              <!-- 2. 四角瞄准器 (HUD) -->
-              <div class="absolute top-2 left-2 w-2 h-2 border-t border-l border-white/50 transition-all duration-300" :class="isBursting ? 'w-4 h-4 border-accent' : ''"></div>
-              <div class="absolute top-2 right-2 w-2 h-2 border-t border-r border-white/50 transition-all duration-300" :class="isBursting ? 'w-4 h-4 border-accent' : ''"></div>
-              <div class="absolute bottom-2 left-2 w-2 h-2 border-b border-l border-white/50 transition-all duration-300" :class="isBursting ? 'w-4 h-4 border-accent' : ''"></div>
-              <div class="absolute bottom-2 right-2 w-2 h-2 border-b border-r border-white/50 transition-all duration-300" :class="isBursting ? 'w-4 h-4 border-accent' : ''"></div>
-
-              <!-- 3. 中央核心交互区 -->
-              <div class="relative flex flex-col items-center justify-center gap-2 group">
-
-                <!-- [MODIFIED START] 爆发动画：方形扩散 (去掉 rounded-full, 增加 border) -->
-                <!-- -inset-6 确保方形初始大小包裹住文字和图标 -->
-                <div v-if="isBursting" class="absolute -inset-6 border border-accent bg-accent/20 animate-ping duration-700 z-0"></div>
-                <!-- [MODIFIED END] -->
-
-                <!-- 图标逻辑: 闪电 -->
-                <div
-                    class="relative transition-all duration-300 transform z-10"
-                    :class="[
-                      isBursting ? 'scale-125 text-accent drop-shadow-[0_0_15px_rgba(var(--color-accent),0.9)]' :
-                      hasLiked ? 'text-accent scale-100 drop-shadow-[0_0_5px_rgba(var(--color-accent),0.5)]' :
-                      'text-white/70 scale-100 group-hover:scale-110 group-hover:text-white'
-                  ]"
-                >
-                  <Activity
-                      v-if="!hasLiked && (isHovering || mobileLikePending) && !isBursting"
-                      class="w-10 h-10 animate-pulse"
-                  />
-
-                  <Zap v-else class="w-10 h-10" :class="hasLiked || isBursting ? 'fill-current stroke-none' : ''" />
-                </div>
-
-
-                <!-- 状态文字 -->
-                <div class="flex items-center gap-1 font-mono text-[9px] tracking-[0.2em] transition-colors duration-300"
-                     :class="isBursting || hasLiked ? 'text-accent' : 'text-white/70'"
-                >
-                  <span v-if="isBursting">INJECTING...</span>
-                  <span v-else-if="hasLiked">WONDERFUL MUSIC</span>
-                  <span v-else>LIKE_THIS</span>
-                </div>
+              <div class="flex flex-col items-center gap-2 text-on-deep">
+                <Heart class="w-11 h-11" :class="isBursting ? 'fill-accent text-accent' : 'text-white/85'" />
+                <span class="font-mono text-[10px] tracking-[0.22em]">
+                  {{ isBursting ? '已点赞' : (mobileLikePending ? '再次点击确认' : '点赞') }}
+                </span>
               </div>
             </div>
           </Transition>
 
-          <img v-if="currentCover" :src="currentCover" class="absolute inset-0 w-full h-full object-cover opacity-80" :class="player.isPaused ? '' : 'animate-[pulse_4s_ease-in-out_infinite]'" />
-          <div v-else class="flex flex-col items-center text-medical-300">
-            <div class="w-16 h-16 border-2 border-medical-300 mb-2 rotate-45"></div>
-            <span class="font-mono text-xs tracking-widest">NO MEDIA</span>
-          </div>
-          <div class="absolute inset-0 bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAADCAYAAABS3WWCAAAAE0lEQVQYV2NkYGD4zwABjFAQAwBATgMJy2B8NAAAAABJRU5ErkJggg==')] opacity-20 pointer-events-none z-20"></div>
-
-          <!-- 状态标签：悬停或点赞时隐藏 -->
+          <!-- 已点赞角标：放在封面左侧不透明区域 -->
           <div
-              class="absolute top-0 left-0 z-50 px-3 py-1 font-mono text-xs font-bold chamfer-br transition-colors duration-300 bg-medical-900/80 backdrop-blur-sm text-white"
+              v-if="hasLiked && !isBursting"
+              class="absolute left-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-scrim/45 backdrop-blur"
           >
-            {{ player.isPaused ? 'PAUSED' : 'PLAYING' }}
+            <Heart class="w-4 h-4 fill-accent text-accent" />
+          </div>
+
+          <!-- 点赞涟漪 -->
+          <span v-if="isBursting" class="pointer-events-none absolute inset-0 z-20 border-2 border-accent/80 like-burst"></span>
+        </div>
+      </div>
+
+      <!-- 封面右缘与页面底色的融合层（避免硬卡片边界） -->
+      <div class="console-fusion pointer-events-none absolute inset-0 hidden md:block" aria-hidden="true"></div>
+
+      <!-- ===== 右侧文字层：桌面从中央宽约56%起，约40%宽叠在融合渐变上 ===== -->
+      <div class="console-right">
+        <div class="console-right-inner">
+          <!-- REQ / 播放状态元信息移到右侧，弱化为小号辅助信息 -->
+          <div class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-subtle/80">
+            <span v-if="requesterLabel" class="truncate">{{ requesterLabel }}</span>
+            <span v-if="requesterLabel" class="text-subtle/40">·</span>
+            <span class="flex items-center gap-1">
+              <Pause v-if="player.isPaused" class="w-2.5 h-2.5" />
+              <Play v-else class="w-2.5 h-2.5" />
+              {{ player.isPaused ? '已暂停' : '播放中' }}
+            </span>
+          </div>
+
+          <!-- 当前曲目：歌名/艺人放在歌词上方（长标题换行，不挤垮布局） -->
+          <div class="mb-3 px-1">
+            <h2 class="line-clamp-2 break-words text-[20px] font-semibold leading-tight text-title md:text-[26px]">{{ trackTitle }}</h2>
+            <p class="mt-1 truncate text-[12px] text-muted/80 md:text-[13px]">{{ trackArtists }}</p>
+          </div>
+
+          <div class="mb-2 flex items-center justify-between gap-3 px-1 md:mb-3">
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-[10px] md:text-[11px] uppercase tracking-[0.22em] text-subtle">歌词 / LYRICS</span>
+              <span
+                  v-if="settings.showTranslation && hasTranslation"
+                  class="rounded-full border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted"
+              >双语</span>
+            </div>
+            <button
+                v-if="!isFollowing && lines.length > 0"
+                class="font-mono text-[10px] md:text-[11px] text-accent transition-colors hover:text-accent-hover"
+                @click="resumeFollow"
+            >
+              回到当前行
+            </button>
+          </div>
+
+          <div
+              ref="lyricsScrollRef"
+              class="lyrics-scroll relative max-h-[30vh] flex-1 min-h-0 overflow-y-auto pr-2 md:max-h-none"
+              @wheel.passive="pauseFollow"
+              @touchmove.passive="pauseFollow"
+              @pointerdown="pauseFollow"
+          >
+            <div v-if="lyricView === 'loading'" class="flex h-full min-h-[80px] items-center">
+              <span class="font-mono text-[11px] tracking-[0.18em] text-subtle">歌词加载中…</span>
+            </div>
+            <div v-else-if="lyricView === 'error'" class="flex h-full min-h-[80px] items-center">
+              <span class="font-mono text-[11px] tracking-[0.18em] text-subtle">歌词加载失败</span>
+            </div>
+            <div v-else-if="lyricView === 'instrumental'" class="flex h-full min-h-[80px] items-center">
+              <span class="font-mono text-[11px] tracking-[0.18em] text-subtle">纯音乐，请欣赏</span>
+            </div>
+            <div v-else-if="lyricView === 'empty'" class="flex h-full min-h-[80px] items-center">
+              <span class="font-mono text-[11px] tracking-[0.18em] text-subtle">暂无歌词</span>
+            </div>
+            <div v-else-if="lyricView === 'idle'" class="flex h-full min-h-[80px] items-center">
+              <span class="font-mono text-[11px] tracking-[0.18em] text-subtle">等待播放…</span>
+            </div>
+
+            <ul v-else class="py-2">
+              <li
+                  v-for="(line, i) in lines"
+                  :key="`${line.time}-${i}`"
+                  :ref="el => setLineRef(el, i)"
+                  class="lyric-line border-l-2 py-1.5 pl-3.5 transition-colors duration-300 md:pl-5"
+                  :class="i === activeIndex ? 'is-active border-accent/70' : 'border-transparent'"
+              >
+                <p
+                    class="lyric-original text-[17px] leading-[1.6] transition-colors duration-300 md:text-[20px]"
+                    :class="i === activeIndex ? 'font-medium text-title' : 'text-content/70'"
+                >{{ line.text }}</p>
+                <p
+                    v-if="settings.showTranslation && line.translation"
+                    class="mt-1 text-[12px] leading-[1.5] transition-colors duration-300 md:text-[15px]"
+                    :class="i === activeIndex ? 'text-content/80' : 'text-muted/85'"
+                >{{ line.translation }}</p>
+              </li>
+            </ul>
           </div>
         </div>
       </div>
@@ -206,303 +171,372 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted, computed, watch } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { useWindowSize, useElementSize } from '@vueuse/core';
 import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
-import {useEventListener, useWindowSize} from '@vueuse/core';
-import { parseLyrics } from '../utils/parser';
-import { AudioVisualizer } from '../logic/AudioVisualizer';
-import { useUiStore } from '../stores/ui';
+import { useSettingsStore } from '../stores/settings';
+import { buildLyricLines } from '../utils/parser';
+import { getCoverProxyUrl } from '../utils/cover';
 import { useLikedSongs } from '../composables/useLikedSongs';
-import { Heart, Activity, Zap } from 'lucide-vue-next';
+import { useCoverPalette } from '../composables/useCoverPalette';
+import CoverImage from './CoverImage.vue';
+import { Heart, Loader2, Pause, Play } from 'lucide-vue-next';
 
-const userStore = useUserStore();
 const player = usePlayerStore();
-const uiStore = useUiStore();
+const userStore = useUserStore();
+const settings = useSettingsStore();
 const { addLikedSong } = useLikedSongs();
-const canvasRef = ref(null);
-const currentCover = computed(() => player.nowPlaying?.music.coverUrl);
 const { width } = useWindowSize();
 const isMobile = computed(() => width.value < 768);
 
-// === 交互逻辑 ===
-const isHovering = ref(false);       // PC Hover
-const mobileLikePending = ref(false);// 移动端第一次点击
-const mobileTimer = ref(null);       // 移动端定时器
-const isBursting = ref(false);       // 爆发状态（本地+广播）
+// === 大封面尺寸：min(中央实际高度, 中央宽约65%)，按容器实测值自适应 ===
+const consoleRef = ref(null);
+const { width: consoleWidth, height: consoleHeight } = useElementSize(consoleRef);
 
-
-const hasLiked = computed(() => {
-  return player.nowPlaying?.likedUserIds?.includes(userStore.userToken);
+const coverSize = computed(() => {
+  if (!consoleWidth.value || !consoleHeight.value) return 608;
+  // 1366×768 下约 616px；不设 360/400 小上限
+  return Math.round(Math.max(240, Math.min(consoleHeight.value, consoleWidth.value * 0.65)));
 });
 
+// === 封面与主色 ===
+const coverUrl = computed(() => player.nowPlaying?.music?.coverUrl || '');
+const proxyCoverUrl = computed(() => getCoverProxyUrl(player.nowPlaying?.music));
+// 背景优先使用实际加载成功的封面（主图或同源代理），避免失效封面产生破图/无限等待
+const backgroundCoverUrl = ref('');
+watch([coverUrl, proxyCoverUrl], ([primary, fallback]) => {
+  backgroundCoverUrl.value = primary || fallback || '';
+}, { immediate: true });
 
-// 特效冷却 (本地)
-const EFFECT_COOLDOWN = 1000;
-let lastEffectTime = 0;
+function onCoverResolved(resolvedSrc) {
+  backgroundCoverUrl.value = resolvedSrc || '';
+}
+function onCoverFailed() {
+  backgroundCoverUrl.value = '';
+}
 
-const handleCoverClick = () => {
-  if (hasLiked.value) return;
+const { palette } = useCoverPalette(coverUrl, proxyCoverUrl);
+
+// 封面尺寸 + 取色 surface 合并到中央根元素：
+// 封面、背景、右缘融合层共用同一封面取色底色，避免右侧退化成固定白/黑
+const consoleVars = computed(() => {
+  const vars = { '--console-cover-size': `${coverSize.value}px` };
+  if (palette.value) {
+    const tint = `${palette.value.r} ${palette.value.g} ${palette.value.b}`;
+    vars['--mp-tint'] = tint;
+    vars['--console-base'] = `color-mix(in srgb, rgb(${tint}) 45%, rgb(var(--mp-bg)))`;
+  } else {
+    vars['--console-base'] = 'rgb(var(--mp-bg))';
+  }
+  return vars;
+});
+
+const trackTitle = computed(() => player.nowPlaying?.music?.name || '等待播放');
+const trackArtists = computed(() => {
+  const artists = player.nowPlaying?.music?.artists;
+  return Array.isArray(artists) && artists.length > 0 ? artists.join(' / ') : '—';
+});
+const requesterLabel = computed(() => {
+  const info = player.nowPlaying;
+  if (!info?.enqueuedById && !info?.enqueuedByName) return '';
+  return `REQ · ${userStore.resolveName(info.enqueuedById, info.enqueuedByName)}`;
+});
+
+// === 歌词 ===
+const lyricsScrollRef = ref(null);
+const activeIndex = ref(-1);
+const isFollowing = ref(true);
+let followTimer = null;
+
+/** 原文 + 译文合并：按时间戳最近邻对齐（±500ms），不再用行数相同兜底 */
+const lines = computed(() => buildLyricLines(player.lyricText, player.translatedLyricText));
+const hasTranslation = computed(() => lines.value.some((line) => !!line.translation));
+const lyricView = computed(() => {
+  if (player.lyricStatus === 'loading') return 'loading';
+  if (player.lyricStatus === 'error') return 'error';
+  if (player.lyricStatus === 'instrumental') return 'instrumental';
+  if (!player.nowPlaying) return 'idle';
+  if (lines.value.length === 0) return 'empty';
+  return 'ready';
+});
+
+const lineEls = [];
+function setLineRef(el, index) {
+  if (el) lineEls[index] = el;
+  else delete lineEls[index];
+}
+
+function updateActiveLine() {
+  const list = lines.value;
+  if (!player.nowPlaying || list.length === 0) {
+    activeIndex.value = -1;
+    return;
+  }
+  // 歌词行号推进：暂停/seek 也按服务器锚点更新；拖动时跟随预览位置
+  const time = player.getDisplayProgress();
+  let index = -1;
+  for (let i = 0; i < list.length; i++) {
+    if (time >= list[i].time) index = i;
+    else break;
+  }
+  if (index !== activeIndex.value) activeIndex.value = index;
+}
+
+const scrollToActive = (smooth = true) => {
+  const container = lyricsScrollRef.value;
+  const el = lineEls[activeIndex.value];
+  if (!container || !el) return;
+  const top = el.offsetTop - container.clientHeight / 2 + el.offsetHeight / 2;
+  container.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
+};
+
+// 手动滚动后暂停自动跟随，5 秒后回到当前行（回归验收点）
+function pauseFollow() {
+  if (lines.value.length === 0) return;
+  isFollowing.value = false;
+  clearTimeout(followTimer);
+  followTimer = setTimeout(() => {
+    isFollowing.value = true;
+    scrollToActive(true);
+  }, 5000);
+}
+
+function resumeFollow() {
+  clearTimeout(followTimer);
+  isFollowing.value = true;
+  scrollToActive(true);
+}
+
+watch(activeIndex, async (index) => {
+  if (index < 0 || !isFollowing.value) return;
+  await nextTick();
+  scrollToActive(true);
+});
+
+watch(lines, async () => {
+  await nextTick();
+  updateActiveLine();
+  if (isFollowing.value) scrollToActive(false);
+});
+
+// === 点赞（保留原交互：桌面单击、移动端二次确认） ===
+const isHovering = ref(false);
+const mobileLikePending = ref(false);
+let mobileTimer = null;
+const isBursting = ref(false);
+let burstTimer = null;
+
+const hasLiked = computed(() => !!player.nowPlaying?.likedUserIds?.includes(userStore.userToken));
+const canLike = computed(() => !!player.nowPlaying && !hasLiked.value);
+const showLikeOverlay = computed(() =>
+    isBursting.value || mobileLikePending.value || (!hasLiked.value && isHovering.value)
+);
+
+function handleCoverClick() {
+  if (!player.nowPlaying || hasLiked.value) return;
   if (isMobile.value) {
     if (!mobileLikePending.value) {
-      // 第一次点击
       mobileLikePending.value = true;
-      mobileTimer.value = setTimeout(() => {
-        mobileLikePending.value = false;
-      }, 2000);
+      clearTimeout(mobileTimer);
+      mobileTimer = setTimeout(() => { mobileLikePending.value = false; }, 2000);
     } else {
-      // 第二次点击 (确认)
-      clearTimeout(mobileTimer.value);
+      clearTimeout(mobileTimer);
       mobileLikePending.value = false;
       confirmLike();
     }
   } else {
-    // PC 直接点击
     confirmLike();
   }
-};
+}
 
-const confirmLike = () => {
+function confirmLike() {
   player.sendLike();
   // 本地点赞缓存（仅本机，不上报服务器）：供搜索页 LikeSong 列表展示
   if (player.nowPlaying?.music) addLikedSong(player.nowPlaying.music);
-  triggerBurst(); // 本地先爆发一次，提升手感
-};
+  triggerBurst();
+}
 
-const triggerBurst = () => {
-  const now = Date.now();
-  if (now - lastEffectTime < EFFECT_COOLDOWN) return;
-  lastEffectTime = now;
-
+function triggerBurst() {
   isBursting.value = true;
-  visualizer.impulse(); // 触发 Canvas 圆环爆发
-  setTimeout(() => {
-    isBursting.value = false;
-  }, 500); // 边框高亮持续 0.5s
-};
-
-// === 歌词逻辑 ===
-const parsedLyrics = ref([]);
-const currentLineIndex = ref(-1);
-
-const activeLines = computed(() => {
-  const idx = currentLineIndex.value;
-  if (parsedLyrics.value.length === 0) return [];
-  // 封面上调后底部空间更充裕：移动端显示更多历史行（9行含当前行）
-  const historyCount = isMobile.value ? 8 : 10;
-  const start = Math.max(0, idx - historyCount);
-  const end = Math.min(parsedLyrics.value.length, idx + 1);
-  if (idx === -1) return parsedLyrics.value.slice(0, 3);
-  return parsedLyrics.value.slice(start, end);
-});
-
-// === 长歌词左右滚动（移动端单行）：文字宽度测量 + 溢出/滚动距离即时计算 ===
-// 注意：Map 的 key 用 v-for 渲染索引 i（唯一），不能用 line.time —— 歌词开头常有多行
-// 时间戳相同（[00:00.000]作词/作曲…），time 重复会导致同一 key 被多个不同宽度的元素交替
-// 覆盖，渲染期间写入「每次都是新值」→ 无限重渲染死循环。
-const lineEls = new Map();                  // 渲染索引 i -> 行元素（非响应式）
-const lineTextWidths = reactive(new Map()); // 渲染索引 i -> 文字固有宽度 px（nowrap 单行宽，与容器宽无关）
-
-function setLineRef(el, i) {
-  if (!el) {
-    lineEls.delete(i);
-    lineTextWidths.delete(i); // 行移出渲染时清理，避免残留
-    return;
-  }
-  lineEls.set(i, el);
-  // 取文本 span（容器最后一个子元素）测真实文字宽度——用容器 scrollWidth 的话，
-  // 文字不满容器时也会等于容器宽，导致没过长的行也被判为溢出。
-  // 文字宽度是单行 nowrap 的固有宽度，任意时机测量结果一致。
-  const textEl = el.lastElementChild;
-  let w = textEl ? textEl.scrollWidth : el.scrollWidth;
-  // 关键：测量值必须排除 span 自身水平 padding（未溢出的当前行会加 px-1=左右各4px）。
-  // 否则 px-1 的增删会反向改变测量值：isShort 加 px-1 → scrollWidth+8 → 越过 70% 阈值
-  // → 判为溢出去掉 px-1 → 测量回落 → 又判为 short……文字宽落在 [阈值-8, 阈值] 时无限重渲染
-  // 死循环（Float 的 "The war outside that kept alive" raw≈205 / pad≈213，阈值≈207-210 时必现，
-  // 生产构建不报错、主线程占死）。减去 padding 后测量值恒定，px-1 不再参与反馈。
-  if (textEl) {
-    const cs = getComputedStyle(textEl);
-    w -= (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-  }
-  lineTextWidths.set(i, w);
+  clearTimeout(burstTimer);
+  burstTimer = setTimeout(() => { isBursting.value = false; }, 700);
 }
 
-// 溢出不存状态，由「文字宽 > 屏幕横向 70%」即时判定——与槽宽（屏幕 70%）同源，
-// 滚动距离因此恒为正、不受渲染时序影响；未测量过的行（首帧）返回 false，不会闪全幅黑条
-function isOverflowing(i) {
-  return (lineTextWidths.get(i) || 0) > Math.round(width.value * 0.7);
-}
-
-// 已测量且未溢出：当前行可保留紧凑黑底高亮
-function isShort(i) {
-  const tw = lineTextWidths.get(i);
-  return tw != null && tw <= Math.round(width.value * 0.7);
-}
-
-function scrollDist(i) {
-  const tw = lineTextWidths.get(i);
-  if (tw == null) return 0;
-  // 滚动距离 = 文字宽 - 槽宽（屏幕 70%）：动画从 translateX(0)（首字贴槽左缘）
-  // 滑到距离终点（末字右缘贴槽右缘），黑底槽本身不动
-  return Math.max(0, tw - Math.round(width.value * 0.7));
-}
-
-function marqueeDuration(text, time) {
-  // 动画总时长 = 该句展示时长 与 舒适总时长 的较小者：
-  //   关键帧里 12% 起始停顿 + 68% 滚动（到 80% 处提前完成）+ 20% 末尾停顿，其余交给 fill forwards 保持，
-  //   从而保证切句前一定滚动完毕（短句也不拖到下一句）。
-  // 末句无下一句时按 8s 兜底。
-  const next = parsedLyrics.value[currentLineIndex.value + 1];
-  const lineEnd = next ? next.time : time + 8000;              // 毫秒
-  const lineDuration = Math.max(2000, lineEnd - time);         // 该句展示时长，保底 2s
-  const comfortable = Math.max(5000, Math.round((text || '').length * 323)); // 按文字长度的舒适总时长
-  const duration = Math.max(1500, Math.min(comfortable, lineDuration));
-  return `${duration / 1000}s`;
-}
-
-
-watch(() => player.lyricText, (newVal) => {
-  parsedLyrics.value = parseLyrics(newVal);
-  currentLineIndex.value = -1;
-});
-
-// === 系统日志逻辑 (Realtime) ===
-const logs = ref(['SYS_INIT: COMPLETED', 'LINK_START: OK']);
-const mountTime = Date.now();
-let logInterval;
-let updateInterval;
-
-const visualizer = new AudioVisualizer();
-const isVisualizerActive = computed(() => !!player.nowPlaying && !player.isPaused);
-
-// 监听状态变化以控制 Visualizer
-watch(isVisualizerActive, (active) => {
-  visualizer.setPlaying(active);
-});
-
-// 脱敏工具
-const maskId = (id) => id ? `...${id.slice(-4).toUpperCase()}` : 'N/A';
-const formatMem = () => {
-  if (performance && performance.memory) {
-    return Math.floor(performance.memory.usedJSHeapSize / 1048576) + 'MB';
-  }
-  return 'N/A';
-};
-
-const pushLog = (msg) => {
-  logs.value.push(msg);
-  if (logs.value.length > 6) logs.value.shift();
-};
+// === 生命周期 ===
+let tickTimer = null;
 
 onMounted(() => {
-  // 1. 挂载 Canvas & Visualizer
-  if (canvasRef.value) {
-    visualizer.mount(canvasRef.value);
-    visualizer.setPlaying(isVisualizerActive.value);
-  }
-
-  // 2. 监听全局自定义事件
-  useEventListener(window, 'player:like', () => triggerBurst());
-
-  // 3. 启动高频更新循环 (歌词进度 & 视觉同步)
-  updateInterval = setInterval(() => {
-    // 歌词进度更新
-    if (player.nowPlaying && !player.isPaused && parsedLyrics.value.length > 0) {
-      const currentTime = player.getCurrentProgress();
-      let activeIdx = -1;
-      for (let i = 0; i < parsedLyrics.value.length; i++) {
-        if (currentTime >= parsedLyrics.value[i].time) activeIdx = i;
-        else break;
-      }
-      if (activeIdx !== currentLineIndex.value) currentLineIndex.value = activeIdx;
-    }
-  }, 100);
-
-  // 4. 启动系统状态日志循环 (真实数据)
-  logInterval = setInterval(() => {
-    if (player.isPaused && Math.random() > 0.4) return;
-
-    const gfx = visualizer.getStatus();
-    const stateParams = [
-      // 网络与连接
-      { cond: true, msg: `UPLINK: ${player.connected ? 'ESTABLISHED' : 'SEARCHING'}` },
-      { cond: true, msg: `PEERS_ONLINE: ${userStore.onlineUsers.length}` },
-      { cond: true, msg: `STREAM_SYNC: ${player.streamListenerCount} NODES` },
-      { cond: true, msg: `SYNC_DELTA: ${Date.now() - player.lastSyncTime > 10000 ? '>10s' : (Date.now() - player.lastSyncTime) + 'ms'}` },
-      { cond: true, msg: `NET_ONLINE: ${navigator.onLine ? 'YES' : 'NO'}` },
-
-      // 播放器核心状态
-      { cond: player.isLoading, msg: `BUFFER_STATE: LOADING...` },
-      { cond: !player.isLoading, msg: `BUFFER_STATE: STABLE` },
-      { cond: true, msg: `QUEUE_LEN: ${player.queue.length}` },
-      { cond: true, msg: `PLAY_MODE: ${player.playMode}` },
-      { cond: parsedLyrics.value.length > 0, msg: `LYRIC_SYNC: ${parsedLyrics.value.length} LINES` },
-      { cond: !player.isPaused, msg: `CUR_POS: ${Math.floor(player.getCurrentProgress())}MS` },
-
-      // 媒体信息 (脱敏)
-      { cond: !!player.nowPlaying, msg: `MEDIA_HASH: ${maskId(player.nowPlaying?.music?.id)}` },
-      { cond: !!player.nowPlaying, msg: `REQ_USER: ${maskId(player.nowPlaying?.enqueuedById)}` },
-      { cond: true, msg: `SESSION_ID: ${maskId(userStore.currentUser.sessionId)}` },
-
-      // 用户状态
-      { cond: true, msg: `USER_ROLE: ${userStore.isGuest ? 'GUEST' : 'AUTHENTICATED'}` },
-      { cond: Object.keys(userStore.bindings).length > 0, msg: `BIND_PLATFORMS: ${Object.keys(userStore.bindings).length}` },
-
-      // 视觉引擎状态
-      { cond: true, msg: `GFX_INTENSITY: ${gfx.intensity}` },
-      { cond: true, msg: `GFX_RINGS: ${gfx.rings}` },
-      { cond: gfx.active, msg: `GFX_ALPHA: ${gfx.alpha}` },
-
-      // 环境与性能
-      { cond: !!performance?.memory, msg: `JS_HEAP: ${formatMem()}` },
-      { cond: !!performance?.memory, msg: `HEAP_LIMIT: ${Math.floor(performance.memory.jsHeapSizeLimit / 1048576)}MB` },
-      { cond: true, msg: `CORE_THREADS: ${navigator.hardwareConcurrency || 'N/A'}` },
-      { cond: true, msg: `SCREEN_RES: ${window.screen.width}x${window.screen.height}` },
-      { cond: true, msg: `OS_PLATFORM: ${navigator.platform}` },
-      { cond: true, msg: `DPR_RATIO: ${window.devicePixelRatio}` },
-      { cond: true, msg: `UPTIME: ${Math.floor((Date.now() - mountTime) / 1000)}S` },
-      { cond: true, msg: `UI_THEME: ${window.matchMedia('(prefers-color-scheme: dark)').matches ? 'DARK' : 'LIGHT'}` },
-      { cond: true, msg: `LANG_SET: ${navigator.language.toUpperCase()}` },
-      { cond: true, msg: `TOUCH_NODE: ${navigator.maxTouchPoints > 0 ? 'ACTIVE' : 'NONE'}` },
-      { cond: true, msg: `LOCAL_TZ: ${Intl.DateTimeFormat().resolvedOptions().timeZone}` }
-    ];
-
-    // 随机抽取一条有意义的状态显示
-    const validStates = stateParams.filter(s => s.cond);
-    if (validStates.length > 0) {
-      const item = validStates[Math.floor(Math.random() * validStates.length)];
-      if (!logs.value[logs.value.length - 1]?.includes(item.msg.split(':')[0])) {
-         pushLog(item.msg);
-      }
-    }
-  }, 1000);
-
-  // 初始化歌词
-  if (player.lyricText) parsedLyrics.value = parseLyrics(player.lyricText);
+  updateActiveLine();
+  // 歌词行号推进：暂停时也按服务器锚点显示，避免暂停后歌词停在不存在的行
+  tickTimer = setInterval(updateActiveLine, 100);
+  nextTick(() => {
+    updateActiveLine();
+    scrollToActive(false);
+  });
 });
 
 onUnmounted(() => {
-  visualizer.unmount();
-  clearInterval(logInterval);
-  clearInterval(updateInterval);
+  clearInterval(tickTimer);
+  clearTimeout(followTimer);
+  clearTimeout(mobileTimer);
+  clearTimeout(burstTimer);
 });
 </script>
 
 <style scoped>
-/*
- * 移动端长歌词滚动：黑底固定不动，仅文字在槽内滚动。
- * 起点：首字母贴黑底左缘（translateX(0)）；终点：末字母右缘贴黑底右缘（--mp-scroll-dist）。
- * 起始约 12% 停顿 → 滚动到 80% 处提前完成 → 末尾约 20% 停顿，
- * 单次播放 + fill forwards：滚完停在末尾，不循环、不拖到下一句。
- */
-@keyframes mp-marquee {
-  0%   { transform: translateX(0); }
-  12%  { transform: translateX(0); }
-  80%  { transform: translateX(var(--mp-scroll-dist, -100%)); }
-  100% { transform: translateX(var(--mp-scroll-dist, -100%)); }
+/* ===== 大封面融合布局 ===== */
+/* 中央根元素底色：封面取色 + 主题底色的统一 surface；无取色时回退主题底色 */
+.console-stage {
+  background-color: rgb(var(--mp-bg));
+  background-color: var(--console-base, rgb(var(--mp-bg)));
 }
-.marquee-scroll {
-  display: inline-block;
-  animation: mp-marquee linear 1 forwards;
+
+.console-hero {
+  position: relative;
+  width: min(58vw, 220px);
+  aspect-ratio: 1 / 1;
+  flex-shrink: 0;
+}
+
+.console-right {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.console-right-inner {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+/* 封面右缘较宽渐隐 + 上下轻微羽化，融入同一底色，不出现硬卡片边界 */
+@media (min-width: 768px) {
+  .console-hero {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: var(--console-cover-size, 608px);
+    height: var(--console-cover-size, 608px);
+    aspect-ratio: auto;
+    -webkit-mask-image:
+      linear-gradient(to right, #000 0%, #000 65%, transparent 100%),
+      linear-gradient(to bottom, transparent 0%, #000 4%, #000 96%, transparent 100%);
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(to right, #000 0%, #000 65%, transparent 100%),
+      linear-gradient(to bottom, transparent 0%, #000 4%, #000 96%, transparent 100%);
+    mask-composite: intersect;
+  }
+
+  .console-right {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 56%;
+    width: auto;
+    padding: 0 20px 0 0;
+  }
+
+  .console-right-inner {
+    height: 88%;
+  }
+}
+
+/* 封面右缘与页面底色之间的融合渐变（叠在封面之上、文字之下）
+   终点使用与中央根元素相同的封面取色 surface，而不是接近不透明的主题底色 */
+.console-fusion {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 42%,
+    color-mix(in srgb, var(--console-base) 12%, transparent) 48%,
+    color-mix(in srgb, var(--console-base) 38%, transparent) 53%,
+    color-mix(in srgb, var(--console-base) 70%, transparent) 57%,
+    color-mix(in srgb, var(--console-base) 88%, transparent) 64%,
+    color-mix(in srgb, var(--console-base) 96%, transparent) 74%,
+    var(--console-base) 100%
+  );
+}
+
+/* 背景图透明度由主题 token 控制（避免在 scoped 样式里用 :global 造成选择器泄漏） */
+.console-bg-image {
+  opacity: var(--mp-cover-bg-opacity, 0.5);
+}
+/* 桌面只保留轻微纹理，文字底以统一的 console-base 为准，避免模糊图/白黑叠加 */
+@media (min-width: 768px) {
+  .console-bg-image {
+    opacity: calc(var(--mp-cover-bg-opacity, 0.5) * 0.45);
+  }
+}
+
+/* 低饱和主色氛围光：--mp-tint 来自封面取色，取色失败时回退品牌橙 */
+.console-ambient {
+  background:
+    radial-gradient(62% 66% at 24% 28%, rgb(var(--mp-tint, var(--mp-accent)) / 0.34), transparent 64%),
+    radial-gradient(54% 60% at 84% 86%, rgb(var(--mp-tint, var(--mp-accent)) / 0.14), transparent 72%);
+}
+
+/* 无封面/取色失败：回退到主题默认色，并压低调子 */
+.console-ambient--fallback {
+  background:
+    radial-gradient(62% 66% at 24% 28%, rgb(var(--mp-accent) / 0.14), transparent 64%),
+    radial-gradient(54% 60% at 84% 86%, rgb(var(--mp-accent) / 0.06), transparent 72%);
+}
+
+/* 遮罩：桌面横向（右侧文字区更实），移动端纵向 */
+.console-scrim {
+  background: linear-gradient(
+    180deg,
+    rgb(var(--mp-bg) / 0.42) 0%,
+    rgb(var(--mp-bg) / 0.62) 55%,
+    rgb(var(--mp-bg) / 0.9) 100%
+  );
+}
+@media (min-width: 768px) {
+  .console-scrim {
+    background: linear-gradient(
+      96deg,
+      rgb(var(--mp-bg) / 0.2) 0%,
+      rgb(var(--mp-bg) / 0.5) 46%,
+      rgb(var(--mp-bg) / 0.8) 100%
+    );
+  }
+}
+
+/* 歌词上下渐隐，滚动区边缘不生硬 */
+.lyrics-scroll {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 88%, transparent 100%);
+}
+.lyrics-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.lyric-line {
+  transition: border-color 200ms ease, color 200ms ease;
+}
+
+/* 桌面端当前行原文 22px（其余 20px / 译文 15px），用独立规则避免同类工具类排序问题 */
+@media (min-width: 768px) {
+  .lyric-line.is-active .lyric-original {
+    font-size: 22px;
+  }
+}
+
+/* 点赞涟漪：单次播放，不常驻 */
+.like-burst {
+  animation: like-burst 700ms ease-out forwards;
+}
+@keyframes like-burst {
+  0% { opacity: 0.9; transform: scale(0.985); }
+  100% { opacity: 0; transform: scale(1.02); }
 }
 </style>

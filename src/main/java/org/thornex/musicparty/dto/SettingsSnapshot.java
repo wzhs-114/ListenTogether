@@ -17,8 +17,17 @@ public record SettingsSnapshot(
             Integer voteSkipWaitTime,
             Boolean pauseLocked,
             Boolean skipLocked,
-            Boolean playModeLocked
-    ) {}
+            Boolean playModeLocked,
+            Boolean seekLocked             // 旧数据无此字段 → null → 运行时保持默认 true
+    ) {
+        /** 兼容旧调用方/旧文件：未提供 seekLocked 时按"未持久化"处理。 */
+        public PlayerSettings(String playMode, Boolean fairShuffle, Boolean allowOfflineShuffle,
+                              Boolean voteSkipEnabled, Double voteSkipThreshold, Integer voteSkipWaitTime,
+                              Boolean pauseLocked, Boolean skipLocked, Boolean playModeLocked) {
+            this(playMode, fairShuffle, allowOfflineShuffle, voteSkipEnabled, voteSkipThreshold,
+                    voteSkipWaitTime, pauseLocked, skipLocked, playModeLocked, null);
+        }
+    }
 
     public record PrivateDjSettings(
             String mode,                // OFF / FM / DJ

@@ -1,18 +1,24 @@
 <!-- src/components/layout/MainLayout.vue -->
 <script setup>
-import { ref, onMounted } from 'vue';
-import { Search, Users, ListMusic, X, Minimize2, Maximize2, Volume2, Activity } from 'lucide-vue-next';
+import { ref, computed, onMounted } from 'vue';
+import { Search, Users, ListMusic, X, Minimize2, Maximize2, Volume2, Activity, Settings, Sun, Moon, Monitor } from 'lucide-vue-next';
 import UserList from '../UserList.vue';
 import QueueList from '../QueueList.vue';
 import CoverImage from '../CoverImage.vue';
 import { useUserStore } from '../../stores/user';
 import { useUiStore } from '../../stores/ui';
 import { usePlayerStore } from '../../stores/player';
+import { useSettingsStore } from '../../stores/settings';
+import { getCoverProxyUrl } from '../../utils/cover';
 
 const emit = defineEmits(['search']);
 const userStore = useUserStore();
 const uiStore = useUiStore();
 const playerStore = usePlayerStore();
+const settings = useSettingsStore();
+
+const themeIcon = computed(() => ({ system: Monitor, light: Sun, dark: Moon }[settings.themeMode] || Monitor));
+const themeLabel = computed(() => ({ system: '跟随系统', light: '浅色', dark: '深色' }[settings.themeMode] || '跟随系统'));
 
 onMounted(() => {
   uiStore.fetchConfig();
@@ -39,16 +45,16 @@ const handleSearchClick = () => {
 <template>
   <div class="h-[100dvh] w-screen flex flex-col relative overflow-hidden bg-medical-50">
     <!-- 1. 顶部栏 Header -->
-    <header v-if="!uiStore.isLiteMode" class="h-14 bg-white border-b border-medical-200 flex justify-between items-center px-4 md:px-6 flex-shrink-0 relative z-50">
+    <header v-if="!uiStore.isLiteMode" class="h-14 bg-surface border-b border-medical-200 flex justify-between items-center px-4 md:px-6 flex-shrink-0 relative z-50">
       <div class="flex items-center gap-2 flex-shrink-0">
         <div class="w-2.5 h-2.5 md:w-3 md:h-3 bg-accent flex-shrink-0"></div>
         <div class="flex items-baseline gap-1">
-          <a href="https://github.com/PluvIIter/MusicParty" target="_blank" class="font-black text-base md:text-xl tracking-tighter text-medical-900 whitespace-nowrap hover:text-accent transition-colors">MUSIC PARTY</a>
+          <a href="https://github.com/PluvIIter/MusicParty" target="_blank" class="font-black text-sm sm:text-base md:text-xl tracking-tighter text-medical-900 whitespace-nowrap hover:text-accent transition-colors">MUSIC PARTY</a>
           <span class="hidden sm:inline text-medical-300 font-mono font-normal text-[10px] md:text-xs whitespace-nowrap">by {{ uiStore.authorName }}</span>
         </div>
       </div>
 
-      <div class="flex items-center gap-2 md:gap-4">
+      <div class="flex items-center gap-1.5 md:gap-4">
         <!-- 移动端：显示人数按钮 -->
         <button
             id="tutorial-rename-mobile"
@@ -62,6 +68,16 @@ const handleSearchClick = () => {
             {{ userStore.onlineUsers.length > 9 ? 'N' : userStore.onlineUsers.length }}
           </span>
           <Users class="w-5 h-5 relative z-10" />
+        </button>
+
+        <!-- 设置入口（个人 / 房间管理） -->
+        <button
+            @click="settings.openSettings('personal')"
+            class="md:hidden flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 border border-medical-200 bg-medical-50 hover:bg-medical-100 text-medical-600 hover:text-medical-900 transition-all rounded-sm"
+            title="设置"
+            aria-label="打开设置"
+        >
+          <Settings class="w-4 h-4" />
         </button>
 
         <!-- 精简模式按钮 -->
@@ -83,26 +99,40 @@ const handleSearchClick = () => {
 
     <!-- 2. 主体内容区 -->
     <div v-if="!uiStore.isLiteMode" class="flex-1 flex overflow-hidden relative">
-      <aside class="w-64 bg-medical-50 border-r border-medical-200 hidden md:block overflow-y-auto">
-        <UserList />
+      <aside class="w-44 2xl:w-52 bg-medical-50 border-r border-medical-200 hidden md:flex flex-col overflow-hidden">
+        <div class="flex-1 overflow-y-auto">
+          <UserList />
+        </div>
+        <!-- 侧栏设置入口 -->
+        <div class="flex-shrink-0 border-t border-medical-200 p-2.5">
+          <button
+              @click="settings.openSettings('personal')"
+              class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12px] font-medium text-medical-500 transition-colors hover:bg-medical-100 hover:text-medical-900"
+              title="设置"
+          >
+            <component :is="themeIcon" class="w-4 h-4" />
+            <span>设置</span>
+            <span class="ml-auto font-mono text-[10px] text-medical-400">{{ themeLabel }}</span>
+          </button>
+        </div>
       </aside>
 
       <main class="flex-1 bg-medical-100/30 relative flex flex-col overflow-hidden z-10">
         <slot></slot>
       </main>
 
-      <aside class="w-80 bg-white border-l border-medical-200 hidden md:block overflow-hidden">
+      <aside class="w-56 2xl:w-64 bg-surface border-l border-medical-200 hidden md:block overflow-hidden">
         <QueueList />
       </aside>
 
       <div class="md:hidden absolute top-4 right-4 z-40">
-        <button id="tutorial-queue-mobile" @click="toggleMobileQueue" class="p-2 bg-white shadow border border-medical-200 rounded-sm">
+        <button id="tutorial-queue-mobile" @click="toggleMobileQueue" class="p-2 bg-surface shadow border border-medical-200 rounded-sm">
           <ListMusic class="w-5 h-5 text-medical-600"/>
         </button>
       </div>
 
       <Transition name="slide-fade">
-        <div v-if="mobileQueueOpen" class="md:hidden absolute inset-0 bg-white z-30 pt-4 overflow-y-auto overscroll-contain">
+        <div v-if="mobileQueueOpen" class="md:hidden absolute inset-0 bg-surface z-30 pt-4 overflow-y-auto overscroll-contain">
           <div class="px-4 pb-2 border-b border-medical-100 mb-2 flex justify-between">
             <span class="text-xs font-mono text-medical-400">QUEUE</span>
             <button @click="mobileQueueOpen = false"><X class="w-4 h-4"/></button>
@@ -138,7 +168,7 @@ const handleSearchClick = () => {
         </div>
 
         <!-- 核心显示卡片 -->
-        <div class="w-full bg-white border border-medical-200 shadow-2xl relative p-5 md:p-8 chamfer-br">
+        <div class="w-full bg-surface border border-medical-200 shadow-2xl relative p-5 md:p-8 chamfer-br">
            <!-- 四角修饰 -->
           <div class="absolute top-2 left-2 w-2 h-2 border-t border-l border-medical-300"></div>
           <div class="absolute top-2 right-2 w-2 h-2 border-t border-r border-medical-300"></div>
@@ -149,7 +179,7 @@ const handleSearchClick = () => {
             <!-- 封面区 -->
             <div class="relative flex-shrink-0">
                <div class="w-24 h-24 border-2 border-medical-100 flex items-center justify-center bg-medical-50 shadow-inner overflow-hidden">
-                  <CoverImage :src="playerStore.nowPlaying?.music.coverUrl" class="w-full h-full object-cover" />
+                  <CoverImage :src="playerStore.nowPlaying?.music.coverUrl" :fallback-src="getCoverProxyUrl(playerStore.nowPlaying?.music)" class="w-full h-full object-cover" />
                </div>
                <!-- 状态环 -->
                <div v-if="!playerStore.isPaused" class="absolute -inset-2 border border-accent/20 animate-[spin_8s_linear_infinite] rounded-full border-dashed"></div>
@@ -170,7 +200,7 @@ const handleSearchClick = () => {
         </div>
 
         <!-- 音量控制 -->
-        <div class="w-full max-w-[320px] bg-white/80 backdrop-blur-sm border border-medical-200 p-4 flex flex-col gap-3 shadow-sm">
+        <div class="w-full max-w-[320px] bg-surface/80 backdrop-blur-sm border border-medical-200 p-4 flex flex-col gap-3 shadow-sm">
            <div class="flex justify-between items-center text-[10px] font-mono text-medical-400 uppercase tracking-wider">
               <span>音量</span>
               <span class="text-medical-900 font-bold">{{ Math.round(uiStore.volume * 100) }}%</span>
@@ -203,7 +233,7 @@ const handleSearchClick = () => {
         <!-- 退出动作 -->
         <button
             @click="uiStore.toggleLiteMode"
-            class="w-full bg-medical-900 text-white font-black py-4 flex items-center justify-center gap-4 transition-all hover:bg-accent hover:tracking-[0.2em] active:scale-[0.98] group shadow-xl"
+            class="w-full bg-strong text-on-strong font-black py-4 flex items-center justify-center gap-4 transition-all hover:bg-accent hover:text-white hover:tracking-[0.2em] active:scale-[0.98] group shadow-xl"
         >
           <Maximize2 class="w-5 h-5 transition-transform group-hover:scale-110" />
           <span class="text-sm tracking-widest uppercase">退出精简模式</span>
@@ -225,18 +255,18 @@ input[type=range]::-webkit-slider-thumb {
   height: 14px;
   width: 6px;
   border-radius: 0;
-  background: #111827; /* medical-900 */
+  background: rgb(var(--mp-strong));
   cursor: pointer;
   border: 1px solid white;
   margin-top: -5px; /* 确保滑块在轨道中央 */
   box-shadow: 0 1px 2px rgba(0,0,0,0.2);
 }
 input[type=range]:hover::-webkit-slider-thumb {
-  background: #ff5722; /* accent */
+  background: rgb(var(--mp-accent));
 }
 input[type=range]::-webkit-slider-runnable-track {
   width: 100%;
   height: 4px;
-  background: #e5e7eb;
+  background: rgb(var(--mp-line));
 }
 </style>

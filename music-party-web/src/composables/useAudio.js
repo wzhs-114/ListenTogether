@@ -23,6 +23,75 @@ export function useAudio(audioRef, playerStore) {
     let lastPositionStateAt = 0;
     let lastShellNotifyAt = 0;
 
+    // === 服务器 seek 对齐 ===
+    // 仅当 PlayerState.seekRevision 变化（= 有一次成功 seek）时强制应用服务器目标位置；
+    // 普通播放仍沿用下方 2s / 200ms 的纠偏阈值，避免正常播放被频繁打断。
+    let lastSeekRevision = Number.isFinite(Number(playerStore.seekRevision)) ? Number(playerStore.seekRevision) : 0;
+    let lastSeekPlaybackId = playerStore.playbackId || '';
+    let pendingSeekTarget = null; // { playbackId, revision, targetMs }
+
+    const applyServerSeekTarget = (playbackId, revision) => {
+        const audio = audioRef.value;
+        if (!audio || !playerStore.nowPlaying) return;
+        const targetMs = playerStore.getCurrentProgress();
+        if (!Number.isFinite(targetMs)) return;
+
+        if (audio.readyState >= 1) {
+            try {
+                audio.currentTime = targetMs / 1000;
+            } catch (e) {
+                // 某些媒体状态暂时不可 seek，等 ready 后由 flush 再试
+                pendingSeekTarget = { playbackId, revision, targetMs };
+                return;
+            }
+            playerStore.localProgress = Math.round(targetMs);
+        } else {
+            // 音频尚未 ready：记录目标，在 canplay 后应用一次
+            pendingSeekTarget = { playbackId, revision, targetMs };
+        }
+    };
+
+    const flushPendingSeekTarget = () => {
+        if (!pendingSeekTarget) return;
+        const pending = pendingSeekTarget;
+        // 防旧目标覆盖新曲：播放标识或版本已变化就丢弃
+        if (pending.playbackId !== playerStore.playbackId
+            || pending.revision !== playerStore.seekRevision
+            || !playerStore.nowPlaying) {
+            pendingSeekTarget = null;
+            return;
+        }
+        const audio = audioRef.value;
+        if (!audio) return;
+        if (audio.readyState < 1) return;
+        pendingSeekTarget = null;
+        const targetMs = playerStore.getCurrentProgress();
+        if (!Number.isFinite(targetMs)) return;
+        try {
+            audio.currentTime = targetMs / 1000;
+        } catch (e) {
+            return;
+        }
+        playerStore.localProgress = Math.round(targetMs);
+    };
+
+    watch(
+        [() => playerStore.seekRevision, () => playerStore.playbackId],
+        ([revision, playbackId]) => {
+            // 第一帧 / 切歌 / 重连后播放标识变化：只建立基线，不把旧 seek 目标硬套到新曲
+            if (lastSeekRevision === null || lastSeekPlaybackId !== playbackId) {
+                lastSeekRevision = revision;
+                lastSeekPlaybackId = playbackId;
+                pendingSeekTarget = null;
+                return;
+            }
+            if (revision !== lastSeekRevision) {
+                lastSeekRevision = revision;
+                applyServerSeekTarget(playbackId, revision);
+            }
+        }
+    );
+
     // 请求唤醒锁 (防止 WebSocket 断连)
     const requestWakeLock = async () => {
         if ('wakeLock' in navigator) {
@@ -108,6 +177,9 @@ export function useAudio(audioRef, playerStore) {
         isBuffering.value = false;
         clearTimeout(endedTimer);   // 新曲已到位，取消 ended 重同步等待
         clearTimeout(stallTimer);
+
+        // 服务端 seek 目标若因音频未 ready 被暂存，在 canplay 后应用一次
+        flushPendingSeekTarget();
 
         if (playerStore.isPaused) {
             audioRef.value.pause();
@@ -207,6 +279,7 @@ export function useAudio(audioRef, playerStore) {
     const onPlaying = () => {
         isBuffering.value = false;
         clearTimeout(stallTimer);
+        flushPendingSeekTarget();
     };
 
     // 页面可见性变化监听
@@ -248,6 +321,9 @@ export function useAudio(audioRef, playerStore) {
                 localProgress.value = 0;
                 return;
             }
+
+            // 0. 若存在暂存的服务器 seek 目标，且音频已 ready，则补应用
+            flushPendingSeekTarget();
 
             // 1. 获取理论上的正确进度
             const targetTime = playerStore.getCurrentProgress();

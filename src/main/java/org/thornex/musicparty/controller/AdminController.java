@@ -68,6 +68,7 @@ public class AdminController {
                 case "PAUSE" -> "暂停控制";
                 case "SKIP" -> "切歌控制";
                 case "SHUFFLE" -> "播放模式";
+                case "SEEK" -> "进度调整";
                 default -> type;
             };
             return ResponseEntity.ok(Map.of("message", desc + (request.locked() ? "已锁定" : "已解锁")));
@@ -79,6 +80,16 @@ public class AdminController {
         if (!isValid(password)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
 
         String action = request.action().toUpperCase();
+
+        // SEEK 与普通成员 STOMP 入口共用同一服务逻辑；管理员密码已在上方校验，可越过 seek 锁
+        if ("SEEK".equals(action)) {
+            SeekResult result = musicPlayerService.adminSeek(request.playbackId(), request.positionMs());
+            if (!result.success()) {
+                return ResponseEntity.badRequest().body(Map.of("message", result.message()));
+            }
+            return ResponseEntity.ok(Map.of("message", result.message()));
+        }
+
         String msg = switch (action) {
             case "PAUSE" -> {
                 musicPlayerService.togglePause("SYSTEM");

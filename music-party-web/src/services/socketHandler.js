@@ -3,6 +3,7 @@ import { useUserStore } from '../stores/user';
 import { useChatStore } from '../stores/chat';
 import { useToast } from '../composables/useToast';
 import { useAdminStore } from '../stores/admin';
+import { useSettingsStore } from '../stores/settings';
 import { adminApi } from '../api/admin';
 import { WS_DEST } from '../constants/api';
 import { socketService } from './socket';
@@ -24,20 +25,38 @@ function handleGameEvent(event) {
     }
 
     if (event.action === 'ADMIN_TRIGGER') {
+        const settingsStore = useSettingsStore();
+        // //admin 入口与侧栏设置统一到「设置 → 房间管理」：
+        //   - 有已保存密码：沿用原逻辑重新 verify，成功直接进入管理终端，失败清除并回到验证页
+        //   - 没有密码：直接打开设置面板的房间管理页（未验证时只渲染密码验证入口）
         if (adminStore.adminPassword) {
             // Attempt auto-login
             adminApi.verify(adminStore.adminPassword)
                 .then(() => {
                     adminStore.isVerified = true;
-                    adminStore.showDashboard = true;
+                    adminStore.showDashboard = false;
+                    settingsStore.openSettings('room');
                 })
                 .catch(() => {
                     adminStore.logout();
-                    adminStore.showAuthModal = true;
+                    settingsStore.openSettings('room');
                 });
         } else {
-            adminStore.showAuthModal = true;
+            settingsStore.openSettings('room');
         }
+        return;
+    }
+
+    if (event.action === 'SEEK_FAILED') {
+        const playerStore = usePlayerStore();
+        playerStore.clearSeekPending();
+        show({
+            title: '进度调整失败',
+            message: event.message || '当前无法调整播放进度',
+            type: 'error',
+            duration: 3000
+        });
+        playerStore.requestResync();
         return;
     }
 

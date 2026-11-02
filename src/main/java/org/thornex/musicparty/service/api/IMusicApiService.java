@@ -1,5 +1,6 @@
 package org.thornex.musicparty.service.api;
 
+import org.thornex.musicparty.dto.LyricsResponse;
 import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
@@ -16,5 +17,16 @@ public interface IMusicApiService {
     Mono<List<Music>> getPlaylistMusics(String playlistId, int offset, int limit);
     Mono<List<UserSearchResult>> searchUsers(String keyword);
     Mono<String> getLyric(String musicId);
+
+    /**
+     * 双轨歌词（原文 + 翻译）。默认实现复用旧 {@link #getLyric(String)}，
+     * 因此不支持翻译的平台（如 B 站）自然返回 {"original":"","translated":""}。
+     */
+    default Mono<LyricsResponse> getLyrics(String musicId) {
+        return getLyric(musicId)
+                .defaultIfEmpty("")
+                .map(original -> new LyricsResponse(original, ""));
+    }
+
     default void prefetchMusic(String musicId) {};
 }

@@ -1,6 +1,6 @@
 # MusicParty 一起听整合版（Windows）
 
-基于 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) 的 Windows 启动器修改。原项目、网页播放器与后台仍属于上游作者；本分支集中简化桌面使用流程。
+基于 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) 的 Windows 整合版。保留上游作者署名，本分支提供扫码启动器、远程房间和新版网页播放界面。
 
 ## 使用
 
@@ -14,6 +14,9 @@
 
 ## 这次增加了什么
 
+- 网页侧栏“设置”：个人设置可选择浅色／深色／跟随系统及译文显示，按浏览器记忆；房间管理需要验证管理员密码，原 `//admin` 命令继续可用。
+- 桌面播放区采用完整封面、封面取色背景和双语歌词。滚轮浏览歌词不改变播放，停止操作约 5 秒恢复跟随，也可点击“回到当前行”。译文取自音乐接口，缺失时只显示原文。
+- 支持拖动进度条，松手后同步全房间，暂停时调整仍保持暂停。默认仅管理员可调；房间管理可开放给非游客成员。
 - 启动器内显示网易云二维码、显示扫码状态、成功后自动保存 Cookie。
 - 账号状态检查；已有 Cookie 仍可手动输入，默认隐藏输入区域。
 - 保存配置、上一份配置备份、应用并重启。
@@ -39,7 +42,7 @@
 
 `launcher_config.json` 保存账号 Cookie 和管理员密码，`.bak` 是上一份配置，同样含私人信息；`data/` 保存播放队列与聊天记录，`cached_media/` 是音乐缓存。这些内容不应放进公开源码包。配置是本地明文文件，未宣称加密。
 
-本次本机试用包复用了原安装中的 MusicParty **1.3.9** 后台、网易云 API、Java 21 与 FFmpeg 7.0.1；没有把它标记为从当前后台源码重建。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。
+本版网页及 Java 后台由当前源码重建，版本为 **1.3.9-integrated-webui.1**；网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。本机更新须同时替换 EXE 和已释放的 `bin/server.jar`，仅替换 EXE 不会覆盖已有后台。
 
 ## 构建启动器
 
@@ -52,7 +55,7 @@ go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
 构建输出：`launcher/build/bin/MusicParty.exe`。每次修改 Go 绑定时必须运行 Wails 构建，不能只执行前端构建。`launcher/go.sum` 和前端 lockfile 已纳入版本管理。Go 1.27 与这版 Wails 的绑定生成器在本机不兼容，当前已验证工具链为 Go 1.24.13。
 
-这条构建路径只重建启动器。若要重建网页及 Java 后台，可沿用上游流程（Java 21 / Maven / Node.js），将生成的 `server.jar` 放入组件目录，再构建启动器。需要保留 FFmpeg、JRE 与网易云接口的上游声明及相应许可证；参见 `NOTICE-INTEGRATED.md`。
+先设置 Java 21 JDK 的 `JAVA_HOME`，运行 `scripts/build-webui.ps1`，会安装网页依赖、生产构建、运行 Java 测试并将新后台写入 `launcher/bin/server.jar`；再用该目录运行启动器构建脚本。需要保留 FFmpeg、JRE 与网易云接口的上游声明及相应许可证；参见 `NOTICE-INTEGRATED.md`。
 
 ## 验证
 

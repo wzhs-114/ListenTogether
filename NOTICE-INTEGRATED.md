@@ -4,7 +4,7 @@
 
 ## 本次本机试用包
 
-- MusicParty 后台：复用本机原版包中的 `server.jar`，MANIFEST 标记为 1.3.9，Java 21 / Spring Boot 3.2.5。
+- MusicParty 网页及后台：基于上述上游源码修改后重新构建，MANIFEST 标记为 `1.3.9-integrated-webui.1`，Java 21 / Spring Boot 3.2.5；包含主题、双语歌词、设置页及全房间进度调整。
 - 网易云接口：复用原版 `netease-api.exe`，上游引用 NeteaseCloudMusicApiEnhanced/api-enhanced。现有声明见 `launcher/THIRDPARTY-LICENSE.md`，其中原始 Binaryify 版权及 MIT 文本保留。
 - Java：复用原版精简运行时 21.0.12；具体许可证位于释放后的 `bin/jre/legal/`，随组件保留。
 - FFmpeg：原版 `7.0.1-essentials_build-www.gyan.dev`，构建参数包含 `--enable-gpl --enable-version3`。这是 GPL 构建，不应将整个二进制包统称为 MIT。来源 https://www.gyan.dev/ffmpeg/builds/ ，上游 https://ffmpeg.org/ 。

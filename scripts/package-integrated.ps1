@@ -20,6 +20,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'third-party\cloudflared\LICENSE'
 5. 朋友用浏览器打开邀请链接即可。作为房主的这台电脑需保持联网并运行。
 6. “关闭远程房间”会停用邀请链接，本机听歌可继续；停止一起听或退出启动器也会关闭远程连接。
 7. 重新开启或应用并重启后，请重新复制和发送邀请链接。
+8. 听歌页侧边“设置”可调个人主题和歌词译文；“房间管理”验证管理员密码后，可开放成员调整全房间进度。
 
 第一次打开可能需要准备配套组件。临时隧道有网络波动，失败时可以重新开启。
 高级设置中的公网地址用于已有固定域名的情况，使用“开启远程房间”无需手填。
@@ -28,10 +29,22 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'third-party\cloudflared\LICENSE'
 远程房间默认关闭，不安装系统服务，不修改防火墙或系统代理。
 '@ | Set-Content -LiteralPath (Join-Path $destination '开始使用.txt') -Encoding utf8
 $release = Get-Content -LiteralPath (Join-Path $projectRoot 'cloudflared-release.json') -Raw | ConvertFrom-Json
+$runtimeJar = Join-Path $projectRoot 'launcher\bin\server.jar'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$jarArchive = [IO.Compression.ZipFile]::OpenRead($runtimeJar)
+try {
+    $manifestReader = [IO.StreamReader]::new($jarArchive.GetEntry('META-INF/MANIFEST.MF').Open())
+    try { $jarManifest = $manifestReader.ReadToEnd() } finally { $manifestReader.Dispose() }
+    $versionMatch = [regex]::Match($jarManifest, '(?m)^Implementation-Version:\s*([^\r\n]+)')
+    if (-not $versionMatch.Success) { throw '后台 JAR 缺少版本信息' }
+    $backendVersion = $versionMatch.Groups[1].Value.Trim()
+} finally { $jarArchive.Dispose() }
 @{
     variant = 'MusicParty integrated Windows - clean friend trial'
     upstream = 'PluvIIter/MusicParty@9969835fba5611d72f44e4c1030e0d96c6af55db'
-    backend = '1.3.9 (original runtime)'
+    backend = $backendVersion
+    source_commit = (git -C $projectRoot rev-parse HEAD).Trim()
+    backend_sha256 = (Get-FileHash -LiteralPath $runtimeJar -Algorithm SHA256).Hash.ToLowerInvariant()
     launcher_sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
     cloudflared = $release
     private_data_included = $false

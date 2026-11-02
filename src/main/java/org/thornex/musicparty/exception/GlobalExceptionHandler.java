@@ -26,6 +26,19 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 封面代理的明确错误（未知曲目 404 / 不可信来源 502 / 超时 504）。
+     * 必须在通用 Exception 处理器之前声明，避免被误报成 500。
+     */
+    @ExceptionHandler(CoverProxyException.class)
+    public ResponseEntity<Object> handleCoverProxyException(CoverProxyException ex) {
+        Map<String, Object> body = Map.of(
+                "message", ex.getMessage(),
+                "status", ex.getStatus().value()
+        );
+        return new ResponseEntity<>(body, ex.getStatus());
+    }
+
+    /**
      * 客户端在媒体流传输中主动中断连接（浏览器加载/seek/切歌时取消旧的 Range 请求）。
      * <p>这是媒体播放的正常现象：`<audio>` 加载时通常先发 `Range: bytes=0-` 探测，
      * 随后根据媒体结构取消并重发请求，服务端 Tomcat 在向已断开的连接写入时抛出

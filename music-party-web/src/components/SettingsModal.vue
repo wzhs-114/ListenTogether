@@ -1,0 +1,333 @@
+<template>
+  <Teleport to="body">
+    <Transition
+        enter-active-class="transition duration-200 ease-out"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="transition duration-150 ease-in"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
+    >
+      <div
+          v-if="settings.isOpen"
+          class="fixed inset-0 z-[108] flex items-center justify-center bg-scrim/55 p-4 backdrop-blur-sm"
+          @click.self="settings.closeSettings()"
+      >
+        <div
+            class="flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+            :class="isEmbeddedAdmin ? 'max-h-[92vh] max-w-[1200px]' : 'max-h-[86vh] max-w-[720px]'"
+        >
+          <!-- Header -->
+          <div class="flex flex-shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 md:px-6">
+            <div class="min-w-0">
+              <h2 class="flex items-center gap-2 text-base font-bold text-title">
+                <Settings class="h-4 w-4 text-accent" />
+                设置
+              </h2>
+              <p class="mt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-subtle">
+                个人偏好 / 房间设置
+              </p>
+            </div>
+            <button
+                class="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-title"
+                aria-label="关闭设置"
+                @click="settings.closeSettings()"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+
+          <!-- Tabs -->
+          <div class="flex flex-shrink-0 gap-1 border-b border-line px-3 pt-2 md:px-5">
+            <button
+                v-for="tab in tabs"
+                :key="tab.value"
+                class="relative flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium transition-colors"
+                :class="settings.activeTab === tab.value ? 'text-title' : 'text-muted hover:text-content'"
+                @click="settings.activeTab = tab.value"
+            >
+              <component :is="tab.icon" class="h-4 w-4" />
+              {{ tab.label }}
+              <span
+                  v-if="settings.activeTab === tab.value"
+                  class="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent"
+              ></span>
+            </button>
+            <span class="flex-1"></span>
+            <span class="hidden items-center gap-1 self-center pb-2 font-mono text-[10px] text-subtle md:flex">
+              <Lock class="h-3 w-3" />
+              房间页需管理员验证
+            </span>
+          </div>
+
+          <!-- Content -->
+          <div
+              class="min-h-0 flex-1 overflow-y-auto"
+              :class="isEmbeddedAdmin ? 'px-3 py-3 md:px-4 md:py-4' : 'px-5 py-5 md:px-6'"
+          >
+            <!-- ===== 个人设置 ===== -->
+            <div v-if="settings.activeTab === 'personal'" class="space-y-7">
+              <section>
+                <div class="mb-3">
+                  <h3 class="text-[13px] font-semibold text-title">外观主题</h3>
+                  <p class="mt-1 text-[12px] leading-relaxed text-muted">
+                    跟随系统会随设备的明暗设置切换；主题只影响本机。
+                  </p>
+                </div>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                      v-for="option in themeOptions"
+                      :key="option.value"
+                      class="flex items-center gap-3 rounded-xl border p-3 text-left transition-colors sm:flex-col sm:items-start sm:gap-2"
+                      :class="settings.themeMode === option.value
+                        ? 'border-accent/70 bg-accent/5'
+                        : 'border-line bg-surface hover:border-line-strong'"
+                      @click="settings.setThemeMode(option.value)"
+                  >
+                    <span
+                        class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg"
+                        :class="settings.themeMode === option.value ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-muted'"
+                    >
+                      <component :is="option.icon" class="h-4 w-4" />
+                    </span>
+                    <span class="min-w-0">
+                      <span class="flex items-center gap-1.5 text-[13px] font-medium text-title">
+                        {{ option.label }}
+                        <Check v-if="settings.themeMode === option.value" class="h-3.5 w-3.5 text-accent" />
+                      </span>
+                      <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ option.desc }}</span>
+                    </span>
+                  </button>
+                </div>
+                <p class="mt-2 font-mono text-[10px] text-subtle">
+                  当前生效：{{ settings.resolvedTheme === 'dark' ? '深色' : '浅色' }}
+                </p>
+              </section>
+
+              <section>
+                <h3 class="text-[13px] font-semibold text-title">歌词</h3>
+                <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
+                  <span class="min-w-0">
+                    <span class="block text-[13px] font-medium text-title">显示歌词译文（双语）</span>
+                    <span class="mt-1 block text-[11px] leading-relaxed text-muted">
+                      勾选后原文下方显示译文；译文缺失时仅显示原文。默认勾选。
+                    </span>
+                  </span>
+                  <input
+                      v-model="settings.showTranslation"
+                      type="checkbox"
+                      class="mt-0.5 h-4 w-4 flex-shrink-0 cursor-pointer rounded border-line"
+                      style="accent-color: rgb(var(--mp-accent));"
+                      aria-label="显示歌词译文"
+                  />
+                </label>
+              </section>
+
+              <section class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div class="rounded-xl border border-line px-3 py-2.5">
+                  <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-subtle">当前身份</p>
+                  <p class="mt-1 truncate text-[13px] font-medium text-title">{{ userStore.currentUser.name || '游客' }}</p>
+                  <p class="text-[11px] text-muted">{{ userStore.isGuest ? '游客（需设置名字）' : '正式成员' }}</p>
+                </div>
+                <div class="rounded-xl border border-line px-3 py-2.5">
+                  <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-subtle">版本</p>
+                  <p class="mt-1 truncate font-mono text-[13px] text-title">{{ appVersion }}</p>
+                  <p class="text-[11px] text-muted">个人设置只影响本机</p>
+                </div>
+              </section>
+            </div>
+
+            <!-- ===== 房间管理 ===== -->
+            <div v-else class="space-y-5">
+              <!-- 未验证：只渲染密码验证入口，不渲染任何管理内容 -->
+              <div v-if="!adminStore.isVerified" class="mx-auto max-w-[420px] py-4 text-center">
+                <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
+                  <Lock class="h-5 w-5" />
+                </div>
+                <h3 class="mt-4 text-[15px] font-semibold text-title">房间管理已锁定</h3>
+                <p class="mx-auto mt-2 max-w-[360px] text-[12px] leading-relaxed text-muted">
+                  房间管理会影响所有成员。请输入管理员密码进行验证。
+                </p>
+
+                <form class="mt-5 space-y-3 text-left" @submit.prevent="handleVerify">
+                  <div>
+                    <label class="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-subtle" for="room-admin-password">
+                      管理员密码
+                    </label>
+                    <input
+                        id="room-admin-password"
+                        ref="passwordInputRef"
+                        v-model="password"
+                        type="password"
+                        autocomplete="off"
+                        placeholder="输入管理员密码"
+                        class="w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-[13px] text-title outline-none transition-colors placeholder:text-subtle focus:border-accent"
+                        @keyup.enter="handleVerify"
+                    />
+                  </div>
+                  <button
+                      type="submit"
+                      class="flex w-full items-center justify-center gap-2 rounded-lg bg-strong px-3 py-2.5 text-[13px] font-semibold text-on-strong transition-opacity hover:opacity-90 disabled:opacity-50"
+                      :disabled="loading || !password.trim()"
+                  >
+                    <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
+                    <ShieldCheck v-else class="h-4 w-4" />
+                    {{ loading ? '验证中…' : '验证并进入' }}
+                  </button>
+                  <p v-if="errorMsg" class="text-[12px] text-red-500">{{ errorMsg }}</p>
+                </form>
+
+                <p class="mt-4 font-mono text-[10px] leading-relaxed text-subtle">
+                  也可以在聊天框输入 //admin 打开此页
+                </p>
+              </div>
+
+              <!-- 已验证：直接嵌入原管理终端内容（普通访客看不到任何管理内容） -->
+              <div v-else class="space-y-4">
+                <div class="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3">
+                  <div class="flex items-center gap-3">
+                    <span class="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+                      <ShieldCheck class="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p class="text-[13px] font-semibold text-title">管理员已验证</p>
+                      <p class="text-[11px] text-muted">房间设置会影响所有成员，请谨慎操作</p>
+                    </div>
+                  </div>
+                  <button
+                      class="flex-shrink-0 text-[11px] font-medium text-muted underline-offset-2 transition-colors hover:text-title hover:underline"
+                      @click="handleLogout"
+                  >
+                    退出验证
+                  </button>
+                </div>
+
+                <AdminDashboard embedded />
+              </div>
+            </div>
+          </div>
+
+          <!-- Footer -->
+          <div class="flex flex-shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-2.5 md:px-6">
+            <span class="font-mono text-[10px] text-subtle">ESC 关闭</span>
+            <button
+                class="rounded-md px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-title"
+                @click="settings.closeSettings()"
+            >
+              完成
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<script setup>
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
+import { useEventListener } from '@vueuse/core';
+import {
+  Check, Loader2, Lock, Monitor, Moon, Settings, ShieldCheck, Sun, X
+} from 'lucide-vue-next';
+import { useAdminStore } from '../stores/admin';
+import { useUserStore } from '../stores/user';
+import { useSettingsStore } from '../stores/settings';
+import { adminApi } from '../api/admin';
+import { useToast } from '../composables/useToast';
+import { APP_VERSION } from '../constants/version';
+import AdminDashboard from './AdminDashboard.vue';
+
+const adminStore = useAdminStore();
+const userStore = useUserStore();
+const settings = useSettingsStore();
+const { success, error } = useToast();
+
+const appVersion = APP_VERSION || 'dev';
+
+const tabs = [
+  { value: 'personal', label: '个人设置', icon: Settings },
+  { value: 'room', label: '房间管理', icon: ShieldCheck }
+];
+
+const themeOptions = [
+  { value: 'system', label: '跟随系统', desc: '随系统明暗自动切换', icon: Monitor },
+  { value: 'light', label: '浅色', desc: '明亮背景', icon: Sun },
+  { value: 'dark', label: '深色', desc: '低亮背景', icon: Moon }
+];
+
+// 已验证的房间页直接内嵌完整管理终端（面板随之加宽）
+const isEmbeddedAdmin = computed(() => settings.activeTab === 'room' && adminStore.isVerified);
+
+const password = ref('');
+const loading = ref(false);
+const errorMsg = ref('');
+const passwordInputRef = ref(null);
+
+const isRoomTab = computed(() => settings.activeTab === 'room');
+
+watch(() => settings.isOpen, async (open) => {
+  if (!open) {
+    password.value = '';
+    errorMsg.value = '';
+    return;
+  }
+  if (isRoomTab.value && !adminStore.isVerified) {
+    await nextTick();
+    passwordInputRef.value?.focus();
+  }
+});
+
+watch(() => settings.activeTab, async (tab) => {
+  if (tab === 'room' && !adminStore.isVerified) {
+    await nextTick();
+    passwordInputRef.value?.focus();
+  }
+});
+
+onMounted(async () => {
+  // 通过 //admin 或开发预览参数直接打开房间页时，也把焦点放到密码框
+  if (settings.isOpen && isRoomTab.value && !adminStore.isVerified) {
+    await nextTick();
+    passwordInputRef.value?.focus();
+  }
+});
+
+useEventListener(document, 'keydown', (event) => {
+  if (event.key === 'Escape' && settings.isOpen) {
+    settings.closeSettings();
+  }
+});
+
+/**
+ * 验证走服务器 /api/admin/verify；
+ * 成功后才写入本地密码并标记 isVerified（失败时保持未验证）。
+ */
+async function handleVerify() {
+  if (loading.value) return;
+  const value = password.value.trim();
+  if (!value) return;
+
+  loading.value = true;
+  errorMsg.value = '';
+  try {
+    await adminApi.verify(value);
+    adminStore.setAdminPassword(value);
+    adminStore.isVerified = true;
+    adminStore.showAuthModal = false;
+    password.value = '';
+    success('管理员已验证');
+  } catch (e) {
+    adminStore.isVerified = false;
+    errorMsg.value = e?.response?.status === 403
+      ? '密码错误，请重试'
+      : '验证失败：请确认服务器已启动';
+  } finally {
+    loading.value = false;
+  }
+}
+
+function handleLogout() {
+  adminStore.logout();
+  error('已退出管理员验证');
+}
+</script>

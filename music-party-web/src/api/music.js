@@ -4,7 +4,10 @@ export const musicApi = {
     // 搜索歌曲
     search: (platform, keyword) => client.get(`/api/search/${platform}/${keyword}`),
 
-    // 获取歌词
+    // 新版结构化歌词：{ original, translated, instrumental? }
+    getLyrics: (platform, musicId) => client.get(`/api/music/lyrics/${platform}/${musicId}`),
+
+    // 旧接口：保持字符串返回，兼容历史调用
     getLyric: (platform, songId) => client.get(`/api/music/lyric/${platform}/${songId}`),
 
     // 获取用户歌单

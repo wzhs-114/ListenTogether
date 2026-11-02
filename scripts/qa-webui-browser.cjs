@@ -1,0 +1,50 @@
+// Uses an isolated local browser and synthetic room only. Requires user approval for browser automation.
+// Setup: npm install --prefix .tools/qa playwright-core ws
+const {chromium}=require('../.tools/qa/node_modules/playwright-core');
+const {launchRoom,waitFor}=require('./qa-webui-room.cjs');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const root=path.resolve(__dirname,'..');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let browser,env,vite,entryUrl;const out=path.join(root,'.tools/real-browser-review');fs.mkdirSync(out,{recursive:true});
+function silentWav(){const frames=120*8000,b=Buffer.alloc(44+frames*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(8000,24);b.writeUInt32LE(16000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(frames*2,40);return b;}
+async function openClient(name,colorScheme){
+ const c=await browser.newContext({viewport:{width:1366,height:768},colorScheme});
+ await c.addInitScript(({name,room})=>{localStorage.setItem('mp_username',name);localStorage.setItem('mp_room_password',room);localStorage.setItem('mp_tutorial_done_v1','true');localStorage.setItem('mp_auto_lite_mode','false');},{name,room:env.room});
+ const p=await c.newPage();p.on('pageerror',e=>{console.error('PAGE ERROR',e.message)});
+ await p.route('https://qa-audio.example.invalid/**',route=>{const wav=silentWav();const range=route.request().headers()['range'];if(range){const m=/bytes=(\d+)-(\d*)/.exec(range);const start=Number(m[1]),end=m[2]?Math.min(Number(m[2]),wav.length-1):wav.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${wav.length}`},body:wav.subarray(start,end+1)})}return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:wav})});
+ await p.route('https://p1.music.126.net/qa-cover-*.png',route=>route.fulfill({contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')}));
+ await p.goto(entryUrl,{waitUntil:'networkidle'});
+ await p.getByRole('button',{name:'CONNECT',exact:true}).click();await p.getByText('在线成员',{exact:true}).waitFor();return {context:c,page:p};
+}
+async function main(){
+ env=await launchRoom();entryUrl=env.baseUrl+'/';
+ if(!process.env.MUSICPARTY_QA_PRODUCTION){process.chdir(path.join(root,'music-party-web'));const {createServer}=await import(pathToFileURL(path.join(root,'music-party-web/node_modules/vite/dist/node/index.js')));
+ const proxy=Object.fromEntries(['/api','/ws','/proxy','/media'].map(p=>[p,{target:env.baseUrl,changeOrigin:true,ws:p==='/ws'}]));
+ vite=await createServer({root:path.join(root,'music-party-web'),configFile:path.join(root,'music-party-web/vite.config.js'),server:{host:'127.0.0.1',port:18782,strictPort:true,proxy,watch:{usePolling:true}}});await vite.listen();entryUrl='http://127.0.0.1:18782/';}
+ browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--autoplay-policy=no-user-gesture-required']});
+ const a=await openClient('浏览器甲','light'),b=await openClient('浏览器乙','dark');
+ const observer=await env.newPeer('QA-Observer','qa-browser-observer');observer.send('/app/enqueue',{platform:'netease',musicId:'101'});await observer.state(s=>s.nowPlaying?.music.id==='101'&&!s.isLoading);
+ await a.page.getByText('第一行',{exact:true}).waitFor();await b.page.getByText('第一行',{exact:true}).waitFor();console.log('PASS two real browser clients display API original and translated lyrics');
+ const settings=a.page.locator('button[title="设置"]:visible');await settings.click();await a.page.getByRole('button',{name:'房间管理',exact:false}).click();await a.page.locator('#room-admin-password').fill(env.admin);await a.page.getByRole('button',{name:'验证并进入',exact:true}).click();await a.page.getByText('管理员已验证',{exact:true}).first().waitFor();
+ await a.page.screenshot({path:path.join(out,'room-management-dark-or-light.png'),fullPage:true});
+ await a.page.getByRole('button',{name:'关闭设置',exact:true}).click();await sleep(250);
+ const sliderA=a.page.getByRole('slider',{name:'播放进度',exact:true}),sliderB=b.page.getByRole('slider',{name:'播放进度',exact:true});
+ assert.equal(await sliderA.isEnabled(),true);assert.equal(await sliderB.isEnabled(),false);
+ let sends=0;a.page.on('request',req=>{if(req.method()==='POST'&&req.url().includes('/api/admin/player/action')){try{if(req.postDataJSON()?.action==='SEEK')sends++}catch{}}});
+ const box=await sliderA.boundingBox();const before=observer.states.length;await a.page.mouse.move(box.x+box.width*.15,box.y+box.height/2);await a.page.mouse.down();await a.page.mouse.move(box.x+box.width*.55,box.y+box.height/2,{steps:12});await a.page.mouse.up();
+ await sleep(500);await a.page.screenshot({path:path.join(out,'after-admin-drag.png'),fullPage:true});
+ await observer.state(s=>s.nowPlaying?.currentPosition>50000&&s.nowPlaying.currentPosition<80000,before);await sleep(350);assert.equal(sends,1,'one seek on release');
+ await waitFor(async()=>{const x=Number(await sliderA.getAttribute('aria-valuenow')),y=Number(await sliderB.getAttribute('aria-valuenow'));return Math.abs(x-y)<1500},'browser seek sync');
+ const audioTimes=await Promise.all([a,b].map(c=>c.page.locator('audio').evaluate(el=>({time:el.currentTime,ready:el.readyState}))));
+ assert.ok(audioTimes.every(x=>x.ready>=1&&x.time>50&&x.time<80),JSON.stringify(audioTimes));console.log('PASS real administrator drag sends once and synchronizes actual audio in both browsers');
+ await env.api('/api/admin/lock',{type:'SEEK',locked:false});await waitFor(()=>sliderB.isEnabled(),'member slider unlocked');
+ const old=observer.states.length;const bb=await sliderB.boundingBox();await b.page.mouse.click(bb.x+bb.width*.35,bb.y+bb.height/2);await observer.state(s=>s.nowPlaying?.currentPosition>30000&&s.nowPlaying.currentPosition<55000,old);console.log('PASS member browser drag works only after admin unlock');
+ const pausedBefore=observer.states.length;await env.api('/api/admin/player/action',{action:'PAUSE'});await observer.state(s=>s.isPaused,pausedBefore);await sleep(300);await sliderB.focus();await b.page.keyboard.press('ArrowRight');await sleep(300);assert.equal(observer.states.at(-1).isPaused,true);console.log('PASS browser keyboard seek retains pause');
+ const smallBefore=observer.states.length;const state=observer.states.at(-1);const smallTarget=Math.round(state.nowPlaying.currentPosition+600);await env.api('/api/admin/player/action',{action:'SEEK',playbackId:state.playbackId,positionMs:smallTarget});await observer.state(s=>s.seekRevision>state.seekRevision,smallBefore);
+ await waitFor(async()=>{const times=await Promise.all([a,b].map(c=>c.page.locator('audio').evaluate(el=>el.currentTime*1000)));return times.every(t=>Math.abs(t-smallTarget)<120)},'small deliberate seek updates actual audio');console.log('PASS 600ms deliberate seek overrides normal drift threshold in both clients');
+ await a.page.screenshot({path:path.join(out,'real-room-light.png'),fullPage:true});await b.page.screenshot({path:path.join(out,'real-room-dark.png'),fullPage:true});
+ assert.equal(await a.page.locator('html').getAttribute('data-theme'),'light');assert.equal(await b.page.locator('html').getAttribute('data-theme'),'dark');
+ for(const [id,message] of [['103','纯音乐'],['104','暂无歌词'],['105','Original only']]){observer.send('/app/enqueue',{platform:'netease',musicId:id});await sleep(1200);const from=observer.states.length;await env.api('/api/admin/player/action',{action:'SKIP'});await observer.state(s=>s.nowPlaying?.music.id===id&&!s.isLoading,from);await a.page.getByText(message,{exact:false}).first().waitFor();await b.page.getByText(message,{exact:false}).first().waitFor();}console.log('PASS track switch, instrumental, empty lyrics and original-only lyrics in production browsers');
+ console.log('REAL BROWSER INTEGRATION PASS');
+}
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();if(vite)await vite.close();if(env)await env.close();});

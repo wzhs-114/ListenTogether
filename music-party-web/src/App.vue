@@ -14,8 +14,8 @@
       <div class="text-4xl font-black tracking-tighter text-medical-900">MUSIC PARTY</div>
       <div class="font-mono text-xs text-medical-400 tracking-widest">SYSTEM READY</div>
       <button
-          @click="startGame"
-          class="px-12 py-4 bg-medical-900 text-white font-bold text-xl hover:bg-accent transition-colors chamfer-br"
+        @click="startGame"
+        class="px-12 py-4 bg-strong text-on-strong font-bold text-xl hover:bg-accent hover:text-white transition-colors chamfer-br"
       >
         CONNECT
       </button>
@@ -43,6 +43,7 @@
     <TutorialOverlay v-if="hasStarted && !uiStore.isLiteMode" />
     <AdminAuthModal />
     <AdminDashboard />
+    <SettingsModal />
   </div>
 </template>
 
@@ -68,12 +69,18 @@ import ToastNotification from './components/ToastNotification.vue';
 import TutorialOverlay from './components/TutorialOverlay.vue';
 import AdminAuthModal from './components/AdminAuthModal.vue';
 import AdminDashboard from './components/AdminDashboard.vue';
+import SettingsModal from './components/SettingsModal.vue';
+import { isDevPreviewRequested } from './utils/devPreview';
 
 const player = usePlayerStore();
 const userStore = useUserStore();
 const uiStore = useUiStore();
 const adminStore = useAdminStore();
-const hasStarted = ref(false);
+// 显式开发预览（?preview=fixtures）时跳过房间密码与启动页；
+// 生产构建中该判定恒为 false。
+const devPreview = isDevPreviewRequested();
+if (devPreview) userStore.isAuthPassed = true;
+const hasStarted = ref(devPreview);
 const showSearch = ref(false);
 const toastInstance = ref(null);
 const { register, info } = useToast();

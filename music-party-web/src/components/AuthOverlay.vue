@@ -1,8 +1,8 @@
 <template>
   <div v-if="!passed" class="fixed inset-0 z-[200] bg-medical-50 flex items-center justify-center p-4">
-    <div class="bg-white p-8 shadow-2xl border border-medical-200 w-full max-w-md chamfer-br relative">
+    <div class="bg-surface p-8 shadow-2xl border border-medical-200 w-full max-w-md chamfer-br relative">
       <!-- 装饰 -->
-      <div class="absolute top-0 left-0 w-2 h-full bg-medical-900"></div>
+      <div class="absolute top-0 left-0 w-2 h-full bg-strong"></div>
 
       <div class="mb-6">
         <h2 class="text-2xl font-black text-medical-900 tracking-tighter">
@@ -28,7 +28,7 @@
             v-if="!isSetupMode || setupType === 'password'"
             @click="handleAction"
             :disabled="loading"
-            class="w-full bg-medical-900 text-white font-bold py-3 hover:bg-accent transition-colors disabled:opacity-50"
+            class="w-full bg-strong text-on-strong font-bold py-3 hover:bg-accent hover:text-white transition-colors disabled:opacity-50"
         >
           {{ loading ? 'VERIFYING...' : (isSetupMode ? 'CONFIRM PASSWORD' : 'UNLOCK') }}
         </button>
@@ -36,7 +36,7 @@
         <div v-if="isSetupMode && setupType === 'initial'" class="space-y-3">
           <button
               @click="setupType = 'password'"
-              class="w-full bg-medical-900 text-white font-bold py-3 hover:bg-accent transition-colors chamfer-br"
+              class="w-full bg-strong text-on-strong font-bold py-3 hover:bg-accent hover:text-white transition-colors chamfer-br"
           >
             SET PASSWORD PROTECTION
           </button>
@@ -49,7 +49,7 @@
 
           <button
               @click="setupNoPassword"
-              class="w-full bg-white border border-medical-300 text-medical-500 font-bold py-3 hover:bg-medical-100 transition-colors hover:text-medical-900"
+              class="w-full bg-surface border border-medical-300 text-medical-500 font-bold py-3 hover:bg-medical-100 transition-colors hover:text-medical-900"
           >
             NO PASSWORD (PUBLIC)
           </button>

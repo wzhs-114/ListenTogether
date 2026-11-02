@@ -7,13 +7,13 @@ export const adminApi = {
     // 验证密码
     verify: (password) => client.post('/api/admin/verify', { password }),
 
-    // 锁定控制 (PAUSE/SKIP/SHUFFLE/ALL)
+    // 锁定控制 (PAUSE/SKIP/SHUFFLE/SEEK/ALL)
     setLock: (adminPwd, type, locked) => client.post('/api/admin/lock', { type, locked }, {
         headers: { 'X-Admin-Password': adminPwd }
     }),
 
-    // 强制播放器操作 (PAUSE/SKIP/SHUFFLE)
-    playerAction: (adminPwd, action) => client.post('/api/admin/player/action', { action }, {
+    // 强制播放器操作 (PAUSE/SKIP/SHUFFLE/SEEK)；SEEK 额外携带 { playbackId, positionMs }
+    playerAction: (adminPwd, action, payload = {}) => client.post('/api/admin/player/action', { action, ...payload }, {
         headers: { 'X-Admin-Password': adminPwd }
     }),
 

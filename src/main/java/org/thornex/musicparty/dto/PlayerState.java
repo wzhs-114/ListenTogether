@@ -22,7 +22,13 @@ public record PlayerState(
         int voteSkipWaitTime,
         int currentVotes,
         int eligibleUsers,
-        AppConfigSummary config
+        AppConfigSummary config,
+        /** 当前播放标识：每开始一首新歌/新片段更新，seek/pause 不更新。 */
+        String playbackId,
+        /** 进度调整锁：默认 true（锁定），仅管理员或解锁后的正式成员可 seek。 */
+        boolean isSeekLocked,
+        /** 成功 seek 的单调版本号：初始 0，仅成功 applySeek 时自增；普通广播/pause 不增。 */
+        long seekRevision
 ) {
     public record AppConfigSummary(
             int maxQueueSize,

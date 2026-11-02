@@ -1,13 +1,17 @@
 <template>
-  <div class="h-24 bg-white border-t border-medical-200 flex items-center px-4 md:px-8 relative z-50 shadow-lg">
+  <div class="h-24 bg-surface border-t border-medical-200 flex items-center px-4 md:px-8 relative z-50 shadow-lg">
     <!-- 封面 -->
     <div
         id="tutorial-source"
         @click="openSourcePage"
-        class="w-16 h-16 md:w-20 md:h-20 -mt-6 md:mt-0 shadow-lg border-2 border-white chamfer-br flex-shrink-0 relative z-10 bg-medical-800 cursor-pointer group overflow-hidden"
+        class="w-16 h-16 md:w-20 md:h-20 -mt-6 md:mt-0 shadow-lg border-2 border-surface chamfer-br flex-shrink-0 relative z-10 bg-deep cursor-pointer group overflow-hidden"
         title="Open Source Page"
     >
-      <CoverImage :src="nowPlaying?.music.coverUrl" class="w-full h-full transition-transform duration-300 group-hover:scale-110 group-hover:opacity-50" />
+      <CoverImage
+          :src="nowPlaying?.music.coverUrl"
+          :fallback-src="coverProxyUrl"
+          class="w-full h-full transition-transform duration-300 group-hover:scale-110 group-hover:opacity-50"
+      />
 
       <!-- 悬浮时的遮罩和图标 -->
       <div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-black/40">
@@ -46,34 +50,65 @@
         <div class="hidden md:block font-mono text-xs text-medical-800/60 flex-shrink-0 ml-2">
            <span v-if="player.isLoading" class="text-accent animate-pulse">SYNCING SERVER...</span>
            <span v-if="player.isBuffering" class="animate-pulse text-accent">BUFFERING...</span>
-           <span v-else>{{ formatDuration(player.localProgress) }} / {{ formatDuration(nowPlaying?.music.duration || 0) }}</span>
+           <span v-else>{{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}</span>
         </div>
       </div>
 
-      <!-- 进度条 -->
-      <div class="h-1 bg-medical-200 w-full relative">
+      <!-- 可拖拽进度条（拖动只预览；pointerup / 键盘提交各只发一次） -->
+      <div
+          ref="progressTrackRef"
+          class="group/progress relative -my-1.5 w-full select-none touch-none rounded py-2 outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          :class="canSeek ? 'cursor-pointer' : 'cursor-not-allowed'"
+          role="slider"
+          :tabindex="canSeek ? 0 : -1"
+          :aria-valuemin="0"
+          :aria-valuemax="durationMs"
+          :aria-valuenow="Math.round(displayProgressMs)"
+          :aria-valuetext="`${formatDuration(displayProgressMs)} / ${formatDuration(durationMs)}`"
+          :aria-disabled="!canSeek"
+          :title="seekTitle"
+          aria-label="播放进度"
+          @pointerdown="handleProgressPointerDown"
+          @keydown="handleProgressKeydown"
+          @keyup="handleProgressKeyup"
+          @blur="handleProgressBlur"
+      >
+        <div class="relative h-1.5 w-full rounded-full bg-medical-200">
+          <!-- 点赞打点 -->
+          <div
+              v-for="(marker, index) in likeMarkers"
+              :key="index"
+              class="absolute z-20 transition-all duration-300 transform -translate-y-1/2 top-1/2"
+              :style="{ left: (marker / (durationMs || 1)) * 100 + '%' }"
+          >
+            <Zap class="w-3 h-3 drop-shadow-md text-accent fill-accent" />
+          </div>
 
-        <div
-            v-for="(marker, index) in likeMarkers"
-            :key="index"
-            class="absolute z-20 transition-all duration-300 transform -translate-y-1/2 top-1/2"
-            :style="{ left: (marker / (nowPlaying?.music.duration || 1)) * 100 + '%' }"
-        >
-          <Zap
-              class="w-3 h-3 drop-shadow-md "
-              :class="'text-accent fill-accent'"
-          />
+          <!-- 进度填充 -->
+          <div
+              class="absolute inset-y-0 left-0 rounded-full transition-all duration-200 ease-linear"
+              :class="player.isErrorState ? 'bg-red-500' : 'bg-accent'"
+              :style="{ width: progressPercent + '%' }"
+          ></div>
         </div>
 
+        <!-- 可拖动时的滑块（悬停/聚焦/拖动显示） -->
         <div
-            class="h-full transition-all duration-300 ease-linear relative"
-            :class="player.isErrorState ? 'bg-red-500' : 'bg-accent'"
-            :style="{ width: progressPercent + '%' }"
+            v-if="canSeek"
+            class="pointer-events-none absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-surface bg-accent shadow transition-opacity duration-150"
+            :class="isDragging || isKeyboardAdjusting
+              ? 'opacity-100'
+              : 'opacity-0 group-hover/progress:opacity-100 group-focus-within/progress:opacity-100'"
+            :style="{ left: `calc(${progressPercent}% - 6px)` }"
+        ></div>
+
+        <!-- 拖动/键盘预览时间 -->
+        <div
+            v-if="isDragging || isKeyboardAdjusting"
+            class="pointer-events-none absolute -top-6 -translate-x-1/2 whitespace-nowrap rounded bg-deep px-1.5 py-0.5 font-mono text-[10px] text-on-deep shadow"
+            :style="{ left: `${progressPercent}%` }"
         >
-          <div
-              v-if="!player.isErrorState"
-              class="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-2 rotate-45 transition-all duration-300 bg-accent"
-          ></div>
+          {{ formatDuration(displayProgressMs) }}
         </div>
       </div>
       
@@ -133,9 +168,9 @@
             id="tutorial-pause"
             @click="player.togglePause" 
             :disabled="player.isPauseLocked && !player.isPaused"
-            class="w-10 h-10 bg-medical-900 text-white flex items-center justify-center hover:bg-accent transition-colors chamfer-tl disabled:opacity-50 disabled:hover:bg-medical-900 disabled:cursor-not-allowed"
+            class="w-10 h-10 bg-strong text-on-strong flex items-center justify-center hover:bg-accent hover:text-white transition-colors chamfer-tl disabled:opacity-50 disabled:hover:bg-strong disabled:cursor-not-allowed"
         >
-            <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-4 h-4 text-white" />
+            <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-4 h-4 text-on-strong" />
             <template v-else>
                 <Play v-if="player.isPaused" class="w-4 h-4 fill-current" />
                 <Pause v-else class="w-4 h-4 fill-current" />
@@ -154,7 +189,7 @@
                 {{ player.currentVotes }}
             </div>
             <!-- Wait Timer Hint -->
-            <div v-if="player.isVoteSkipEnabled && canVote && waitTimeLeft > 0" class="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-medical-900 text-white text-[8px] px-1 py-0.5 rounded-sm opacity-0 group-hover/skip:opacity-100 transition-opacity whitespace-nowrap">
+            <div v-if="player.isVoteSkipEnabled && canVote && waitTimeLeft > 0" class="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-deep text-on-deep text-[8px] px-1 py-0.5 rounded-sm opacity-0 group-hover/skip:opacity-100 transition-opacity whitespace-nowrap">
                 {{ waitTimeLeft }}s 后可投票
             </div>
         </button>
@@ -182,7 +217,7 @@
                 :style="{ width: (ui.volume * 100) + '%' }"
             >
               <!-- 装饰滑块 (只在悬停时显示) -->
-              <div class="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-3 bg-medical-900 group-hover:bg-accent transition-colors scale-0 group-hover:scale-100"></div>
+              <div class="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-3 bg-strong group-hover:bg-accent transition-colors scale-0 group-hover:scale-100"></div>
             </div>
           </div>
         </div>
@@ -196,10 +231,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onUnmounted } from 'vue';
+import { ref, computed, watch, onUnmounted } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useUiStore } from '../stores/ui';
 import { useUserStore } from '../stores/user';
+import { useAdminStore } from '../stores/admin';
+import { useSettingsStore } from '../stores/settings';
+import { adminApi } from '../api/admin';
+import { getCoverProxyUrl } from '../utils/cover';
 import { formatDuration } from '../utils/format';
 import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, ExternalLink, Zap, Lock } from 'lucide-vue-next';
 import CoverImage from './CoverImage.vue';
@@ -207,11 +246,17 @@ import { useToast } from '../composables/useToast';
 
 const player = usePlayerStore();
 const ui = useUiStore();
+const userStore = useUserStore();
+const adminStore = useAdminStore();
+const settings = useSettingsStore();
 const volumeTrackRef = ref(null);
+const progressTrackRef = ref(null);
 const { info, error } = useToast();
 
 const nowPlaying = computed(() => player.nowPlaying);
 const likeMarkers = computed(() => nowPlaying.value?.likeMarkers || []);
+const coverProxyUrl = computed(() => getCoverProxyUrl(nowPlaying.value?.music));
+const durationMs = computed(() => Number(nowPlaying.value?.music?.duration) || 0);
 
 const modeTitle = computed(() => {
     switch (player.playMode) {
@@ -242,7 +287,6 @@ const isSkipDisabled = computed(() => {
 
 const canVote = computed(() => {
     // 只有非点歌者能投票
-    const userStore = useUserStore();
     return nowPlaying.value && nowPlaying.value.enqueuedById !== userStore.userToken;
 });
 
@@ -256,10 +300,224 @@ const skipBtnTitle = computed(() => {
     return 'Next';
 });
 
-// 计算进度百分比
+// === 进度与 seek 权限 ===
+const displayProgressMs = computed(() => {
+    if (player.seekPreviewMs != null) return player.seekPreviewMs;
+    if (player.seekPending) return player.seekPending.positionMs;
+    return player.localProgress;
+});
+
 const progressPercent = computed(() => {
-  if (!nowPlaying.value || nowPlaying.value.music.duration === 0) return 0;
-  return Math.min(100, (player.localProgress / nowPlaying.value.music.duration) * 100);
+    if (!durationMs.value) return 0;
+    return Math.min(100, Math.max(0, (displayProgressMs.value / durationMs.value) * 100));
+});
+
+const canSeek = computed(() => {
+    if (!player.connected || !nowPlaying.value || durationMs.value <= 0 || player.isLoading) return false;
+    if (adminStore.isVerified) return true; // 管理员独立密码权限，可越过 seek 锁
+    if (userStore.isGuest) return false;    // 普通游客始终不可 seek
+    return !player.isSeekLocked;            // 正式成员仅在解锁时允许
+});
+
+const seekTitle = computed(() => {
+    if (!player.connected) return '未连接服务器';
+    if (!nowPlaying.value) return '当前没有可调整的歌曲';
+    if (durationMs.value <= 0) return '当前歌曲时长无效';
+    if (player.isLoading) return '歌曲加载中，暂时无法调整进度';
+    if (adminStore.isVerified) return '调整播放进度（管理员）';
+    if (userStore.isGuest) return '游客不能调整播放进度';
+    if (player.isSeekLocked) return '进度调整：仅管理员';
+    return '调整播放进度';
+});
+
+// === 拖动 / 键盘交互 ===
+const isDragging = ref(false);
+const isKeyboardAdjusting = ref(false);
+const dragPlaybackId = ref('');
+let dragPointerId = null;
+
+const clampPosition = (value) => Math.min(durationMs.value, Math.max(0, Math.round(value)));
+
+function positionFromClientX(clientX) {
+    const el = progressTrackRef.value;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    const ratio = rect.width > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0;
+    return clampPosition(ratio * durationMs.value);
+}
+
+function updatePreviewFromClientX(clientX) {
+    player.setSeekPreview(positionFromClientX(clientX));
+}
+
+function addDragListeners() {
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
+}
+
+function removeDragListeners() {
+    window.removeEventListener('pointermove', handleWindowPointerMove);
+    window.removeEventListener('pointerup', handleWindowPointerUp);
+    window.removeEventListener('pointercancel', handleWindowPointerCancel);
+}
+
+// pointer capture 需要在结束时显式释放；丢失时浏览器会自动释放，这里都做兜底
+function releaseDragPointerCapture() {
+    if (dragPointerId == null) return;
+    try {
+        progressTrackRef.value?.releasePointerCapture?.(dragPointerId);
+    } catch (e) {
+        // 已由浏览器自动释放（例如 pointerup 后）时忽略
+    }
+    dragPointerId = null;
+}
+
+function cancelSeekInteraction() {
+    isDragging.value = false;
+    isKeyboardAdjusting.value = false;
+    removeDragListeners();
+    releaseDragPointerCapture();
+    player.clearSeekPreview();
+}
+
+function handleProgressPointerDown(event) {
+    if (!canSeek.value) return;
+    if (event.button != null && event.button !== 0) return;
+    event.preventDefault();
+    isKeyboardAdjusting.value = false;
+    isDragging.value = true;
+    dragPlaybackId.value = player.playbackId; // 冻结拖动起始播放标识
+    dragPointerId = event.pointerId;
+    updatePreviewFromClientX(event.clientX);
+    progressTrackRef.value?.focus?.();
+    try {
+        progressTrackRef.value?.setPointerCapture?.(event.pointerId);
+    } catch (e) {
+        // 不支持 pointer capture 时仍由 window 监听兜底
+    }
+    addDragListeners();
+}
+
+function handleWindowPointerMove(event) {
+    if (!isDragging.value) return;
+    if (dragPointerId != null && event.pointerId !== dragPointerId) return;
+    updatePreviewFromClientX(event.clientX);
+}
+
+function handleWindowPointerUp(event) {
+    if (!isDragging.value) return;
+    if (dragPointerId != null && event.pointerId !== dragPointerId) return;
+    const position = positionFromClientX(event.clientX);
+    const frozenPlaybackId = dragPlaybackId.value;
+    isDragging.value = false;
+    removeDragListeners();
+    releaseDragPointerCapture();
+    player.clearSeekPreview();
+
+    // 拖动期间换歌：直接丢弃旧位置，不给新曲发送
+    if (!canSeek.value || player.playbackId !== frozenPlaybackId) return;
+    submitSeek(frozenPlaybackId, position);
+}
+
+function handleWindowPointerCancel(event) {
+    if (dragPointerId != null && event && event.pointerId !== dragPointerId) return;
+    // pointercancel（系统手势/来电等）只取消，不提交
+    cancelSeekInteraction();
+}
+
+const KEY_STEP_MS = 5000;
+const KEY_PAGE_MS = 30000;
+
+function handleProgressKeydown(event) {
+    if (!canSeek.value) return;
+    const base = player.seekPreviewMs != null ? player.seekPreviewMs : displayProgressMs.value;
+    let next = null;
+    switch (event.key) {
+        case 'ArrowLeft': next = base - KEY_STEP_MS; break;
+        case 'ArrowRight': next = base + KEY_STEP_MS; break;
+        case 'PageDown': next = base - KEY_PAGE_MS; break;
+        case 'PageUp': next = base + KEY_PAGE_MS; break;
+        case 'Home': next = 0; break;
+        case 'End': next = durationMs.value; break;
+        default: return;
+    }
+    event.preventDefault();
+    if (!isKeyboardAdjusting.value) {
+        dragPlaybackId.value = player.playbackId;
+    }
+    isKeyboardAdjusting.value = true;
+    player.setSeekPreview(clampPosition(next));
+}
+
+function commitKeyboardSeek() {
+    if (!isKeyboardAdjusting.value) return;
+    const frozenPlaybackId = dragPlaybackId.value;
+    const position = player.seekPreviewMs;
+    isKeyboardAdjusting.value = false;
+    player.clearSeekPreview();
+
+    if (position == null || !canSeek.value || player.playbackId !== frozenPlaybackId) return;
+    submitSeek(frozenPlaybackId, position);
+}
+
+function handleProgressKeyup(event) {
+    if (!isKeyboardAdjusting.value) return;
+    if (!['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) return;
+    commitKeyboardSeek();
+}
+
+function handleProgressBlur() {
+    if (isKeyboardAdjusting.value) commitKeyboardSeek();
+}
+
+async function submitSeek(frozenPlaybackId, positionMs) {
+    if (frozenPlaybackId !== player.playbackId) return; // 切歌期间的旧请求
+    const position = clampPosition(positionMs);
+    player.beginSeekPending(frozenPlaybackId, position);
+
+    if (adminStore.isVerified) {
+        if (!adminStore.adminPassword) {
+            player.clearSeekPending();
+            settings.openSettings('room');
+            error('请重新验证管理员密码');
+            return;
+        }
+        try {
+            await adminApi.playerAction(adminStore.adminPassword, 'SEEK', {
+                playbackId: frozenPlaybackId,
+                positionMs: position
+            });
+            // 成功后不动 isPaused；服务器广播会带新的 seekRevision 触发音频对齐
+        } catch (e) {
+            player.clearSeekPending();
+            if (e?.response?.status === 403) {
+                adminStore.logout();
+                settings.openSettings('room');
+                error('管理员验证已失效，请重新验证');
+            } else {
+                error(e?.response?.data?.message || '进度调整失败');
+            }
+            player.requestResync();
+        }
+        return;
+    }
+
+    if (userStore.isGuest || player.isSeekLocked) {
+        player.clearSeekPending();
+        return;
+    }
+    player.sendMemberSeek(frozenPlaybackId, position);
+}
+
+// 拖动/键盘调整中发生换歌：取消本次调整，不向新曲提交旧位置
+watch(() => player.playbackId, () => {
+    if (isDragging.value || isKeyboardAdjusting.value) cancelSeekInteraction();
+});
+
+// 权限在交互过程中变化（例如管理员重新锁定）：取消未提交的调整
+watch(canSeek, (allowed) => {
+    if (!allowed && (isDragging.value || isKeyboardAdjusting.value)) cancelSeekInteraction();
 });
 
 // --- 音量逻辑 ---
@@ -331,5 +589,7 @@ const openSourcePage = () => {
 onUnmounted(() => {
   window.removeEventListener('mousemove', handleVolumeMouseMove);
   window.removeEventListener('mouseup', handleVolumeMouseUp);
+  removeDragListeners();
+  releaseDragPointerCapture();
 });
 </script>

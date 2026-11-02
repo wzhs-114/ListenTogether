@@ -8,6 +8,22 @@ import { createSocketSubscriptions, createSocketCallbacks } from '../services/so
 import { musicApi } from '../api/music';
 import { WS_DEST } from '../constants/api';
 import { STORAGE_KEYS } from '../constants/keys';
+import { createLatestRequest } from '../utils/latestRequest';
+
+/** 兼容字符串/对象两种歌词响应，并容忍后端尚未下发 instrumental 字段。 */
+function normalizeLyricsPayload(data) {
+    if (typeof data === 'string') {
+        return { original: data, translated: '', instrumental: false };
+    }
+    if (!data || typeof data !== 'object') {
+        return { original: '', translated: '', instrumental: false };
+    }
+    return {
+        original: typeof data.original === 'string' ? data.original : '',
+        translated: typeof data.translated === 'string' ? data.translated : '',
+        instrumental: data.instrumental === true
+    };
+}
 
 export const usePlayerStore = defineStore('player', () => {
     // === 1. State ===
@@ -22,7 +38,26 @@ export const usePlayerStore = defineStore('player', () => {
     const isPauseLocked = ref(false);
     const isSkipLocked = ref(false);
     const isPlayModeLocked = ref(false);
+    // 进度调整锁：固定接口契约 PlayerState.isSeekLocked，默认锁定 true
+    const isSeekLocked = ref(true);
+    // 当前播放标识：每开始一首新歌/新片段更新，seek/pause 不更新（固定接口契约）
+    const playbackId = ref('');
+    // seek 成功版本号：仅成功 seek 递增（服务端 PlayerState.seekRevision，缺失时按 0 兼容）
+    const seekRevision = ref(0);
+
+    // 歌词（原文/译文均保存 LRC 文本）
     const lyricText = ref('');
+    const translatedLyricText = ref('');
+    const lyricStatus = ref('idle'); // idle | loading | ready | empty | error | instrumental
+    const lyricError = ref('');
+    const lyricsRequest = createLatestRequest();
+
+    // seek 交互：
+    //   seekPreviewMs —— 拖动中的纯预览，不发请求、不动 audio
+    //   seekPending    —— 已提交、等待服务器确认的展示位置（防止旧音频进度回拉显示）
+    const seekPreviewMs = ref(null);
+    const seekPending = ref(null);
+
     const connected = ref(false);
     const isLoading = ref(false);
     const streamListenerCount = ref(0);
@@ -77,6 +112,13 @@ export const usePlayerStore = defineStore('player', () => {
         }
     };
 
+    /** 进度显示：拖动预览 > 等待服务器确认的位置 > 服务器锚点推算 */
+    const getDisplayProgress = () => {
+        if (seekPreviewMs.value != null) return seekPreviewMs.value;
+        if (seekPending.value) return seekPending.value.positionMs;
+        return getCurrentProgress();
+    };
+
     const requireAuth = () => {
         if (userStore.isGuest) {
             userStore.showNameModal = true;
@@ -98,6 +140,10 @@ export const usePlayerStore = defineStore('player', () => {
     // === 3. Actions ===
 
     const syncState = (state) => {
+        const prevPlaybackId = playbackId.value;
+        const prevSeekRevision = seekRevision.value;
+        const hasSeekRevisionField = Number.isFinite(Number(state.seekRevision));
+
         nowPlaying.value = state.nowPlaying;
         queue.value = state.queue;
         isPaused.value = state.isPaused;
@@ -107,6 +153,11 @@ export const usePlayerStore = defineStore('player', () => {
         isPauseLocked.value = state.isPauseLocked || false;
         isSkipLocked.value = state.isSkipLocked || false;
         isPlayModeLocked.value = state.isPlayModeLocked || false;
+        // 默认锁定：旧服务端未下发 isSeekLocked 时按 true 处理
+        isSeekLocked.value = state.isSeekLocked !== undefined ? !!state.isSeekLocked : true;
+        playbackId.value = state.playbackId || '';
+        // 可选兼容：旧服务端没有 seekRevision 时始终按 0 处理
+        seekRevision.value = hasSeekRevisionField ? Number(state.seekRevision) : 0;
         isLoading.value = state.isLoading || false;
         streamListenerCount.value = state.streamListenerCount || 0;
         streamActive.value = state.isStreamEnabled || false;
@@ -120,10 +171,31 @@ export const usePlayerStore = defineStore('player', () => {
 
         // 记录服务器发来的进度和收到包的时间
         if (state.nowPlaying) {
-            remotePosition.value = state.nowPlaying.currentPosition;
+            remotePosition.value = Number(state.nowPlaying.currentPosition) || 0;
             lastSyncTime.value = Date.now();
         } else {
             remotePosition.value = 0;
+        }
+
+        // 切歌 / 成功的 seek 都会让本地等待态失效，避免旧位置覆盖新状态
+        const playbackChanged = state.playbackId !== prevPlaybackId;
+        const revisionChanged = seekRevision.value !== prevSeekRevision;
+        if (!state.nowPlaying || playbackChanged) {
+            seekPending.value = null;
+        } else if (revisionChanged) {
+            seekPending.value = null;
+            // 成功 seek 后立即用服务器新锚点更新 UI；音频由 useAudio 在 revision 变化时对齐
+            localProgress.value = remotePosition.value;
+        } else if (!hasSeekRevisionField && seekPending.value) {
+            // 兼容没有 seekRevision 的旧服务端：位置接近即视为已应用
+            const pending = seekPending.value;
+            if (pending.playbackId === playbackId.value
+                && Math.abs(remotePosition.value - pending.positionMs) <= 1000) {
+                seekPending.value = null;
+            }
+        }
+        if (seekPending.value && Date.now() - seekPending.value.at > 5000) {
+            seekPending.value = null;
         }
 
         if (state.onlineUsers) {
@@ -166,6 +238,8 @@ export const usePlayerStore = defineStore('player', () => {
         }
     };
 
+    const requestResync = () => socketService.send(WS_DEST.RESYNC);
+
     // --- 指令发送 ---
     const playNext = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_NEXT);
     const togglePause = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_PAUSE);
@@ -196,27 +270,84 @@ export const usePlayerStore = defineStore('player', () => {
         if (requireAuth()) socketService.send(WS_DEST.CHAT_SEND, { content });
     };
 
-    // 歌词监听
-    watch(() => nowPlaying.value?.music?.id, async (newId) => {
-        lyricText.value = '';
-        if (!newId) return;
-        try {
-            const platform = nowPlaying.value.music.platform;
-            const data = await musicApi.getLyric(platform, newId);
-            lyricText.value = data || '';
-        } catch (e) {
-            console.error("Lyrics Error", e);
-        }
-    });
+    const sendMemberSeek = (playbackIdValue, positionMs) => {
+        socketService.send(WS_DEST.PLAYER_SEEK, {
+            playbackId: playbackIdValue,
+            positionMs: Math.round(positionMs)
+        });
+    };
+
+    // === seek 交互状态（仅 UI 层，不动真实 audio） ===
+    const setSeekPreview = (positionMs) => {
+        seekPreviewMs.value = Math.max(0, Math.round(Number(positionMs) || 0));
+    };
+    const clearSeekPreview = () => {
+        seekPreviewMs.value = null;
+    };
+    const beginSeekPending = (playbackIdValue, positionMs) => {
+        seekPending.value = {
+            playbackId: playbackIdValue,
+            positionMs: Math.max(0, Math.round(Number(positionMs) || 0)),
+            at: Date.now()
+        };
+    };
+    const clearSeekPending = () => {
+        seekPending.value = null;
+    };
+
+    // 歌词监听：切歌/换源后旧请求的响应必须丢弃
+    watch(
+        () => {
+            const music = nowPlaying.value?.music;
+            return music ? `${music.platform || ''}\u0000${music.id || ''}` : '';
+        },
+        async () => {
+            const token = lyricsRequest.begin();
+            lyricText.value = '';
+            translatedLyricText.value = '';
+            lyricError.value = '';
+
+            const music = nowPlaying.value?.music;
+            if (!music?.id) {
+                lyricStatus.value = 'idle';
+                return;
+            }
+
+            lyricStatus.value = 'loading';
+            const platform = music.platform;
+            try {
+                const data = await musicApi.getLyrics(platform, music.id);
+                if (!lyricsRequest.isCurrent(token)) return;
+                const normalized = normalizeLyricsPayload(data);
+                lyricText.value = normalized.original;
+                translatedLyricText.value = normalized.translated;
+                if (normalized.instrumental) {
+                    lyricStatus.value = 'instrumental';
+                } else if (!normalized.original.trim() && !normalized.translated.trim()) {
+                    lyricStatus.value = 'empty';
+                } else {
+                    lyricStatus.value = 'ready';
+                }
+            } catch (e) {
+                if (!lyricsRequest.isCurrent(token)) return;
+                lyricStatus.value = 'error';
+                lyricError.value = e?.response?.data?.message || '歌词加载失败';
+            }
+        },
+        { immediate: true }
+    );
 
     return {
         nowPlaying, queue, isPaused, playMode, isShuffle, isRepeatOne, isFairShuffle, allowOfflineShuffle, config,
-        isPauseLocked, isSkipLocked, isPlayModeLocked, connected, isLoading, lyricText,
+        isPauseLocked, isSkipLocked, isPlayModeLocked, isSeekLocked, playbackId, seekRevision,
+        connected, isLoading, lyricText, translatedLyricText, lyricStatus, lyricError,
+        seekPreviewMs, seekPending,
         localProgress, isBuffering, isErrorState, streamListenerCount, streamActive,
         isVoteSkipEnabled, voteSkipThreshold, voteSkipWaitTime, currentVotes, eligibleUsers,
-        connect, tryReconnect, getCurrentProgress, syncState, // 导出 syncState
+        connect, tryReconnect, getCurrentProgress, getDisplayProgress, syncState, // 导出 syncState
         playNext, togglePause, cyclePlayMode,
         enqueue, enqueuePlaylist, topSong, removeSong,
-        bindAccount, renameUser, sendChatMessage, sendLike
+        bindAccount, renameUser, sendChatMessage, sendLike,
+        sendMemberSeek, setSeekPreview, clearSeekPreview, beginSeekPending, clearSeekPending, requestResync
     };
 });

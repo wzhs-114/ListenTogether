@@ -68,8 +68,22 @@ public class MusicPlayerService {
     private final AtomicBoolean isPauseLocked = new AtomicBoolean(false);
     private final AtomicBoolean isSkipLocked = new AtomicBoolean(false);
     private final AtomicBoolean isPlayModeLocked = new AtomicBoolean(false);
+    // 进度调整锁：默认锁定（旧持久化数据没有该字段时也保持锁定）
+    private final AtomicBoolean isSeekLocked = new AtomicBoolean(true);
     private final AtomicBoolean isLoading = new AtomicBoolean(false);
     private final AtomicBoolean isStreamActive = new AtomicBoolean(false);
+
+    // 当前播放标识：每开始一首新歌/新片段生成一次；seek/pause 不更新。
+    // 客户端 seek 必须携带它，切歌期间的旧请求会因标识不匹配被拒绝。
+    private final AtomicReference<String> playbackId = new AtomicReference<>("");
+
+    // 成功 seek 的单调版本号：初始 0，仅 applySeek 成功时在 playbackLock 内自增。
+    // 前台用它识别"几百毫秒/1 秒"的小幅明确跳转（低于 2 秒纠偏阈值时也不会被忽略）。
+    private final AtomicLong seekRevision = new AtomicLong(0);
+
+    // 播放状态（currentMusic / 锚点 / 暂停 / playbackId）的互斥锁：
+    // 保证 seek 的"校验 + 更新锚点"与异步换歌的"应用新歌"不会交错。
+    private final Object playbackLock = new Object();
 
     // 投票切歌状态
     private final AtomicBoolean isVoteSkipEnabled = new AtomicBoolean(false);
@@ -132,47 +146,74 @@ public class MusicPlayerService {
 
     @Scheduled(fixedRate = 1000)
     public void playerLoop() {
-        if (isPaused.get()) {
+        PlayableMusic finishedMusic = null;
+        boolean finishedIsVoice = false;
+        boolean repeatOneRestart = false;
+        String repeatOneName = null;
+        boolean noCurrentTrack;
+
+        // 到尾判定 / 单曲循环重启 / 清空当前曲必须与 seek、异步换歌共用同一把锁：
+        // 否则 seek 可能落在"已读到旧进度"与"清空/切歌"之间，被旧进度提前切歌。
+        synchronized (playbackLock) {
+            if (isPaused.get()) {
+                return;
+            }
+
+            PlayableMusic music = currentMusic.get();
+            noCurrentTrack = music == null;
+
+            if (music != null) {
+                long currentPos = calculateCurrentPosition();
+
+                // 检查是否播放结束
+                if (currentPos >= music.duration() && music.duration() > 0) {
+                    if (playMode.get() == PlayMode.REPEAT_ONE) {
+                        // 单曲循环模式：原子地重置进度并发布新 playbackId
+                        // 前端 AudioEngine 通过 @seeked 事件检测进度跳变并自动重启播放
+                        positionAnchor.set(0);
+                        timestampAnchor.set(System.currentTimeMillis());
+                        playbackId.set(UUID.randomUUID().toString());
+                        repeatOneRestart = true;
+                        repeatOneName = music.name();
+                    } else {
+                        // 原子地做"到尾"判定 + 清空：旧 playbackId 立即失效，
+                        // 判定与清空之间不会插入一个针对旧曲的 seek。
+                        finishedMusic = music;
+                        finishedIsVoice = currentIsVoice.get();
+                        currentMusic.set(null);
+                        positionAnchor.set(0);
+                        playbackId.set("");
+                        isLoading.set(false);
+                    }
+                }
+            }
+        }
+
+        if (repeatOneRestart) {
+            log.info("Repeat-one mode: restarting {}", repeatOneName);
+            broadcastFullPlayerState();
             return;
         }
 
-        PlayableMusic music = currentMusic.get();
-
-        if (music != null) {
-            long currentPos = calculateCurrentPosition();
-
-            // 检查是否播放结束
-            if (currentPos >= music.duration() && music.duration() > 0) {
-                log.info("Song finished: {}", music.name());
-
-                if (playMode.get() == PlayMode.REPEAT_ONE) {
-                    // 单曲循环模式：重置进度，重新播放当前歌曲
-                    // 前端 AudioEngine 通过 @seeked 事件检测进度跳变并自动重启播放
-                    positionAnchor.set(0);
-                    timestampAnchor.set(System.currentTimeMillis());
-                    log.info("Repeat-one mode: restarting {}", music.name());
-                    broadcastFullPlayerState();
-                    return;
-                }
-
-                // DJ 语音段不进历史记录（spec/plan 明确要求；否则空队时会从历史取到语音并被当作真实网易云歌曲导致 NPE）
-                if (!currentIsVoice.get()) {
-                    Music finishedMusic = new Music(
-                            music.id(),
-                            music.name(),
-                            music.artists(),
-                            music.duration(),
-                            music.platform(),
-                            music.coverUrl()
-                    );
-                    queueManager.addToHistory(finishedMusic);
-                }
-
-                // 清空当前，触发下一首
-                currentMusic.set(null);
-                playNextInQueue();
+        if (finishedMusic != null) {
+            log.info("Song finished: {}", finishedMusic.name());
+            // DJ 语音段不进历史记录（spec/plan 明确要求；否则空队时会从历史取到语音并被当作真实网易云歌曲导致 NPE）
+            if (!finishedIsVoice) {
+                queueManager.addToHistory(new Music(
+                        finishedMusic.id(),
+                        finishedMusic.name(),
+                        finishedMusic.artists(),
+                        finishedMusic.duration(),
+                        finishedMusic.platform(),
+                        finishedMusic.coverUrl()
+                ));
             }
-        } else {
+            // 历史记录 / 下一首调度都在锁外执行，避免把队列锁带进播放锁
+            playNextInQueue();
+            return;
+        }
+
+        if (noCurrentTrack) {
             if (userService.getOnlineUserSummaries().isEmpty() && !isStreamActive.get()) {
                 return;
             }
@@ -334,6 +375,8 @@ public class MusicPlayerService {
     void setPositionForTest(long positionMs) { positionAnchor.set(positionMs); }
     void applyFmDjSegmentForTest(PlayableMusic music, PrivateDjSegment segment) { applyFmDjSegment(music, segment, false); }
     void setPausedForTest(boolean paused) { isPaused.set(paused); }
+    void setLoadingForTest(boolean loading) { isLoading.set(loading); }
+    void clearCurrentPlaybackForTest() { clearCurrentPlayback(); }
 
     private void loadFmDjPlayable(PrivateDjSegment segment, long version, boolean forceFm) {
         Mono<PlayableMusic> playableMono;
@@ -361,18 +404,22 @@ public class MusicPlayerService {
     }
 
     private void applyFmDjSegment(PlayableMusic music, PrivateDjSegment segment, boolean forceFm) {
-        currentLikedUserIds.clear();
-        currentLikeMarkers.clear();
-        skipVotes.clear();
-        currentMusic.set(music);
-        currentIsVoice.set(segment instanceof PrivateDjSegment.Voice);
-        currentEnqueuerId.set(MusicQueueManager.FM_MARKER_USER_TOKEN);
         boolean djMode = "DJ".equals(appProperties.getPrivateDj().getMode());
-        currentEnqueuerName.set(forceFm ? "私人FM" : (djMode ? "私人DJ" : "私人FM"));
-        positionAnchor.set(0);
-        timestampAnchor.set(System.currentTimeMillis());
-        isPaused.set(false);
-        isLoading.set(false);
+        // 新片段开始：在同一把锁内同时发布 playbackId 与新锚点，seek 不会看到"半切换"状态
+        synchronized (playbackLock) {
+            currentLikedUserIds.clear();
+            currentLikeMarkers.clear();
+            skipVotes.clear();
+            currentMusic.set(music);
+            currentIsVoice.set(segment instanceof PrivateDjSegment.Voice);
+            currentEnqueuerId.set(MusicQueueManager.FM_MARKER_USER_TOKEN);
+            currentEnqueuerName.set(forceFm ? "私人FM" : (djMode ? "私人DJ" : "私人FM"));
+            positionAnchor.set(0);
+            timestampAnchor.set(System.currentTimeMillis());
+            isPaused.set(false);
+            isLoading.set(false);
+            playbackId.set(UUID.randomUUID().toString());
+        }
         fmDjFailCount.set(0);
         fmDjRetryAt.set(0);
 
@@ -411,23 +458,40 @@ public class MusicPlayerService {
         }
     }
 
+    /**
+     * 清空当前播放（换歌/重置）：同一把锁内让旧 playbackId 立即失效，
+     * 保证切歌窗口内到达的旧 seek 请求不会作用到下一首。
+     */
+    private void clearCurrentPlayback() {
+        synchronized (playbackLock) {
+            currentMusic.set(null);
+            positionAnchor.set(0);
+            playbackId.set("");
+            isLoading.set(false);
+        }
+    }
+
     private void applyNewSong(PlayableMusic music, MusicQueueItem queueItem) {
-        currentLikedUserIds.clear();
-        currentLikeMarkers.clear();
-        skipVotes.clear(); // 切歌时清空投票
+        // 新歌开始：在同一把锁内发布 playbackId 与新锚点，避免 seek 与异步换歌交错
+        synchronized (playbackLock) {
+            currentLikedUserIds.clear();
+            currentLikeMarkers.clear();
+            skipVotes.clear(); // 切歌时清空投票
 
-        // 重置计时器
-        currentMusic.set(music);
-        currentIsVoice.set(false);
-        currentEnqueuerId.set(queueItem.enqueuedBy().token());
-        currentEnqueuerName.set(queueItem.enqueuedBy().name());
+            // 重置计时器
+            currentMusic.set(music);
+            currentIsVoice.set(false);
+            currentEnqueuerId.set(queueItem.enqueuedBy().token());
+            currentEnqueuerName.set(queueItem.enqueuedBy().name());
 
-        positionAnchor.set(0);
-        timestampAnchor.set(System.currentTimeMillis());
-        isPaused.set(false);
+            positionAnchor.set(0);
+            timestampAnchor.set(System.currentTimeMillis());
+            isPaused.set(false);
+            isLoading.set(false);
+            playbackId.set(UUID.randomUUID().toString());
+        }
 
         log.info("Now playing: {}", music.name());
-        isLoading.set(false);
         broadcastFullPlayerState();
         broadcastQueueUpdate();
 
@@ -436,38 +500,59 @@ public class MusicPlayerService {
     }
 
     public PlayerState getCurrentPlayerState() {
-        PlayableMusic music = currentMusic.get();
-        NowPlayingInfo infoToSend = null;
+        // 1) 在 playbackLock 内一次性取得播放相关字段的一致快照。
+        //    music / 进度 / paused / loading / enqueuer / playbackId 必须来自同一个临界区，
+        //    否则换歌并发时可能广播"旧歌曲 + 新 playbackId/新进度"，破坏 seek 旧请求防护。
+        final NowPlayingInfo infoSnapshot;
+        final boolean pausedSnapshot;
+        final boolean loadingSnapshot;
+        final boolean seekLockedSnapshot;
+        final String playbackIdSnapshot;
+        final String enqueuerTokenSnapshot;
+        final long seekRevisionSnapshot;
 
-        if (music != null) {
-            infoToSend = new NowPlayingInfo(
-                    music,
-                    calculateCurrentPosition(), // 直接返回计算好的进度
-                    currentEnqueuerId.get(),
-                    currentEnqueuerName.get(),
-                    currentLikedUserIds,
-                    currentLikeMarkers
-            );
+        synchronized (playbackLock) {
+            PlayableMusic music = currentMusic.get();
+            pausedSnapshot = isPaused.get();
+            loadingSnapshot = isLoading.get();
+            seekLockedSnapshot = isSeekLocked.get();
+            playbackIdSnapshot = playbackId.get();
+            enqueuerTokenSnapshot = currentEnqueuerId.get();
+            seekRevisionSnapshot = seekRevision.get();
+
+            if (music != null) {
+                infoSnapshot = new NowPlayingInfo(
+                        music,
+                        calculateCurrentPosition(), // 同一临界区内计算，进度与歌曲严格对应
+                        enqueuerTokenSnapshot,
+                        currentEnqueuerName.get(),
+                        Set.copyOf(currentLikedUserIds),
+                        List.copyOf(currentLikeMarkers)
+                );
+            } else {
+                infoSnapshot = null;
+            }
         }
 
+        // 2) 锁外组装队列 / 用户 / 投票 / 配置等剩余数据；这些读取不参与 seek 一致性。
         Set<String> onlineTokens = userService.getRecentlyActiveUserTokens();
         int currentVoteCount = (int) skipVotes.stream().filter(onlineTokens::contains).count();
-        int eligibleCount = calculateEligibleUsers(onlineTokens);
+        int eligibleCount = calculateEligibleUsers(onlineTokens, enqueuerTokenSnapshot);
 
         PlayMode currentPlayMode = playMode.get();
         return new PlayerState(
-                infoToSend,
+                infoSnapshot,
                 getQueueWithUpdatedStatus(),
                 currentPlayMode.name(),
                 currentPlayMode == PlayMode.SHUFFLE,
                 isFairShuffle.get(),
                 allowOfflineShuffle.get(),
                 userService.getOnlineUserSummaries(),
-                isPaused.get(),
+                pausedSnapshot,
                 isPauseLocked.get(),
                 isSkipLocked.get(),
                 isPlayModeLocked.get(),
-                isLoading.get(),
+                loadingSnapshot,
                 liveStreamService.getStreamListenerCount(),
                 liveStreamService.isEnabled(),
                 isVoteSkipEnabled.get(),
@@ -496,12 +581,19 @@ public class MusicPlayerService {
                                 appProperties.getPrivateDj().isJoinQueueEnabled(),
                                 appProperties.getPrivateDj().isCustodyEnabled()
                         )
-                )
+                ),
+                playbackIdSnapshot,
+                seekLockedSnapshot,
+                seekRevisionSnapshot
         );
     }
 
     private int calculateEligibleUsers(Set<String> onlineTokens) {
-        String enqueuerToken = currentEnqueuerId.get();
+        return calculateEligibleUsers(onlineTokens, currentEnqueuerId.get());
+    }
+
+    /** enqueuerToken 由调用方传入：getCurrentPlayerState 使用与 nowPlaying 同一快照的 enqueuer。 */
+    private int calculateEligibleUsers(Set<String> onlineTokens, String enqueuerToken) {
         // 必须是在线、活跃、非游客、且不是点歌者
         return (int) userService.getOnlineUserSummaries().stream()
                 .filter(u -> !u.isGuest())
@@ -560,6 +652,7 @@ public class MusicPlayerService {
             case "PAUSE" -> { targetLock = isPauseLocked; desc = "暂停"; }
             case "SKIP" -> { targetLock = isSkipLocked; desc = "切歌"; }
             case "SHUFFLE" -> { targetLock = isPlayModeLocked; desc = "播放模式"; }
+            case "SEEK" -> { targetLock = isSeekLocked; desc = "进度调整"; }
             default -> throw new IllegalArgumentException("Unknown lock type");
         }
 
@@ -576,9 +669,88 @@ public class MusicPlayerService {
         isPauseLocked.set(locked);
         isSkipLocked.set(locked);
         isPlayModeLocked.set(locked);
+        isSeekLocked.set(locked);
         broadcastFullPlayerState();
         eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.WARN, PlayerAction.SYSTEM_MESSAGE, "SYSTEM",
                 locked ? "管理员锁定了所有控制" : "管理员解锁了所有控制"));
+    }
+
+    // ==================== 进度调整（seek） ====================
+
+    /**
+     * 普通成员入口（STOMP /app/control/seek）：服务端自行解析会话身份，
+     * 绝不信任客户端 payload 中任何"我是管理员"的声明。
+     * 游客禁止；正式成员仅在 seek 锁已解锁时允许。
+     */
+    public SeekResult requestSeek(String sessionId, SeekRequest request) {
+        Optional<User> userOpt = userService.getUser(sessionId);
+        if (userOpt.isEmpty()) {
+            return SeekResult.fail("SEEK_UNAUTHORIZED", "未识别的会话，无法调整播放进度");
+        }
+        if (userOpt.get().isGuest()) {
+            return SeekResult.fail("SEEK_GUEST_FORBIDDEN", "游客不能调整播放进度");
+        }
+        return applySeek(request != null ? request.playbackId() : null,
+                request != null ? request.positionMs() : null, false);
+    }
+
+    /**
+     * 管理员入口（POST /api/admin/player/action action=SEEK，密码已在 Controller 校验）。
+     * 与成员入口共用同一套校验/锚点/广播逻辑，仅跳过 seek 锁检查。
+     */
+    public SeekResult adminSeek(String playbackId, Long positionMs) {
+        return applySeek(playbackId, positionMs, true);
+    }
+
+    private SeekResult applySeek(String requestedPlaybackId, Long positionMs, boolean admin) {
+        if (requestedPlaybackId == null || requestedPlaybackId.isBlank()) {
+            return SeekResult.fail("SEEK_INVALID_REQUEST", "缺少播放标识");
+        }
+        if (positionMs == null) {
+            return SeekResult.fail("SEEK_INVALID_POSITION", "缺少目标播放位置");
+        }
+
+        long target;
+        // 校验 + 写锚点必须在同一把锁内完成：期间不能插入异步换歌
+        synchronized (playbackLock) {
+            PlayableMusic music = currentMusic.get();
+            if (music == null) {
+                return SeekResult.fail("SEEK_NO_TRACK", "当前没有正在播放的歌曲");
+            }
+            if (!requestedPlaybackId.equals(playbackId.get())) {
+                return SeekResult.fail("SEEK_STALE_PLAYBACK", "播放已切换，请稍后重试");
+            }
+            if (!admin && isSeekLocked.get()) {
+                return SeekResult.fail("SEEK_LOCKED", "管理员已锁定进度调整");
+            }
+            if (isLoading.get()) {
+                return SeekResult.fail("SEEK_NOT_READY", "歌曲正在加载，暂时无法调整进度");
+            }
+            long duration = music.duration();
+            if (duration <= 0) {
+                return SeekResult.fail("SEEK_NOT_READY", "当前歌曲时长无效，无法调整进度");
+            }
+            if (positionMs < 0 || positionMs > duration) {
+                return SeekResult.fail("SEEK_INVALID_POSITION", "播放位置超出有效范围");
+            }
+
+            target = positionMs;
+            // 只移动锚点，不改变 isPaused（暂停中 seek 后仍保持暂停）
+            positionAnchor.set(target);
+            timestampAnchor.set(System.currentTimeMillis());
+            // 只有真正成功的 seek 才推进版本号（在锁内与锚点一起提交）
+            seekRevision.incrementAndGet();
+        }
+
+        log.info("Seek to {} ms ({})", target, admin ? "ADMIN" : "MEMBER");
+        // 立即广播新锚点；失败路径不广播，避免把个人失败当成全房状态
+        broadcastFullPlayerState();
+        return SeekResult.ok("已调整播放进度");
+    }
+
+    /** 封面代理用：当前正在播放的曲目快照（不构建完整 PlayerState）。 */
+    public PlayableMusic getCurrentMusicSnapshot() {
+        return currentMusic.get();
     }
 
     /** 捕获当前播放相关运行时设置（持久化用）。只读 Atomic 字段——它们是 updateConfig 的运行时真相。 */
@@ -592,7 +764,8 @@ public class MusicPlayerService {
                 voteSkipWaitTime.get(),
                 isPauseLocked.get(),
                 isSkipLocked.get(),
-                isPlayModeLocked.get());
+                isPlayModeLocked.get(),
+                isSeekLocked.get());
     }
 
     /** 回填持久化的播放设置。逐字段判空；playMode 恢复时同步 isShuffle 保持派生一致。 */
@@ -615,6 +788,8 @@ public class MusicPlayerService {
         if (s.pauseLocked() != null) isPauseLocked.set(s.pauseLocked());
         if (s.skipLocked() != null) isSkipLocked.set(s.skipLocked());
         if (s.playModeLocked() != null) isPlayModeLocked.set(s.playModeLocked());
+        // 旧数据没有 seekLocked（null）→ 保持运行时默认 true，不覆盖用户记录
+        if (s.seekLocked() != null) isSeekLocked.set(s.seekLocked());
     }
 
     public void enqueue(EnqueueRequest request, String sessionId) {
@@ -855,10 +1030,8 @@ public class MusicPlayerService {
 
         // 切歌时版本号自增，废弃之前的任何 pending 请求
         playHeadVersion.incrementAndGet();
-        isLoading.set(false);
-
-        currentMusic.set(null);
-        positionAnchor.set(0);
+        // 立即作废旧 playbackId：切歌窗口内的 seek 一律拒绝
+        clearCurrentPlayback();
 
         if (!"SYSTEM".equals(sessionId)) {
             eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.SKIP, getUserToken(sessionId), null));
@@ -951,17 +1124,21 @@ public class MusicPlayerService {
             }
         }
 
-        // 核心：在切换状态的一瞬间，更新 Anchor
-        // 1. 先计算出当前的进度
-        long currentPos = calculateCurrentPosition();
+        // 核心：在切换状态的一瞬间，更新 Anchor。
+        // 与 seek/换歌共用 playbackLock，避免 pause 计算的旧进度覆盖 seek 刚写入的新锚点。
+        boolean newState;
+        synchronized (playbackLock) {
+            // 1. 先计算出当前的进度
+            long currentPos = calculateCurrentPosition();
 
-        // 2. 更新状态
-        boolean newState = !isPaused.get();
-        isPaused.set(newState);
+            // 2. 更新状态
+            newState = !isPaused.get();
+            isPaused.set(newState);
 
-        // 3. 重置锚点：无论是暂停还是播放，当前进度都变成新的基准进度
-        positionAnchor.set(currentPos);
-        timestampAnchor.set(System.currentTimeMillis());
+            // 3. 重置锚点：无论是暂停还是播放，当前进度都变成新的基准进度
+            positionAnchor.set(currentPos);
+            timestampAnchor.set(System.currentTimeMillis());
+        }
 
         log.info("Player {} by {}", newState ? "PAUSED" : "RESUMED", getUserName(sessionId));
         broadcastFullPlayerState();
@@ -1001,12 +1178,13 @@ public class MusicPlayerService {
 
     public void resetSystem() {
         log.warn("!!!SYSTEM RESET INITIATED!!!");
-        currentMusic.set(null);
-        positionAnchor.set(0);
-        timestampAnchor.set(0);
+        clearCurrentPlayback();
+        synchronized (playbackLock) {
+            timestampAnchor.set(0);
+            isPaused.set(false);
+        }
 
         queueManager.clearAll();
-        isPaused.set(false);
         isShuffle.set(false);
         playMode.set(PlayMode.SEQUENTIAL);
         isLoading.set(false);
@@ -1093,18 +1271,23 @@ public class MusicPlayerService {
         log.info("Last user disconnected. Entering idle mode.");
         isLoading.set(false);
 
-        // 如果正在播放，自动暂停，记录当前进度
-        if (currentMusic.get() != null && !isPaused.get()) {
-            long currentPos = calculateCurrentPosition();
-
-            if (isPaused.compareAndSet(false, true)) {
-                // 暂停时，更新锚点为刚才计算出的准确进度
-                positionAnchor.set(currentPos);
-                timestampAnchor.set(System.currentTimeMillis()); // 这个时间在暂停期间主要用于超时判断
-
-                log.info("Player paused as all users have disconnected. Position saved at: {}", currentPos);
-                broadcastFullPlayerState();
+        // 如果正在播放，自动暂停，记录当前进度（与 seek/换歌共用锁）
+        boolean paused = false;
+        long savedPos = 0;
+        synchronized (playbackLock) {
+            if (currentMusic.get() != null && !isPaused.get()) {
+                savedPos = calculateCurrentPosition();
+                if (isPaused.compareAndSet(false, true)) {
+                    // 暂停时，更新锚点为刚才计算出的准确进度
+                    positionAnchor.set(savedPos);
+                    timestampAnchor.set(System.currentTimeMillis()); // 这个时间在暂停期间主要用于超时判断
+                    paused = true;
+                }
             }
+        }
+        if (paused) {
+            log.info("Player paused as all users have disconnected. Position saved at: {}", savedPos);
+            broadcastFullPlayerState();
         }
     }
 
@@ -1118,10 +1301,11 @@ public class MusicPlayerService {
             long pausedDuration = System.currentTimeMillis() - timestampAnchor.get();
             if (pausedDuration > IDLE_RESET_TIMEOUT_MS) {
                 log.info("Idle player timeout reached. Resetting now playing.");
-                currentMusic.set(null);
-                positionAnchor.set(0);
-                timestampAnchor.set(0);
-                isPaused.set(false);
+                clearCurrentPlayback();
+                synchronized (playbackLock) {
+                    timestampAnchor.set(0);
+                    isPaused.set(false);
+                }
                 broadcastFullPlayerState();
             }
         }

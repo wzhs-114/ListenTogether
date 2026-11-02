@@ -67,6 +67,25 @@ public class MusicSocketController {
         musicPlayerService.togglePause(sessionId);
     }
 
+    /**
+     * 进度调整（普通成员入口）。身份与权限全部由服务端会话判定；
+     * 失败只回发给调用者本人，绝不向 /topic 广播，避免把个人失败变成全房状态。
+     */
+    @MessageMapping("/control/seek")
+    public void seek(@Payload(required = false) SeekRequest request, @Header("simpSessionId") String sessionId) {
+        SeekResult result = musicPlayerService.requestSeek(sessionId, request);
+        if (!result.success()) {
+            sendControlError(sessionId, "SEEK_FAILED", result.errorCode(), result.message());
+        }
+    }
+
+    private void sendControlError(String sessionId, String action, String code, String message) {
+        userService.getUser(sessionId).ifPresent(user -> {
+            PlayerEvent errorEvent = new PlayerEvent("ERROR", action, user.getToken(), message, code);
+            messagingTemplate.convertAndSendToUser(sessionId, "/queue/events", errorEvent, createSessionHeaders(sessionId));
+        });
+    }
+
     @MessageMapping("/queue/top")
     public void topSong(@Payload QueueActionRequest request, @Header("simpSessionId") String sessionId) {
         if (isGuest(sessionId)) return;

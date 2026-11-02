@@ -2,8 +2,96 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * 语义主题 tokens
+ * ------------------------------------------------------------------
+ * 颜色以 "R G B" 三元组存放，Tailwind 侧用 rgb(var(--mp-*) / <alpha-value>)
+ * 读取，因此 bg-surface/80 这类透明度写法也能正常工作。
+ *
+ * 主题通过 <html data-theme="light|dark"> 切换（system 模式在 store 中解析成
+ * 实际值后写入），页面组件只依赖语义 token，不直接写死颜色。
+ */
+:root {
+  color-scheme: light;
+  /* 根节点透明度必须为 1；背景图透明度只通过 --mp-cover-bg-opacity 局部生效 */
+  opacity: 1;
+
+  --mp-bg: 249 250 251;          /* 页面底色 */
+  --mp-surface: 255 255 255;     /* 卡片/面板 */
+  --mp-surface-2: 243 244 246;   /* 次级面板/凹陷 */
+  --mp-surface-3: 235 238 242;   /* 封面底衬等 */
+  --mp-line: 229 231 235;        /* 常规分隔线 */
+  --mp-line-strong: 209 213 219; /* 强分隔线/输入框边 */
+  --mp-title: 17 24 39;          /* 主标题 */
+  --mp-content: 45 55 72;        /* 正文 */
+  --mp-muted: 107 114 128;       /* 次级文字 */
+  --mp-muted-strong: 75 85 99;   /* 次级文字（加深） */
+  --mp-subtle: 156 163 175;      /* 弱提示 */
+  --mp-strong: 17 24 39;         /* 高对比反色块（主按钮） */
+  --mp-on-strong: 255 255 255;   /* 反色块前景 */
+  --mp-deep: 17 24 39;           /* 深色块（区块头/浮层） */
+  --mp-on-deep: 255 255 255;     /* 深色块前景 */
+  --mp-scrim: 10 13 20;          /* 遮罩 */
+
+  --mp-accent: 249 115 22;       /* 品牌橙 */
+  --mp-accent-hover: 234 88 12;
+
+  /* CenterConsole 封面虚化背景的透明度（暗色下收敛，避免过亮） */
+  --mp-cover-bg-opacity: 0.5;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  opacity: 1;
+
+  --mp-bg: 15 17 21;
+  --mp-surface: 22 25 31;
+  --mp-surface-2: 28 32 39;
+  --mp-surface-3: 34 39 47;
+  --mp-line: 43 48 57;
+  --mp-line-strong: 62 69 80;
+  --mp-title: 240 243 247;
+  --mp-content: 208 214 222;
+  --mp-muted: 152 160 171;
+  --mp-muted-strong: 128 136 147;
+  --mp-subtle: 110 118 130;
+  --mp-strong: 232 236 242;
+  --mp-on-strong: 18 21 27;
+  --mp-deep: 11 14 19;
+  --mp-on-deep: 233 237 243;
+  --mp-scrim: 3 5 9;
+
+  --mp-accent: 249 115 22;
+  --mp-accent-hover: 234 88 12;
+
+  --mp-cover-bg-opacity: 0.38;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  /* 根节点必须保持不透明：历史上 scoped :global 选择器泄漏曾把 opacity 误作用到 html */
+  opacity: 1;
+}
+
 body {
   @apply bg-medical-50 text-medical-800 font-sans antialiased overflow-hidden;
+}
+
+/* 主题切换过渡：只过渡颜色，避免布局抖动 */
+body,
+body * {
+  transition-property: background-color, border-color, color, fill, stroke;
+  transition-duration: 150ms;
+  transition-timing-function: ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  body * {
+    transition-duration: 0ms;
+  }
 }
 
 /* 自定义滚动条 */
@@ -18,7 +106,7 @@ body {
   @apply bg-medical-200 hover:bg-medical-400 rounded transition-colors;
 }
 
-/* 切角效果 (Chamfer) - 核心设计元素 */
+/* 切角效果 (Chamfer) - 保留旧组件的设计元素 */
 .chamfer-br {
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
 }

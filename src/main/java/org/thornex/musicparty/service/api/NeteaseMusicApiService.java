@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.thornex.musicparty.config.AppProperties;
+import org.thornex.musicparty.dto.LyricsResponse;
 import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
@@ -337,20 +338,41 @@ public class NeteaseMusicApiService implements IMusicApiService {
                 });
     }
 
+    /**
+     * 一次 /lyric 请求同时取原文（lrc.lyric）与翻译（tlyric.lyric）。
+     * 网易云接口两个字段在同一次响应里，禁止为翻译再发一次请求。
+     */
     @Override
-    public Mono<String> getLyric(String musicId) {
+    public Mono<LyricsResponse> getLyrics(String musicId) {
         ensureConfigured();
         return webClient.get()
                 .uri(baseUrl + "/lyric?id={id}", musicId)
                 .retrieve()
                 .bodyToMono(JsonNode.class)
-                .map(json -> {
-                    // 尝试获取 lrc.lyric
-                    if (json.has("lrc") && json.get("lrc").has("lyric")) {
-                        return json.get("lrc").get("lyric").asText();
-                    }
-                    return ""; // 没有歌词
-                })
-                .onErrorReturn("");
+                .map(NeteaseMusicApiService::parseLyrics)
+                .onErrorReturn(LyricsResponse.EMPTY);
+    }
+
+    /** 兼容旧接口：GET /api/music/lyric/... 仍然只返回原文字符串。 */
+    @Override
+    public Mono<String> getLyric(String musicId) {
+        return getLyrics(musicId).map(LyricsResponse::original);
+    }
+
+    /** 解析 /lyric 响应；缺失/为 null 的轨道返回空字符串。 */
+    static LyricsResponse parseLyrics(JsonNode json) {
+        if (json == null) return LyricsResponse.EMPTY;
+        JsonNode noLyric = json.path("nolyric");
+        // 网易用 nolyric=true 标记纯音乐；兼容少数返回 1 的旧响应
+        boolean instrumental = noLyric.asBoolean(false) || noLyric.asInt(0) == 1;
+        return new LyricsResponse(
+                textOrEmpty(json.path("lrc").path("lyric")),
+                textOrEmpty(json.path("tlyric").path("lyric")),
+                instrumental);
+    }
+
+    private static String textOrEmpty(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return "";
+        return node.asText("");
     }
 }
