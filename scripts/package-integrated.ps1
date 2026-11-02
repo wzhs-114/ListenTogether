@@ -1,0 +1,42 @@
+param()
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$executable = Join-Path $projectRoot 'launcher\build\bin\MusicParty.exe'
+if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw '请先运行 build-integrated.ps1' }
+$destination = Join-Path $projectRoot 'delivery\MusicParty-Integrated-Friends'
+New-Item -ItemType Directory -Path $destination -Force | Out-Null
+# Archive only this explicit allowlist, never an arbitrary runtime folder.
+$files = @('MusicParty.exe','README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json','CLOUDFLARED-LICENSE.txt','开始使用.txt','build-manifest.json')
+Copy-Item -LiteralPath $executable -Destination (Join-Path $destination 'MusicParty.exe') -Force
+foreach ($name in @('README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json')) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination (Join-Path $destination $name) -Force
+}
+Copy-Item -LiteralPath (Join-Path $projectRoot 'third-party\cloudflared\LICENSE') -Destination (Join-Path $destination 'CLOUDFLARED-LICENSE.txt') -Force
+@'
+1. 把压缩包完整解压到可写文件夹，再双击 MusicParty.exe。
+2. 点击“扫码登录”，用手机网易云音乐确认你自己的账号；设置管理员密码。
+3. 点击“启动一起听”，在听歌页面设置房间密码。
+4. 异地一起听：点击“开启远程房间”，等待就绪，再点击“复制远程邀请链接”。把链接和房间密码发给朋友。
+5. 朋友用浏览器打开邀请链接即可。作为房主的这台电脑需保持联网并运行。
+6. “关闭远程房间”会停用邀请链接，本机听歌可继续；停止一起听或退出启动器也会关闭远程连接。
+7. 重新开启或应用并重启后，请重新复制和发送邀请链接。
+
+第一次打开可能需要准备配套组件。临时隧道有网络波动，失败时可以重新开启。
+高级设置中的公网地址用于已有固定域名的情况，使用“开启远程房间”无需手填。
+本分发包没有预装任何账号、密码或聊天记录。
+后续生成的 launcher_config.json、.bak、data 和 cached_media 属于你的私人数据，不要整体转发。
+远程房间默认关闭，不安装系统服务，不修改防火墙或系统代理。
+'@ | Set-Content -LiteralPath (Join-Path $destination '开始使用.txt') -Encoding utf8
+$release = Get-Content -LiteralPath (Join-Path $projectRoot 'cloudflared-release.json') -Raw | ConvertFrom-Json
+@{
+    variant = 'MusicParty integrated Windows - clean friend trial'
+    upstream = 'PluvIIter/MusicParty@9969835fba5611d72f44e4c1030e0d96c6af55db'
+    backend = '1.3.9 (original runtime)'
+    launcher_sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
+    cloudflared = $release
+    private_data_included = $false
+} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'build-manifest.json') -Encoding utf8
+$archivePaths = $files | ForEach-Object { Join-Path $destination $_ }
+$zipPath = Join-Path $projectRoot 'delivery\MusicParty-Integrated-Friends.zip'
+Compress-Archive -LiteralPath $archivePaths -DestinationPath $zipPath -Force
+Write-Host ('给朋友发送这个文件：' + $zipPath)

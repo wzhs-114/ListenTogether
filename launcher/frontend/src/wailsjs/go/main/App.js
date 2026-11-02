@@ -14,6 +14,10 @@ export function CheckNeteaseAccount() {
   return window['go']['main']['App']['CheckNeteaseAccount']();
 }
 
+export function GetRemoteRoomState() {
+  return window['go']['main']['App']['GetRemoteRoomState']();
+}
+
 export function GetServiceStatuses() {
   return window['go']['main']['App']['GetServiceStatuses']();
 }
@@ -38,8 +42,16 @@ export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
 
+export function StartRemoteRoom() {
+  return window['go']['main']['App']['StartRemoteRoom']();
+}
+
 export function StartServices() {
   return window['go']['main']['App']['StartServices']();
+}
+
+export function StopRemoteRoom() {
+  return window['go']['main']['App']['StopRemoteRoom']();
 }
 
 export function StopServices() {

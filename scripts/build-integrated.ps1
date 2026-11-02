@@ -20,6 +20,7 @@ if ([IO.Path]::GetFullPath($runtimeRoot).TrimEnd('\') -ne [IO.Path]::GetFullPath
         Copy-Item -LiteralPath (Join-Path $runtimeRoot $name) -Destination $targetRuntime -Recurse -Force
     }
 }
+& (Join-Path $PSScriptRoot 'fetch-cloudflared.ps1') -DestinationDirectory $targetRuntime
 Push-Location $launcherRoot
 try {
     wails build -platform windows/amd64

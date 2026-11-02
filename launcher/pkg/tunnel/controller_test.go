@@ -1,0 +1,194 @@
+package tunnel
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "tunnel" {
+		switch os.Getenv("MUSICPARTY_TUNNEL_HELPER") {
+		case "ready":
+			fmt.Println("https://synthetic-test.trycloudflare.com")
+			fmt.Println("Registered tunnel connection connIndex=0")
+		case "exit":
+			os.Exit(5)
+		}
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+func waitPhase(t *testing.T, c *Controller, phase string) State {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		s := c.State()
+		if s.Phase == phase {
+			return s
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("waiting for %s: %+v", phase, c.State())
+	return State{}
+}
+func helperController(t *testing.T, mode string) (*Controller, string, string) {
+	t.Helper()
+	t.Setenv("MUSICPARTY_TUNNEL_HELPER", mode)
+	exe, _ := os.Executable()
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "bin"), 0700)
+	c := New(nil)
+	t.Cleanup(c.Stop)
+	return c, exe, dir
+}
+func TestURLParsingRejectsLookalikes(t *testing.T) {
+	for _, line := range []string{"https://bad.trycloudflare.com.evil.example", "http://wrong.trycloudflare.com", "https://trycloudflare.com", "https://bad.trycloudflare.com:8080", "https://user@bad.trycloudflare.com"} {
+		if ExtractURL(line) != "" {
+			t.Fatalf("accepted %s", line)
+		}
+	}
+	if ExtractURL("INF | https://some-test.trycloudflare.com |") != "https://some-test.trycloudflare.com" {
+		t.Fatal("valid URL not parsed")
+	}
+}
+func TestAllocatedURLNotReadyUntilConnectedAndClearedOnDisconnect(t *testing.T) {
+	c := New(nil)
+	c.state = State{Phase: "starting", Running: true}
+	c.ready = make(chan struct{})
+	c.readyOnce = &sync.Once{}
+	c.observe("https://synthetic-test.trycloudflare.com")
+	if c.State().URL != "" || c.State().Phase != "connecting" {
+		t.Fatal("unconnected URL offered for sharing")
+	}
+	c.observe("Registered tunnel connection")
+	if c.State().Phase != "ready" {
+		t.Fatal("connection not ready")
+	}
+	c.observe("Unregistered tunnel connection")
+	if c.State().URL != "" || c.State().Phase != "reconnecting" {
+		t.Fatal("stale link remained available")
+	}
+	c.observe("Registered tunnel connection")
+	if c.State().Phase != "ready" {
+		t.Fatal("reconnect not recognized")
+	}
+	c.exited()
+	if c.State().URL != "" || c.State().Running || c.State().Phase != "error" {
+		t.Fatal("exit left live link")
+	}
+}
+func TestStartStopAndRestartClearLink(t *testing.T) {
+	c, exe, dir := helperController(t, "ready")
+	if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, c, "ready")
+	if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
+		t.Fatal(err)
+	}
+	c.Stop()
+	if s := c.State(); s.Running || s.URL != "" || s.Phase != "off" {
+		t.Fatal("stop left live link")
+	}
+	if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, c, "ready")
+	c.Stop()
+}
+func TestProcessExitAndTimeoutClearLink(t *testing.T) {
+	for _, mode := range []string{"exit", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			c, exe, dir := helperController(t, mode)
+			c.startTimeout = 100 * time.Millisecond
+			if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
+				t.Fatal(err)
+			}
+			s := waitPhase(t, c, "error")
+			if s.Running || s.URL != "" {
+				t.Fatal("failed tunnel offered for sharing")
+			}
+		})
+	}
+}
+func TestRejectsNonLocalOrigin(t *testing.T) {
+	for _, origin := range []string{"http://example.com:80", "http://203.0.113.123:8080", "http://0.0.0.0:8080", "http://user:pass@127.0.0.1:8080", "http://127.0.0.1:8080/private"} {
+		if validateOrigin(origin) == nil {
+			t.Fatalf("accepted %s", origin)
+		}
+	}
+	if err := validateOrigin("http://127.0.0.1:8080"); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRealQuickTunnel(t *testing.T) {
+	exe := os.Getenv("MUSICPARTY_CLOUDFLARED_SMOKE")
+	if exe == "" {
+		t.Skip("opt-in external tunnel test")
+	}
+	marker := "musicparty-isolated-tunnel-check"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, marker) }))
+	defer server.Close()
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "bin"), 0700)
+	c := New(func(s string) { t.Log(s) })
+	defer c.Stop()
+	if err := c.Start(exe, server.URL, dir); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(100 * time.Second)
+	for time.Now().Before(deadline) {
+		s := c.State()
+		if s.Phase == "error" {
+			t.Fatal(s.Message)
+		}
+		if s.Phase == "ready" {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	s := c.State()
+	if s.Phase != "ready" {
+		t.Fatalf("tunnel not ready: %+v", s)
+	}
+	t.Logf("Registered isolated test URL: %s", s.URL)
+	client := &http.Client{Timeout: 8 * time.Second}
+	verified := false
+	for i := 0; i < 30; i++ {
+		resp, err := client.Get(s.URL)
+		if err == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			if resp.StatusCode == 200 && strings.Contains(string(body), marker) {
+				verified = true
+				break
+			}
+			if i == 0 {
+				t.Logf("Public check status %d, response %.160s", resp.StatusCode, body)
+			}
+		} else {
+			if i == 0 {
+				t.Logf("Public check error: %v", err)
+			}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if !verified {
+		t.Fatal("public HTTPS endpoint did not return isolated origin marker")
+	}
+	t.Log("Public HTTPS URL returned the isolated origin marker; no music/account data exposed")
+	c.Stop()
+	if c.State().URL != "" || c.State().Running {
+		t.Fatal("stop left tunnel active")
+	}
+	t.Log("Tunnel stopped and invitation cleared")
+}

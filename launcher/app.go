@@ -9,6 +9,7 @@ import (
 	"launcher/pkg/config"
 	"launcher/pkg/login"
 	"launcher/pkg/process"
+	"launcher/pkg/tunnel"
 	"net"
 	"net/http"
 	"os"
@@ -27,6 +28,7 @@ type App struct {
 	cfg            *config.AppConfig
 	configErr      error
 	manager        *process.ServiceManager
+	remote         *tunnel.Controller
 	assetsReady    chan struct{}
 	assetErr       error
 	apiReady       bool
@@ -46,6 +48,7 @@ func NewApp() *App {
 	}
 	a := &App{cfg: cfg, configErr: err, assetsReady: make(chan struct{}), configPath: config.GetConfigPath(), newLoginClient: login.New}
 	a.setSecrets()
+	a.remote = tunnel.New(a.logToTerminal)
 	return a
 }
 func (a *App) LoadConfig() (*config.AppConfig, error) {
@@ -142,6 +145,19 @@ func (a *App) ensureManager() {
 		return
 	}
 	m := process.NewServiceManager()
+	m.OnExit = func(name string) {
+		if name == "JAVA_SERVER" {
+			go func() {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if a.manager == m && !m.GetStatuses()["JAVA_SERVER"] {
+					a.javaReady = false
+					a.playerURL = ""
+					a.remote.Stop()
+				}
+			}()
+		}
+	}
 	a.manager = m
 	go func() {
 		for msg := range m.LogChannel {
@@ -343,6 +359,7 @@ func (a *App) OpenPlayer() error {
 	return nil
 }
 func (a *App) stopLocked() {
+	a.remote.Stop()
 	if a.manager != nil {
 		a.manager.StopAll()
 		a.manager = nil

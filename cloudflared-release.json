@@ -1,0 +1,8 @@
+{
+  "repository": "cloudflare/cloudflared",
+  "tag": "2026.10.7",
+  "asset": "cloudflared-windows-amd64.exe",
+  "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-windows-amd64.exe",
+  "sha256": "2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343",
+  "license": "Apache-2.0"
+}

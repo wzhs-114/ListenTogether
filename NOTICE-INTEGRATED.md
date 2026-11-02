@@ -8,6 +8,7 @@
 - 网易云接口：复用原版 `netease-api.exe`，上游引用 NeteaseCloudMusicApiEnhanced/api-enhanced。现有声明见 `launcher/THIRDPARTY-LICENSE.md`，其中原始 Binaryify 版权及 MIT 文本保留。
 - Java：复用原版精简运行时 21.0.12；具体许可证位于释放后的 `bin/jre/legal/`，随组件保留。
 - FFmpeg：原版 `7.0.1-essentials_build-www.gyan.dev`，构建参数包含 `--enable-gpl --enable-version3`。这是 GPL 构建，不应将整个二进制包统称为 MIT。来源 https://www.gyan.dev/ffmpeg/builds/ ，上游 https://ffmpeg.org/ 。
+- Cloudflare 远程隧道：cloudflared 2026.10.7，Apache-2.0；官方源 https://github.com/cloudflare/cloudflared 。固定下载地址与 SHA256 见 `cloudflared-release.json`，许可证保留于 `third-party/cloudflared/LICENSE` 并随分发包提供。
 - 启动器使用 Wails v2.12.0、Vue 3 等依赖，依赖版本由 `launcher/go.mod` / `go.sum` 与前端 lockfile 记录。
 
 `delivery/` 下的本机试用产物不纳入源码仓库。公开发布完整二进制整合包前，需要按实际选用的组件版本整理许可证、来源及对应源码材料；当前交付没有宣称完成完整二进制再分发材料核验。源码发布与本机使用不依赖上传账号配置或这些二进制组件。

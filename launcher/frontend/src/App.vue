@@ -1,11 +1,12 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, GetShareAddresses } from './wailsjs/go/main/App';
+import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState } from './wailsjs/go/main/App';
 import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
 
 const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
 const logs=ref([]), logContainer=ref(null), activeTab=ref('basic');
 const serviceStatuses=reactive({NETEASE_API:false,JAVA_SERVER:false,API_READY:false,JAVA_READY:false});
+const remote=reactive({phase:'off',url:'',message:'远程房间未开启',running:false});
 const isRunning=computed(()=>serviceStatuses.JAVA_SERVER);
 const isJavaReady=computed(()=>serviceStatuses.JAVA_READY);
 const isApiReady=computed(()=>serviceStatuses.API_READY);
@@ -18,7 +19,7 @@ const accountText=computed(()=>account.value?.loggedIn?`已登录 · ${account.v
 function report(e){ error.value=String(e?.message||e||'操作失败，请重试'); }
 async function refreshStatus(){
  if(pollingStatus)return;pollingStatus=true;
- try{Object.assign(serviceStatuses,await GetServiceStatuses());}catch(e){report(e);}finally{pollingStatus=false;}
+ try{Object.assign(serviceStatuses,await GetServiceStatuses());Object.assign(remote,await GetRemoteRoomState());}catch(e){report(e);}finally{pollingStatus=false;}
 }
 async function refreshAddresses(){shareAddresses.value=await GetShareAddresses();}
 async function run(label,fn){if(busy.value||fatal.value)return;busy.value=label;error.value='';notice.value='';try{await fn();}catch(e){report(e);}finally{busy.value='';await refreshStatus();}}
@@ -39,10 +40,16 @@ const toggleServices=()=>run(isRunning.value?'正在停止':'正在启动',async
  else{await save();await StartServices();restartRequired.value=false;notice.value='一起听已就绪，可以打开页面。';}
 });
 const stopAll=()=>run('正在停止',async()=>{await StopServices();restartRequired.value=false;notice.value='后台服务已停止。';});
-const applyRestart=()=>run('正在应用并重启',async()=>{await save();await StopServices();await StartServices();restartRequired.value=false;notice.value='新配置已应用。';});
+const applyRestart=()=>run('正在应用并重启',async()=>{const reopen=remote.running;await save();await StopServices();await StartServices();restartRequired.value=false;if(reopen)await StartRemoteRoom();notice.value=reopen?'新配置已应用，远程邀请链接正在重新生成。':'新配置已应用。';});
 const openWeb=()=>run('打开页面',()=>OpenPlayer());
 const copyLogs=()=>run('复制日志',async()=>{await ClipboardSetText(logs.value.map(l=>`[${l.time}] ${l.text}`).join('\n'));notice.value='日志已复制（登录凭证已隐藏）。';});
 const copyAddress=(address)=>run('复制地址',async()=>{await ClipboardSetText(address);notice.value='地址已复制；对方还需要房间密码。';});
+const startRemote=()=>run('正在开启远程房间',async()=>{
+ if(restartRequired.value)throw new Error('请先应用并重启，再开启远程房间。');
+ if(!isRunning.value){await save();await StartServices();}
+ await StartRemoteRoom();notice.value='正在连接，邀请链接就绪后即可复制给朋友。';
+});
+const stopRemote=()=>run('正在关闭远程房间',async()=>{await StopRemoteRoom();notice.value='远程房间已关闭，本机听歌服务继续运行。';});
 const checkAccount=()=>run('正在检查登录',async()=>{await save();account.value=await CheckNeteaseAccount();notice.value=account.value.loggedIn?'账号有效。':'尚未登录或凭证已失效，请扫码登录。';});
 async function beginLogin(){
  if(busy.value||fatal.value)return;
@@ -139,11 +146,22 @@ async function closeLogin(){
               <p class="text-[11px] text-medical-400">扫码确认后自动保存，无需打开开发者工具或复制 Cookie。</p>
             </div>
             <div class="bg-white p-4 border border-medical-200 space-y-3">
-              <div class="text-xs font-black">② 启动后邀请朋友</div>
+              <div class="text-xs font-black">② 邀请朋友一起听</div>
+              <div class="space-y-2 p-3 bg-medical-50 border border-medical-200">
+                <p class="text-xs font-bold">异地一起听</p>
+                <p class="text-[11px] text-medical-500" role="status">{{ remote.message }}</p>
+                <button v-if="!remote.running" :disabled="restartRequired" @click="startRemote" class="w-full py-2 bg-accent text-white text-sm font-bold">{{ remote.phase === 'error' ? '重新开启远程房间' : '开启远程房间' }}</button>
+                <template v-else>
+                  <p v-if="remote.url" class="text-xs break-all select-text">{{ remote.url }}</p>
+                  <button v-if="remote.phase === 'ready'" :disabled="restartRequired" @click="copyAddress(remote.url)" class="w-full py-2 bg-accent text-white text-sm font-bold">复制远程邀请链接</button>
+                  <button @click="stopRemote" class="w-full py-2 border border-medical-300 text-xs">{{ remote.phase === 'ready' ? '关闭远程房间' : '取消连接' }}</button>
+                </template>
+                <p class="text-[11px] text-medical-400">开启后，持有链接的人可访问听歌页面，请在页面设置房间密码。关闭或重开后需发送新的链接。</p>
+              </div>
               <button :disabled="!isJavaReady || restartRequired" @click="openWeb" class="w-full py-2 bg-medical-900 text-white text-xs">打开听歌页面</button>
               <p class="text-[11px] text-medical-500">本机：{{ systemUrl }}</p>
               <button v-for="address in shareAddresses" :key="address" :disabled="!isJavaReady || restartRequired" @click="copyAddress(address)" class="w-full text-left text-[11px] p-2 bg-medical-50 break-all">复制 {{ address }}</button>
-              <p class="text-[11px] text-medical-400">局域网地址用于同一网络。异地朋友需要可访问的公网或穿透地址，可在下方填写；房间密码在听歌页面设置。</p>
+              <p class="text-[11px] text-medical-400">同一网络可用局域网地址；异地使用上面的远程邀请链接。已有固定域名时，也可手动填写下方公网地址。</p>
             </div>
             <div class="bg-white p-4 border border-medical-200 shadow-sm space-y-4">
               <div class="space-y-1">

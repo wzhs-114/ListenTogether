@@ -17,7 +17,10 @@ type ServiceManager struct {
 	mu         sync.RWMutex
 	statuses   map[string]bool
 	LogChannel chan string
-	once       sync.Once
+	// Observers are set before starting processes and must not block.
+	OnOutput func(name, line string)
+	OnExit   func(name string)
+	once     sync.Once
 }
 
 func NewServiceManager() *ServiceManager {
@@ -57,6 +60,9 @@ func (m *ServiceManager) StartProcess(name, command, dir string, env []string, a
 		readers.Wait()
 		err := cmd.Wait()
 		m.setStatus(name, false)
+		if m.OnExit != nil {
+			m.OnExit(name)
+		}
 		if err != nil && m.ctx.Err() == nil {
 			m.emit(fmt.Sprintf("[ERROR] %s 异常退出，请查看前面的错误提示", name))
 		} else {
@@ -83,6 +89,9 @@ func (m *ServiceManager) captureOutput(name string, r io.Reader) {
 	s := bufio.NewScanner(r)
 	s.Buffer(make([]byte, 4096), 1024*1024)
 	for s.Scan() {
+		if m.OnOutput != nil {
+			m.OnOutput(name, s.Text())
+		}
 		m.emit(fmt.Sprintf("[%s] %s", name, s.Text()))
 	}
 }
