@@ -3,22 +3,24 @@
       class="h-24 flex items-center px-4 md:px-8 relative z-50"
       :class="settings.isImmersive ? 'player-immersive' : 'bg-surface border-t border-medical-200 shadow-lg'"
   >
-    <!-- 封面 -->
+    <!-- 封面：轻微圆角缩略图，无硬边框/切角/扫描线 -->
     <div
         id="tutorial-source"
         @click="openSourcePage"
-        class="w-16 h-16 md:w-20 md:h-20 -mt-6 md:mt-0 shadow-lg border-2 border-surface chamfer-br flex-shrink-0 relative z-10 bg-deep cursor-pointer group overflow-hidden"
-        title="Open Source Page"
+        class="w-16 h-16 -mt-6 md:mt-0 flex-shrink-0 relative z-10 bg-deep cursor-pointer group overflow-hidden rounded-md"
+        title="打开歌曲来源页面"
+        aria-label="打开歌曲来源页面"
     >
       <CoverImage
           :src="nowPlaying?.music.coverUrl"
           :fallback-src="coverProxyUrl"
-          class="w-full h-full transition-transform duration-300 group-hover:scale-110 group-hover:opacity-50"
+          :scanline="false"
+          class="w-full h-full transition-transform duration-300 group-hover:scale-105 group-hover:opacity-70"
       />
 
       <!-- 悬浮时的遮罩和图标 -->
       <div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-black/40">
-        <ExternalLink class="w-6 h-6 text-white" />
+        <ExternalLink class="w-5 h-5 text-white" :stroke-width="1.75" />
       </div>
     </div>
 
@@ -115,78 +117,110 @@
         </div>
       </div>
       
-      <!-- 移动端简易控制 -->
-      <div class="flex md:hidden justify-end gap-3 mt-2">
-        <button id="tutorial-download-mobile" @click="downloadCurrentMusic" class="p-2 bg-medical-50 border border-medical-200 rounded-sm text-medical-500 active:bg-medical-200">
-          <Download class="w-4 h-4" />
+      <!-- 移动端简易控制：圆形图标按钮 -->
+      <div class="flex md:hidden items-center justify-end gap-2 mt-2">
+        <button
+            id="tutorial-download-mobile"
+            @click="downloadCurrentMusic"
+            class="ctl-btn ctl-btn-sm"
+            title="下载当前歌曲"
+            aria-label="下载当前歌曲"
+        >
+          <Download class="w-[18px] h-[18px]" :stroke-width="1.75" />
         </button>
         <button
             id="tutorial-random-mobile"
             @click="player.cyclePlayMode"
             :disabled="!player.connected || player.isPlayModeLocked"
-            class="p-2 border rounded-sm disabled:opacity-50 transition-colors bg-medical-50 border-medical-200 text-medical-500"
+            class="ctl-btn ctl-btn-sm"
+            :title="modeTitle"
+            :aria-label="modeTitle"
         >
-          <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-4 h-4" />
-          <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-4 h-4" />
-          <Repeat1 v-else class="w-4 h-4" />
+          <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+          <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+          <Repeat1 v-else class="w-[18px] h-[18px]" :stroke-width="1.75" />
         </button>
-         <button id="tutorial-pause-mobile" @click="player.togglePause" :disabled="player.isPauseLocked && !player.isPaused" class="p-2 bg-medical-100 rounded-sm disabled:opacity-50">
-             <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-4 h-4 text-medical-400" />
+         <button
+             id="tutorial-pause-mobile"
+             @click="player.togglePause"
+             :disabled="player.isPauseLocked && !player.isPaused"
+             class="play-circle play-circle-sm"
+             :title="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+             :aria-label="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+         >
+             <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-[18px] h-[18px]" :stroke-width="1.75" />
              <template v-else>
-                 <Play v-if="player.isPaused" class="w-4 h-4" />
-                 <Pause v-else class="w-4 h-4" />
+                 <Play v-if="player.isPaused" class="w-5 h-5" :stroke-width="1.8" />
+                 <Pause v-else class="w-5 h-5" :stroke-width="1.8" />
              </template>
          </button>
-         <button 
-             @click="player.playNext" 
-             :disabled="isSkipDisabled" 
-             class="p-2 bg-medical-100 rounded-sm disabled:opacity-50 relative"
+         <button
+             @click="player.playNext"
+             :disabled="isSkipDisabled"
+             class="ctl-btn ctl-btn-sm relative"
+             :title="skipBtnTitle"
+             :aria-label="skipBtnTitle"
          >
-             <SkipForward class="w-4 h-4" />
+             <SkipForward class="w-[18px] h-[18px]" :stroke-width="1.75" />
              <!-- Badge -->
-             <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[8px] font-bold px-1 min-w-[12px] h-3 flex items-center justify-center rounded-sm shadow-sm">
+             <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[8px] font-bold px-1 min-w-[12px] h-3 flex items-center justify-center rounded-full shadow-sm">
                 {{ player.currentVotes }}
              </div>
          </button>
       </div>
     </div>
 
-    <!-- PC端：右侧控制区 -->
-    <div class="hidden md:flex items-center gap-6 flex-shrink-0">
+    <!-- PC端：右侧控制区（圆形图标按钮，去掉方块与竖向分隔线） -->
+    <div class="hidden md:flex items-center gap-4 flex-shrink-0">
       
       <!-- 播放控制 -->
-      <div class="flex items-center gap-4 border-r border-medical-200 pr-6">
-        <!-- 新增：下载按钮 (放在 Shuffle 旁边或者 Next 后面) -->
-        <button id="tutorial-download" @click="downloadCurrentMusic" class="text-medical-400 hover:text-accent transition-colors" title="Download">
-          <Download class="w-5 h-5" />
+      <div class="flex items-center gap-1.5">
+        <button
+            id="tutorial-download"
+            @click="downloadCurrentMusic"
+            class="ctl-btn"
+            title="下载当前歌曲"
+            aria-label="下载当前歌曲"
+        >
+          <Download class="w-5 h-5" :stroke-width="1.75" />
         </button>
 
-        <button id="tutorial-random" @click="player.cyclePlayMode" :disabled="player.isPlayModeLocked" :class="['text-medical-400', player.isPlayModeLocked ? 'opacity-50 cursor-not-allowed' : '']" :title="modeTitle">
-            <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-5 h-5" />
-            <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-5 h-5" />
-            <Repeat1 v-else class="w-5 h-5" />
+        <button
+            id="tutorial-random"
+            @click="player.cyclePlayMode"
+            :disabled="player.isPlayModeLocked"
+            class="ctl-btn"
+            :title="modeTitle"
+            :aria-label="modeTitle"
+        >
+            <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="w-5 h-5" :stroke-width="1.75" />
+            <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="w-5 h-5" :stroke-width="1.75" />
+            <Repeat1 v-else class="w-5 h-5" :stroke-width="1.75" />
         </button>
         
         <button 
             id="tutorial-pause"
             @click="player.togglePause" 
             :disabled="player.isPauseLocked && !player.isPaused"
-            class="w-10 h-10 bg-strong text-on-strong flex items-center justify-center hover:bg-accent hover:text-white transition-colors chamfer-tl disabled:opacity-50 disabled:hover:bg-strong disabled:cursor-not-allowed"
+            class="play-circle"
+            :title="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
+            :aria-label="player.isPauseLocked && !player.isPaused ? '暂停已锁定' : (player.isPaused ? '播放' : '暂停')"
         >
-            <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-4 h-4 text-on-strong" />
+            <Lock v-if="player.isPauseLocked && !player.isPaused" class="w-[18px] h-[18px]" :stroke-width="1.75" />
             <template v-else>
-                <Play v-if="player.isPaused" class="w-4 h-4 fill-current" />
-                <Pause v-else class="w-4 h-4 fill-current" />
+                <Play v-if="player.isPaused" class="w-5 h-5" :stroke-width="1.8" />
+                <Pause v-else class="w-5 h-5" :stroke-width="1.8" />
             </template>
         </button>
 
         <button 
             @click="player.playNext" 
             :disabled="isSkipDisabled" 
-            class="text-medical-800 hover:text-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed relative group/skip" 
+            class="ctl-btn relative group/skip"
             :title="skipBtnTitle"
+            :aria-label="skipBtnTitle"
         >
-            <SkipForward class="w-6 h-6 fill-current" />
+            <SkipForward class="w-5 h-5" :stroke-width="1.75" />
             <!-- Badge -->
             <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-sm shadow-sm">
                 {{ player.currentVotes }}
@@ -199,28 +233,32 @@
       </div>
 
       <!-- 音量控制 -->
-      <div class="flex items-center gap-2 group">
-        <button @click="toggleMute" class="text-medical-500 hover:text-medical-900 transition-colors">
-          <VolumeX v-if="ui.volume === 0" class="w-5 h-5" />
-          <Volume1 v-else-if="ui.volume < 0.5" class="w-5 h-5" />
-          <Volume2 v-else class="w-5 h-5" />
+      <div class="flex items-center gap-1.5">
+        <button
+            @click="toggleMute"
+            class="ctl-btn"
+            :title="ui.volume === 0 ? '取消静音' : '静音'"
+            :aria-label="ui.volume === 0 ? '取消静音' : '静音'"
+        >
+          <VolumeX v-if="ui.volume === 0" class="w-5 h-5" :stroke-width="1.75" />
+          <Volume1 v-else-if="ui.volume < 0.5" class="w-5 h-5" :stroke-width="1.75" />
+          <Volume2 v-else class="w-5 h-5" :stroke-width="1.75" />
         </button>
 
         <!-- 滑块容器 -->
         <div
             ref="volumeTrackRef"
-            class="w-24 h-6 flex items-center relative cursor-pointer touch-none"
+            class="w-24 h-6 flex items-center relative cursor-pointer touch-none group/volume"
             @mousedown="handleVolumeMouseDown"
         >
-          <!-- 灰色轨道 -->
-          <div class="w-full h-1 bg-medical-200 relative">
-            <!-- 橙色填充层 -->
+          <!-- 圆头轨道 -->
+          <div class="w-full h-1 bg-medical-200 rounded-full relative">
+            <!-- 橙色填充层与圆形小滑块 -->
             <div
-                class="h-full bg-medical-500 group-hover:bg-accent transition-colors relative"
+                class="h-full bg-accent transition-colors relative rounded-full"
                 :style="{ width: (ui.volume * 100) + '%' }"
             >
-              <!-- 装饰滑块 (只在悬停时显示) -->
-              <div class="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-3 bg-strong group-hover:bg-accent transition-colors scale-0 group-hover:scale-100"></div>
+              <div class="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-accent border border-surface shadow-sm transition-transform group-hover/volume:scale-110"></div>
             </div>
           </div>
         </div>
@@ -598,6 +636,75 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* 圆形次级控制：默认透明，hover 轻微圆形底色，focus 主题色环 */
+.ctl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  color: rgb(var(--mp-muted));
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.ctl-btn:hover {
+  background-color: rgb(var(--mp-strong) / 0.10);
+  color: rgb(var(--mp-title));
+}
+.ctl-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(var(--mp-accent) / 0.45);
+}
+.ctl-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ctl-btn:disabled:hover {
+  background-color: transparent;
+  color: rgb(var(--mp-muted));
+}
+
+.ctl-btn-sm {
+  width: 32px;
+  height: 32px;
+}
+
+/* 主播放/暂停：42px 正圆，半透明柔和底 */
+.play-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: rgb(var(--mp-strong) / 0.10);
+  color: rgb(var(--mp-title));
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.play-circle:hover {
+  background-color: rgb(var(--mp-accent) / 0.15);
+  color: rgb(var(--mp-accent));
+}
+.play-circle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(var(--mp-accent) / 0.45);
+}
+.play-circle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.play-circle:disabled:hover {
+  background-color: rgb(var(--mp-strong) / 0.10);
+  color: rgb(var(--mp-title));
+}
+
+.play-circle-sm {
+  width: 42px;
+  height: 42px;
+}
+
 /* 沉浸播放：底栏半透明融入舞台取色底，不硬接白/黑块 */
 .player-immersive {
   background-color: color-mix(in srgb, var(--console-base, rgb(var(--mp-bg))) 86%, transparent);
