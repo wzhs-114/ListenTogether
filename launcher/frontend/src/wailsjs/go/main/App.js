@@ -34,6 +34,10 @@ export function LoadConfig() {
   return window['go']['main']['App']['LoadConfig']();
 }
 
+export function LogoutNetease() {
+  return window['go']['main']['App']['LogoutNetease']();
+}
+
 export function OpenPlayer() {
   return window['go']['main']['App']['OpenPlayer']();
 }

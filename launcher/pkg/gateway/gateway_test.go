@@ -235,6 +235,94 @@ func TestBootstrapIsPrivateSingleUseAndExpires(t *testing.T) {
 	}
 }
 
+func TestWindowBootstrapHopsSameOriginAndIsSingleUse(t *testing.T) {
+	account := &fakeAccount{}
+	g := startTestGateway(t, "http://127.0.0.1:1", account, nil)
+	raw := g.NewWindowBootstrapURL()
+	if raw == "" {
+		t.Fatal("no window bootstrap URL")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Path != BootstrapPath || parsed.Query().Get("window") != "1" || parsed.Query().Get("t") == "" {
+		t.Fatalf("unexpected window bootstrap URL: %s", raw)
+	}
+
+	client := newPairClient(true)
+	resp, err := client.Get(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `location.replace("/")`) {
+		t.Fatalf("window bootstrap = %d %s", resp.StatusCode, body)
+	}
+	if contentType := resp.Header.Get("Content-Type"); !strings.Contains(contentType, "text/html") {
+		t.Fatalf("window bootstrap content type = %q", contentType)
+	}
+	if location := resp.Header.Get("Location"); location != "" {
+		t.Fatalf("window bootstrap used a redirect: %q", location)
+	}
+	cookies := resp.Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode || cookies[0].Value == "" {
+		t.Fatalf("unsafe window session cookie: %+v", cookies)
+	}
+	if strings.Contains(raw, cookies[0].Value) {
+		t.Fatal("session value leaked into the bootstrap URL")
+	}
+
+	// The hop continues inside the local origin, so the Strict cookie is sent.
+	page, err := client.Get(g.Origin() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBody, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	if page.StatusCode != http.StatusOK || !strings.Contains(string(pageBody), "local-trusted") {
+		t.Fatalf("hop page = %d %s", page.StatusCode, pageBody)
+	}
+
+	reused, err := client.Get(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused.Body.Close()
+	if reused.StatusCode != http.StatusForbidden {
+		t.Fatalf("reused window ticket status = %d", reused.StatusCode)
+	}
+	// Reopening the same room mints a new one-time ticket on the same gateway.
+	again := g.NewWindowBootstrapURL()
+	if again == "" || again == raw {
+		t.Fatal("window ticket was not rotated")
+	}
+}
+
+func TestWindowBootstrapRejectsExtraParametersBeforeConsuming(t *testing.T) {
+	g := startTestGateway(t, "http://127.0.0.1:1", &fakeAccount{}, nil)
+	raw := g.NewWindowBootstrapURL()
+	client := newPairClient(true)
+	bad, err := client.Get(raw + "&extra=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad.Body.Close()
+	if bad.StatusCode != http.StatusForbidden {
+		t.Fatalf("extra parameter status = %d", bad.StatusCode)
+	}
+	// The rejected request must not have consumed the ticket.
+	ok, err := client.Get(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok.Body.Close()
+	if ok.StatusCode != http.StatusOK {
+		t.Fatalf("ticket consumed by invalid request: %d", ok.StatusCode)
+	}
+}
+
 func TestRejectsForeignHostAndOrigin(t *testing.T) {
 	account := &fakeAccount{qr: personal.QR{Image: "data:image/png;base64,AA==", Message: "ok"}}
 	g := startTestGateway(t, "http://127.0.0.1:1", account, nil)

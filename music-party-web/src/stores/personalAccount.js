@@ -30,12 +30,19 @@ export const usePersonalAccountStore = defineStore('personalAccount', () => {
     const qrMessage = ref('');
     const qrActive = ref(false);
     const qrLoading = ref(false);
+    // qrFailed: the QR flow ended with a terminal problem (expired / no
+    // credential / rejected / save failed). The panel stays visible with an
+    // explicit "refresh" action instead of silently disappearing.
+    const qrFailed = ref(false);
+    // qrNotice: a short success notice, including a same-account rescan.
+    const qrNotice = ref('');
 
     const likeStates = ref({});
 
     let flowEpoch = 0;             // 账号/二维码/身份变化时代际递增
     let pollTimer = null;
     let polling = false;
+    let pollFailures = 0;          // 连续网络失败次数，避免无限重试
     const likeTokens = new Map();
 
     const availabilityMessage = computed(() => statusError.value || PERSONAL_UNAVAILABLE_MESSAGE);
@@ -116,19 +123,28 @@ export const usePersonalAccountStore = defineStore('personalAccount', () => {
         stopPolling();
         qrLoading.value = true;
         qrMessage.value = '';
+        qrFailed.value = false;
+        qrNotice.value = '';
+        qrImage.value = '';
+        pollFailures = 0;
         try {
             const data = await localAccountApi.startQr();
             if (epoch !== flowEpoch) return { ok: false, stale: true };
             qrImage.value = data?.image || '';
             qrMessage.value = data?.message || '请使用网易云音乐扫码';
             qrActive.value = !!qrImage.value;
+            // A start without an image is a terminal failure (network/API
+            // error) reported by the gateway; show it with a refresh action.
+            qrFailed.value = !qrActive.value;
             if (qrActive.value) startPolling();
             return { ok: qrActive.value, message: qrMessage.value };
         } catch (e) {
             if (epoch !== flowEpoch) return { ok: false, stale: true };
             qrActive.value = false;
+            qrFailed.value = true;
             stopPolling();
-            return { ok: false, message: e?.message || PERSONAL_UNAVAILABLE_MESSAGE };
+            qrMessage.value = e?.message || PERSONAL_UNAVAILABLE_MESSAGE;
+            return { ok: false, message: qrMessage.value };
         } finally {
             if (epoch === flowEpoch) qrLoading.value = false;
         }
@@ -142,26 +158,54 @@ export const usePersonalAccountStore = defineStore('personalAccount', () => {
             const data = await localAccountApi.pollQr();
             // cancel/start/logout/换账号期间旧二维码结果必须丢弃
             if (epoch !== flowEpoch || !qrActive.value) return;
+            const kind = data?.kind || '';
             if (data?.message) qrMessage.value = data.message;
-            if (data?.account) {
-                applyIdentity({ loggedIn: true, nickname: data.account.nickname, userId: data.account.userId });
-                qrActive.value = false;
-                stopPolling();
-                return;
-            }
             if (isQrSuccessPayload(data)) {
+                const sameAccount = loggedIn.value
+                    && userId.value
+                    && data?.account
+                    && String(data.account.userId ?? '') === userId.value;
+                const nextNickname = data?.account?.nickname || '';
                 qrActive.value = false;
+                qrFailed.value = false;
+                qrImage.value = '';
+                qrMessage.value = '';
+                pollFailures = 0;
                 stopPolling();
-                await refreshStatus();
+                applyIdentity({ loggedIn: true, nickname: nextNickname, userId: data?.account?.userId });
+                qrNotice.value = sameAccount
+                    ? '登录成功：仍是同一网易云账号，凭证已刷新'
+                    : (nextNickname ? `登录成功：已登录 ${nextNickname}` : '登录成功：个人账号已保存');
                 return;
             }
-            if (isQrExpiredCode(data?.code)) {
+            // A transient network problem keeps the QR and the polling loop;
+            // the message already explains the retry. A run of failures is not
+            // retried forever: after three attempts the flow ends with an
+            // explicit refresh action.
+            if (kind === 'network' && Number(data?.code) === 0) {
+                pollFailures += 1;
+                if (pollFailures >= 3) {
+                    qrMessage.value = '网络或账号服务持续异常，请刷新二维码重试';
+                    qrActive.value = false;
+                    qrFailed.value = true;
+                    qrImage.value = '';
+                    stopPolling();
+                }
+                return;
+            }
+            pollFailures = 0;
+            if (isQrExpiredCode(data?.code) || kind === 'no_credential' || kind === 'verify_failed'
+                || kind === 'save_failed' || kind === 'bad_response' || kind === 'closed' || kind === 'stale') {
+                if (!qrMessage.value) qrMessage.value = '二维码已失效，请刷新后重试';
                 qrActive.value = false;
+                qrFailed.value = true;
+                qrImage.value = '';
                 stopPolling();
             }
         } catch (e) {
             if (epoch !== flowEpoch) return;
             qrActive.value = false;
+            qrFailed.value = true;
             stopPolling();
             qrMessage.value = e?.message || '二维码轮询失败';
             if (e?.status === 404) {
@@ -181,8 +225,14 @@ export const usePersonalAccountStore = defineStore('personalAccount', () => {
     async function cancelQr() {
         const epoch = ++flowEpoch;
         invalidateLikeRequests();
-        const hadQr = qrActive.value || polling;
+        // qrLoading covers the slow initial Create: closing the settings while
+        // the first QR is still being prepared must still cancel it on the
+        // backend, otherwise the late result would become a pending login.
+        const hadQr = qrActive.value || polling || qrFailed.value || qrLoading.value;
         qrActive.value = false;
+        qrFailed.value = false;
+        qrNotice.value = '';
+        pollFailures = 0;
         stopPolling();
         qrImage.value = '';
         qrMessage.value = '';
@@ -201,10 +251,13 @@ export const usePersonalAccountStore = defineStore('personalAccount', () => {
         const epoch = ++flowEpoch;
         invalidateLikeRequests();
         qrActive.value = false;
+        qrFailed.value = false;
+        qrNotice.value = '';
         stopPolling();
         qrImage.value = '';
         qrMessage.value = '';
         qrLoading.value = false;
+        pollFailures = 0;
         try {
             await localAccountApi.logout();
         } catch (e) {
@@ -314,6 +367,8 @@ export const usePersonalAccountStore = defineStore('personalAccount', () => {
         qrMessage,
         qrActive,
         qrLoading,
+        qrFailed,
+        qrNotice,
         likeStates,
         refreshStatus,
         startQr,

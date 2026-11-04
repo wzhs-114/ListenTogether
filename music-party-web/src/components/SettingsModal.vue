@@ -131,51 +131,68 @@
                     {{ personal.availabilityMessage }}
                   </p>
 
-                  <template v-else-if="personal.loggedIn">
-                    <div>
+                  <template v-else>
+                    <div v-if="personal.loggedIn">
                       <p class="text-sm font-medium text-title">
                         已登录：{{ personal.nickname || '网易云用户' }}
                       </p>
                       <p v-if="personal.userId" class="mt-0.5 text-[13px] text-muted">ID：{{ personal.userId }}</p>
                       <p class="mt-1 text-[13px] text-muted">个人收藏仅自己可见，不会替换房间账号绑定。</p>
                     </div>
-                    <button
-                        type="button"
-                        class="min-h-[36px] rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-title transition-colors hover:border-line-strong"
-                        @click="handleAccountLogout"
-                    >
-                      退出网易云账号
-                    </button>
-                  </template>
-
-                  <template v-else>
-                    <p class="text-[13px] leading-relaxed text-muted">
+                    <p v-else class="text-[13px] leading-relaxed text-muted">
                       登录后可把当前网易云歌曲收藏到个人账号；房间点赞不受影响。
                     </p>
-                    <button
-                        type="button"
-                        class="min-h-[36px] rounded-lg border border-accent bg-accent/10 px-3 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
-                        :disabled="personal.qrLoading"
-                        @click="handleAccountLogin"
-                    >
-                      {{ personal.qrLoading ? '正在获取二维码…' : '登录网易云账号' }}
-                    </button>
+                    <p v-if="personal.qrNotice" role="status" class="text-[13px] font-medium text-accent">
+                      {{ personal.qrNotice }}
+                    </p>
 
-                    <div v-if="personal.qrActive" class="flex flex-col items-start gap-2 rounded-lg border border-line bg-surface p-3">
+                    <div class="flex flex-wrap gap-2">
+                      <button
+                          v-if="!personal.qrActive && !personal.qrFailed"
+                          type="button"
+                          class="min-h-[36px] rounded-lg border border-accent bg-accent/10 px-3 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+                          :disabled="personal.qrLoading"
+                          @click="handleAccountLogin"
+                      >
+                        {{ personal.qrLoading ? '正在获取二维码…' : (personal.loggedIn ? '重新扫码 / 换账号' : '登录网易云账号') }}
+                      </button>
+                      <button
+                          v-if="personal.loggedIn"
+                          type="button"
+                          class="min-h-[36px] rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-title transition-colors hover:border-line-strong disabled:opacity-50"
+                          :disabled="personal.qrActive || personal.qrLoading"
+                          @click="handleAccountLogout"
+                      >
+                        退出网易云账号
+                      </button>
+                    </div>
+
+                    <div ref="qrPanelRef" v-if="personal.qrActive || personal.qrFailed" class="flex w-full flex-col items-start gap-2 rounded-lg border border-line bg-surface p-3">
                       <img
                           v-if="personal.qrImage"
                           :src="personal.qrImage"
                           alt="网易云登录二维码"
                           class="h-40 w-40 rounded-md bg-white object-contain p-1"
                       />
-                      <p class="text-[13px] leading-relaxed text-muted">{{ personal.qrMessage }}</p>
-                      <button
-                          type="button"
-                          class="min-h-[36px] rounded-lg border border-line px-3 py-2 text-sm text-title transition-colors hover:border-line-strong"
-                          @click="handleCancelQr"
-                      >
-                        取消登录
-                      </button>
+                      <p role="status" class="text-[13px] leading-relaxed text-muted">{{ personal.qrMessage }}</p>
+                      <p class="text-[12px] leading-relaxed text-muted">刷新会立即作废旧二维码；取消或关闭后，旧轮询不会再保存凭证。换账号失败时会保留当前已登录账号。</p>
+                      <div class="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            class="min-h-[36px] rounded-lg border border-accent bg-accent/10 px-3 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+                            :disabled="personal.qrLoading"
+                            @click="handleRefreshQr"
+                        >
+                          {{ personal.qrLoading ? '正在刷新…' : '刷新二维码' }}
+                        </button>
+                        <button
+                            type="button"
+                            class="min-h-[36px] rounded-lg border border-line px-3 py-2 text-sm text-title transition-colors hover:border-line-strong"
+                            @click="handleCancelQr"
+                        >
+                          取消登录
+                        </button>
+                      </div>
                     </div>
                   </template>
                 </div>
@@ -341,6 +358,7 @@ const password = ref('');
 const loading = ref(false);
 const errorMsg = ref('');
 const passwordInputRef = ref(null);
+const qrPanelRef = ref(null);
 
 const isRoomTab = computed(() => settings.activeTab === 'room');
 
@@ -365,6 +383,16 @@ watch(() => settings.activeTab, async (tab) => {
   }
 });
 
+// Only a newly prepared QR or a terminal error brings the QR area into view.
+// Ordinary 801/802 polls leave qrActive/qrFailed unchanged, so the settings
+// panel never scrolls on every poll. `behavior: auto` keeps it instant and
+// respects reduced-motion preferences.
+watch(() => [personal.qrActive, personal.qrFailed], async ([active, failed]) => {
+  if (!active && !failed) return;
+  await nextTick();
+  qrPanelRef.value?.scrollIntoView({ block: 'nearest' });
+});
+
 onMounted(async () => {
   personal.refreshStatus();
   // 通过 //admin 或开发预览参数直接打开房间页时，也把焦点放到密码框
@@ -385,6 +413,11 @@ async function handleAccountLogin() {
   }
   const result = await personal.startQr();
   if (!result.ok) error(result.message || '二维码获取失败');
+}
+
+async function handleRefreshQr() {
+  const result = await personal.startQr();
+  if (!result.ok && !result.stale) info(result.message || '二维码刷新失败，请重试');
 }
 
 async function handleAccountLogout() {

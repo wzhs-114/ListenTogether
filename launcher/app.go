@@ -50,10 +50,22 @@ type App struct {
 	portsPath       string
 	portBook        *gateway.PortBook
 	gateway         *gateway.Gateway
+	gatewayKey      string
+	gatewayGen      uint64
 	personalAccount *personal.Store
 	gatewayMode     string
 	newGateway      func(gateway.Options) (*gateway.Gateway, error)
 	loadAssets      func(string) (*gateway.Assets, error)
+
+	// The desktop player window is a separate process with no Go bindings.
+	// The launcher only decides which one-time URL it shows, so the window can
+	// be reused (same room) or navigated (new room) without a second window.
+	windowHost    playerWindowHost
+	newWindowHost func() (playerWindowHost, error)
+
+	// qrGen invalidates a login poll that was already in flight when the user
+	// cancelled, restarted or finished another QR flow.
+	qrGen uint64
 }
 
 func NewApp() *App {
@@ -69,6 +81,13 @@ func NewApp() *App {
 	a.newGateway = gateway.Start
 	a.loadAssets = gateway.LoadJar
 	a.remote = tunnel.New(a.logToTerminal)
+	a.newWindowHost = func() (playerWindowHost, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, fmt.Errorf("无法定位启动器程序")
+		}
+		return newPlayerWindow(exe, a.logToTerminal), nil
+	}
 	return a
 }
 func (a *App) LoadConfig() (*config.AppConfig, error) {
@@ -410,6 +429,12 @@ func (a *App) OpenPlayer() error {
 	return a.openLocalWebLocked(a.localRoomTarget(), "local")
 }
 func (a *App) stopLocked() {
+	// Closing the services also closes the player window; closing the window
+	// by itself never reaches this function.
+	if a.windowHost != nil {
+		a.windowHost.Close()
+		a.windowHost = nil
+	}
 	a.remote.Stop()
 	a.stopGatewayLocked()
 	if a.manager != nil {
@@ -420,50 +445,157 @@ func (a *App) stopLocked() {
 	a.javaReady = false
 	a.playerURL = ""
 	a.qrKey = ""
+	a.qrGen++
 }
 func (a *App) StopServices()                        { a.mu.Lock(); defer a.mu.Unlock(); a.stopLocked() }
 func (a *App) beforeClose(ctx context.Context) bool { a.StopServices(); return false }
+
+// staleLoginMessage is returned when an already-running poll belongs to a QR
+// that was cancelled or replaced. It is a normal 800-style result, not an
+// error, so the UI can refresh the code without showing a scary failure.
+const staleLoginMessage = "登录状态已更新，请重新获取二维码"
+
 func (a *App) BeginNeteaseLogin() (login.QR, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.qrKey = ""
+	a.qrGen++
 	if err := a.ensureAPI(); err != nil {
+		a.mu.Unlock()
 		return login.QR{}, err
 	}
-	qr, err := a.newLoginClient(a.cfg.NeteaseAPIPort).Create(context.Background())
-	if err == nil {
-		a.qrKey = qr.Key
+	if a.cfg == nil {
+		a.mu.Unlock()
+		return login.QR{}, fmt.Errorf("配置不可用")
 	}
-	return qr, err
-}
-func (a *App) CancelNeteaseLogin() { a.mu.Lock(); a.qrKey = ""; a.mu.Unlock() }
-func (a *App) PollNeteaseLogin() (login.Check, error) {
+	port, generation := a.cfg.NeteaseAPIPort, a.qrGen
+	api := a.newLoginClient(port)
+	// The upstream call runs without the App lock so the user can cancel or
+	// refresh while a QR is being prepared. A late result is discarded below.
+	a.mu.Unlock()
+
+	qr, err := api.Create(context.Background())
+	if err != nil {
+		return login.QR{}, err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.qrKey == "" {
+	if a.qrGen != generation || a.cfg == nil {
+		return login.QR{}, fmt.Errorf("登录已取消，请重新获取二维码")
+	}
+	a.qrKey = qr.Key
+	a.qrGen++
+	return qr, nil
+}
+
+func (a *App) CancelNeteaseLogin() {
+	a.mu.Lock()
+	a.qrKey = ""
+	a.qrGen++
+	a.mu.Unlock()
+}
+
+// clearPendingQR invalidates one QR flow if it is still current. It is used
+// after a consumed 803 result that could not be verified or saved.
+func (a *App) clearPendingQR(key string, generation uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.qrKey == key && a.qrGen == generation {
+		a.qrKey = ""
+		a.qrGen++
+	}
+}
+
+// PollNeteaseLogin advances the pending host-account QR login.
+//
+// The upstream call runs without the App lock. A poll that finishes after a
+// cancel, a fresh QR or a logout can never write the old credential back, and
+// a credential is verified with the loopback API *before* it is persisted: a
+// scan that cannot be confirmed leaves the previous working account untouched.
+func (a *App) PollNeteaseLogin() (login.Check, error) {
+	a.mu.Lock()
+	key, generation := a.qrKey, a.qrGen
+	if key == "" {
+		a.mu.Unlock()
 		return login.Check{}, fmt.Errorf("登录已取消，请重新获取二维码")
 	}
-	r, err := a.newLoginClient(a.cfg.NeteaseAPIPort).Check(context.Background(), a.qrKey)
+	port, previous := "", ""
+	if a.cfg != nil {
+		port, previous = a.cfg.NeteaseAPIPort, a.cfg.NeteaseCookie
+	}
+	api := a.newLoginClient(port)
+	a.mu.Unlock()
+
+	r, err := api.Check(context.Background(), key)
 	if err != nil {
 		return r, err
 	}
-	if r.Code == 800 {
-		a.qrKey = ""
+	a.mu.Lock()
+	if a.qrKey != key || a.qrGen != generation || a.cfg == nil {
+		a.mu.Unlock()
+		return login.Check{Code: 800, Message: staleLoginMessage}, nil
 	}
-	if r.Code == 803 {
-		c := *a.cfg
-		c.NeteaseCookie = r.Cookie
-		c.NeteaseEnabled = true
-		if err = c.SaveTo(a.configPath); err != nil {
-			return login.Check{}, err
+	a.mu.Unlock()
+
+	switch r.Code {
+	case 800:
+		a.clearPendingQR(key, generation)
+		return r, nil
+	case 803:
+		verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 8*time.Second)
+		account, verifyErr := api.Account(verifyCtx, r.Cookie)
+		verifyCancel()
+		if verifyErr != nil {
+			a.clearPendingQR(key, generation)
+			return login.Check{}, fmt.Errorf("已扫码授权，但暂时无法核验账号（网络或接口异常），未保存登录凭证，原账号保持不变；请检查网络后重新扫码")
 		}
-		a.cfg = &c
+		if !account.LoggedIn || account.UserID == 0 {
+			a.clearPendingQR(key, generation)
+			return login.Check{}, fmt.Errorf("已扫码授权，但账号核验失败，未保存登录凭证，原账号保持不变；请重新扫码")
+		}
+		same := previous != "" && previous == r.Cookie
+		if !same && previous != "" {
+			oldCtx, oldCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			oldAccount, oldErr := api.Account(oldCtx, previous)
+			oldCancel()
+			same = oldErr == nil && oldAccount.LoggedIn && oldAccount.UserID == account.UserID
+		}
+		a.mu.Lock()
+		if a.qrKey != key || a.qrGen != generation || a.cfg == nil {
+			a.mu.Unlock()
+			return login.Check{Code: 800, Message: staleLoginMessage}, nil
+		}
+		next := *a.cfg
+		next.NeteaseCookie = r.Cookie
+		next.NeteaseEnabled = true
+		if err := next.SaveTo(a.configPath); err != nil {
+			// Keep the pending key so the user can retry; the old account and
+			// the QR flow stay untouched.
+			a.mu.Unlock()
+			return login.Check{}, fmt.Errorf("登录凭证保存失败，原账号保持不变；请检查目录权限后重试（%v）", err)
+		}
+		a.cfg = &next
 		a.setSecrets()
 		a.setPlaybackCookie(r.Cookie)
 		a.qrKey = ""
-		a.logToTerminal("[SYSTEM] 网易云扫码登录完成，账号配置已保存")
+		a.qrGen++
+		a.mu.Unlock()
+
+		name := strings.TrimSpace(account.Nickname)
+		switch {
+		case same && name != "":
+			r.Message = "登录成功：当前仍是同一网易云账号（" + name + "），登录凭证已刷新"
+		case same:
+			r.Message = "登录成功：当前仍是同一网易云账号，登录凭证已刷新"
+		case name != "":
+			r.Message = "登录成功：房主播放账号已登录 " + name
+		default:
+			r.Message = "登录成功：房主播放账号凭证已保存"
+		}
+		a.logToTerminal("[SYSTEM] 网易云扫码登录完成，房主播放账号凭证已保存")
+		return r, nil
+	default:
+		return r, nil
 	}
-	return r, nil
 }
 func (a *App) CheckNeteaseAccount() (login.Account, error) {
 	a.mu.Lock()

@@ -20,6 +20,8 @@ export function JoinRemoteRoom(arg1:string):Promise<void>;
 
 export function LoadConfig():Promise<config.AppConfig>;
 
+export function LogoutNetease():Promise<string>;
+
 export function OpenPlayer():Promise<void>;
 
 export function PollNeteaseLogin():Promise<login.Check>;

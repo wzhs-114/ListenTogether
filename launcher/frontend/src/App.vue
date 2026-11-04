@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom } from './wailsjs/go/main/App';
+import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom } from './wailsjs/go/main/App';
 import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
 
 const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
@@ -11,12 +11,18 @@ const isRunning=computed(()=>serviceStatuses.JAVA_SERVER);
 const isJavaReady=computed(()=>serviceStatuses.JAVA_READY);
 const isApiReady=computed(()=>serviceStatuses.API_READY);
 const busy=ref(''), notice=ref(''), error=ref(''), fatal=ref(false), shareAddresses=ref([]);
-const account=ref(null), restartRequired=ref(false), showCookie=ref(false);
-const qrVisible=ref(false), qrImage=ref(''), qrMessage=ref(''), qrExpired=ref(false);
+const account=ref(null), restartRequired=ref(false), showCookie=ref(false), logoutConfirm=ref(false);
+const qrVisible=ref(false), qrImage=ref(''), qrMessage=ref(''), qrExpired=ref(false), qrPreparing=ref(false);
 const joinUrl=ref('');
 let statusTimer, qrTimer, qrGeneration=0, disposeLogs, mounted=true, pollingStatus=false;
 const systemUrl=computed(()=>`http://${config.serverIp==='0.0.0.0'||config.serverIp==='::'?'127.0.0.1':config.serverIp.includes(':')?`[${config.serverIp}]`:config.serverIp}:${config.serverPort}`);
-const accountText=computed(()=>account.value?.loggedIn?`已登录 · ${account.value.nickname}`:account.value?'登录已失效，请重新扫码':config.neteaseCookie?'已保存登录凭证，可检查状态':'尚未登录网易云');
+// This card manages the host playback account only. The personal likes
+// account used inside the player page has its own storage and is not shown or
+// logged out here.
+const accountText=computed(()=>account.value?.loggedIn?`房主播放账号：已登录 · ${account.value.nickname}`:account.value?'房主播放账号：登录已失效，请重新扫码':config.neteaseCookie?'房主播放账号：已保存登录凭证，可检查状态':'房主播放账号：尚未登录网易云');
+const canLogout=computed(()=>!!(config.neteaseCookie||account.value?.loggedIn));
+const QUALITY_LABELS={standard:'标准',higher:'较高',exhigh:'极高',lossless:'无损',hires:'高解析度'};
+const qualityLabel=computed(()=>QUALITY_LABELS[config.neteaseQuality]||config.neteaseQuality||'未设置');
 function report(e){ error.value=String(e?.message||e||'操作失败，请重试'); }
 async function refreshStatus(){
  if(pollingStatus)return;pollingStatus=true;
@@ -38,11 +44,11 @@ async function save(){await SaveConfig(JSON.parse(JSON.stringify(config)));await
 const saveOnly=()=>run('保存配置',async()=>{await save();notice.value='配置已保存，上一份配置已自动备份。';if(isRunning.value)restartRequired.value=true;});
 const toggleServices=()=>run(isRunning.value?'正在停止':'正在启动',async()=>{
  if(isRunning.value){await StopServices();restartRequired.value=false;}
- else{await save();await StartServices();restartRequired.value=false;notice.value='一起听已就绪，可以打开页面。';}
+ else{await save();await StartServices();restartRequired.value=false;notice.value='一起听已就绪，可以打开播放窗口。';}
 });
 const stopAll=()=>run('正在停止',async()=>{await StopServices();restartRequired.value=false;notice.value='后台服务已停止。';});
 const applyRestart=()=>run('正在应用并重启',async()=>{const reopen=remote.running;await save();await StopServices();await StartServices();restartRequired.value=false;if(reopen)await StartRemoteRoom();notice.value=reopen?'新配置已应用，远程邀请链接正在重新生成。':'新配置已应用。';});
-const openWeb=()=>run('打开页面',()=>OpenPlayer());
+const openWeb=()=>run('打开播放窗口',()=>OpenPlayer());
 const copyLogs=()=>run('复制日志',async()=>{await ClipboardSetText(logs.value.map(l=>`[${l.time}] ${l.text}`).join('\n'));notice.value='日志已复制（登录凭证已隐藏）。';});
 const copyAddress=(address)=>run('复制地址',async()=>{await ClipboardSetText(address);notice.value='地址已复制；对方还需要房间密码。';});
 const startRemote=()=>run('正在开启远程房间',async()=>{
@@ -53,20 +59,29 @@ const startRemote=()=>run('正在开启远程房间',async()=>{
 const stopRemote=()=>run('正在关闭远程房间',async()=>{await StopRemoteRoom();notice.value='远程房间已关闭，本机听歌服务继续运行。';});
 const joinRemote=()=>run('正在打开朋友的房间',async()=>{
   await JoinRemoteRoom(joinUrl.value);
-  notice.value='已在本机浏览器打开朋友的房间页面，请填写房间密码进入。';
+  notice.value='已在本机独立播放窗口打开朋友的房间页面，请填写房间密码进入。';
 });
-const checkAccount=()=>run('正在检查登录',async()=>{await save();account.value=await CheckNeteaseAccount();notice.value=account.value.loggedIn?'账号有效。':'尚未登录或凭证已失效，请扫码登录。';});
+const checkAccount=()=>run('正在检查登录',async()=>{await save();account.value=await CheckNeteaseAccount();notice.value=account.value.loggedIn?'房主播放账号有效。':'尚未登录或凭证已失效，请扫码登录。';});
 async function beginLogin(){
  if(busy.value||fatal.value)return;
+ logoutConfirm.value=false;
  qrVisible.value=true;qrImage.value='';qrExpired.value=false;qrMessage.value='正在准备登录二维码…';
  const generation=++qrGeneration;clearTimeout(qrTimer);
- await run('准备扫码登录',async()=>{
-  await save();const qr=await BeginNeteaseLogin();
-  if(generation!==qrGeneration||!mounted)return;
-  qrImage.value=qr.image;qrMessage.value='打开手机网易云音乐，扫一扫并确认登录';
-  qrTimer=setTimeout(()=>pollQR(generation),2500);
- });
- if(error.value){qrMessage.value=error.value;qrExpired.value=true;}
+ qrPreparing.value=true;
+ try{
+  await run('准备扫码登录',async()=>{
+   await save();const qr=await BeginNeteaseLogin();
+   if(generation!==qrGeneration||!mounted)return;
+   qrImage.value=qr.image;qrMessage.value='打开手机网易云音乐，扫一扫并确认登录';
+   qrTimer=setTimeout(()=>pollQR(generation),2500);
+  });
+ }finally{
+  // Only the QR preparation is cancellable while other actions stay guarded
+  // by `busy`. A late result for a cancelled generation is ignored above.
+  qrPreparing.value=false;
+ }
+ if(generation!==qrGeneration){error.value='';return;}
+ if(error.value&&mounted){qrMessage.value=error.value;qrExpired.value=true;}
 }
 async function pollQR(generation){
  if(!mounted||generation!==qrGeneration||!qrVisible.value)return;
@@ -75,21 +90,52 @@ async function pollQR(generation){
   if(!mounted||generation!==qrGeneration)return;
   qrMessage.value=state.message;
   if(state.code===803){
-   // Reload only after Go has successfully persisted the new cookie.
-   Object.assign(config,await LoadConfig());account.value=null;qrImage.value='';
-   restartRequired.value=!!serviceStatuses.JAVA_SERVER;
-   notice.value=restartRequired.value?'登录凭证已保存，点击“应用并重启”生效。':'登录凭证已保存，点击“启动一起听”即可。';
-   try{account.value=await CheckNeteaseAccount();}catch{notice.value+=' 账号状态暂未能验证。';}
+   // The host credential was verified and persisted before Go reported 803.
+   // Close the dialog for every success, including a rescan of the account
+   // that is already logged in, and report the account explicitly.
+   clearTimeout(qrTimer);qrGeneration++;
+   const previousCookie=config.neteaseCookie;
+   Object.assign(config,await LoadConfig());
+   account.value=null;
+   qrVisible.value=false;qrImage.value='';qrExpired.value=false;
+   let verifyError=false;
+   try{account.value=await CheckNeteaseAccount();}catch{verifyError=true;}
+   const changed=config.neteaseCookie!==previousCookie;
+   restartRequired.value=!!serviceStatuses.JAVA_SERVER&&changed;
+   const parts=[state.message||'登录成功，登录凭证已保存'];
+   if(account.value?.loggedIn)parts.push(`当前账号：${account.value.nickname}`);
+   if(restartRequired.value)parts.push('新凭证将在“应用并重启”后用于播放。');
+   if(verifyError)parts.push('账号状态暂未能验证。');
+   notice.value=parts.join(' ');
    await refreshStatus();return;
   }
-  if(state.code===800){qrExpired.value=true;qrImage.value='';return;}
+  if(state.code===800){
+   qrExpired.value=true;qrImage.value='';qrMessage.value=state.message||'二维码已过期，请刷新';
+   return;
+  }
   qrTimer=setTimeout(()=>pollQR(generation),2500);
  }catch(e){if(generation===qrGeneration){qrMessage.value=String(e?.message||e);qrExpired.value=true;qrImage.value='';}}
 }
 async function closeLogin(){
- if(busy.value)return;
- qrGeneration++;clearTimeout(qrTimer);qrVisible.value=false;
+ if(busy.value&&!qrPreparing.value)return;
+ qrGeneration++;clearTimeout(qrTimer);qrVisible.value=false;qrImage.value='';qrMessage.value='';qrExpired.value=false;
  try{await CancelNeteaseLogin();}catch(e){report(e);}
+}
+async function logoutAccount(){
+ if(busy.value||fatal.value)return;
+ logoutConfirm.value=false;
+ const hadCredential=!!config.neteaseCookie;
+ const wasRunning=!!serviceStatuses.JAVA_SERVER;
+ const hadValue=!!account.value;
+ qrGeneration++;clearTimeout(qrTimer);qrVisible.value=false;qrImage.value='';qrMessage.value='';qrExpired.value=false;
+ try{await CancelNeteaseLogin();}catch{}
+ await run('正在退出登录',async()=>{
+  const message=await LogoutNetease();
+  Object.assign(config,await LoadConfig());
+  account.value=null;
+  restartRequired.value=wasRunning&&(hadCredential||hadValue);
+  notice.value=message;
+ });
 }
 </script>
 
@@ -104,7 +150,7 @@ async function closeLogin(){
       <div class="flex items-center gap-6">
         <div v-if="isJavaReady" class="animate-in fade-in zoom-in duration-300">
            <button :disabled="!!busy || restartRequired" @click="openWeb" class="px-6 py-2 bg-accent text-white font-black text-xs chamfer-br shadow-lg hover:bg-black transition-all flex items-center gap-2">
-             <span>打开听歌页面</span>
+             <span>打开播放窗口</span>
            </button>
         </div>
         <div v-else class="flex flex-col items-end">
@@ -142,13 +188,32 @@ async function closeLogin(){
           <!-- 基础设置 -->
           <div v-if="activeTab === 'basic'" class="space-y-4">
             <div class="bg-white p-4 border border-medical-200 space-y-3">
-              <div class="text-xs font-black">① 登录网易云音乐</div>
+              <div class="text-xs font-black">① 登录网易云音乐 · 房主播放账号</div>
               <p class="text-xs text-medical-500">{{ accountText }}</p>
               <div class="flex gap-2">
                 <button @click="beginLogin" class="flex-1 py-2 bg-accent text-white text-sm font-bold">{{ config.neteaseCookie ? '重新扫码 / 换账号' : '扫码登录' }}</button>
                 <button @click="checkAccount" class="px-3 py-2 border border-medical-200 text-xs">检查状态</button>
               </div>
+              <button v-if="canLogout" @click="logoutConfirm=true" class="w-full py-2 border border-red-200 text-red-700 text-xs font-bold">退出房主播放账号</button>
+              <div v-if="logoutConfirm" class="p-2 border border-amber-200 bg-amber-50 text-[11px] text-amber-900 space-y-2">
+                <p>确认退出房主播放账号？将清除本机保存的网易云登录凭证及其配置备份，并退出来自该账号的本机收藏登录；聊天、队列与其他配置不受影响。正在运行的一起听不会被中断。</p>
+                <div class="flex gap-2">
+                  <button @click="logoutAccount" class="flex-1 py-1.5 bg-red-600 text-white font-bold">确认退出</button>
+                  <button @click="logoutConfirm=false" class="flex-1 py-1.5 border border-medical-300 bg-white">取消</button>
+                </div>
+              </div>
               <p class="text-[11px] text-medical-400">扫码确认后自动保存，无需打开开发者工具或复制 Cookie。</p>
+              <p class="text-[11px] text-medical-400">房主播放账号只用于后端播放与房主歌单；听歌页面里的本机个人收藏账号单独登录，互不覆盖。若个人收藏仍继承自房主账号，退出时会一并退出且不会自动重新继承。</p>
+            </div>
+            <div class="bg-white p-4 border border-medical-200 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="text-xs font-black">音质 · 跟随房主播放账号</div>
+                <span class="text-[10px] font-mono text-medical-400">上限</span>
+              </div>
+              <p class="text-lg font-black">{{ qualityLabel }}</p>
+              <p class="text-[11px] text-medical-500">成员沿用房主统一音源：所有成员听到的音频都由房主播放账号统一解析，个人端不单独设置音质。</p>
+              <p class="text-[11px] text-medical-500">修改需先“保存配置”，再点“应用并重启”才对播放生效。</p>
+              <button @click="activeTab='api'" class="w-full py-2 border border-medical-300 text-xs font-bold">查看 / 调整房主播放音质</button>
             </div>
             <div class="bg-white p-4 border border-medical-200 space-y-3">
               <div class="text-xs font-black">② 邀请朋友一起听</div>
@@ -169,7 +234,7 @@ async function closeLogin(){
                 <input v-model.trim="joinUrl" placeholder="https://xxxx.trycloudflare.com" aria-label="朋友的房间邀请链接" class="w-full bg-white border border-medical-200 px-2 py-1.5 text-[11px] font-mono outline-none focus:border-medical-900" />
                 <button :disabled="!joinUrl" @click="joinRemote" class="w-full py-2 bg-medical-900 text-white text-xs">加入朋友房间</button>
               </div>
-              <button :disabled="!isJavaReady || restartRequired" @click="openWeb" class="w-full py-2 bg-medical-900 text-white text-xs">打开听歌页面</button>
+              <button :disabled="!isJavaReady || restartRequired" @click="openWeb" class="w-full py-2 bg-medical-900 text-white text-xs">打开播放窗口</button>
               <p class="text-[11px] text-medical-500">本机：{{ systemUrl }}</p>
               <button v-for="address in shareAddresses" :key="address" :disabled="!isJavaReady || restartRequired" @click="copyAddress(address)" class="w-full text-left text-[11px] p-2 bg-medical-50 break-all">复制 {{ address }}</button>
               <p class="text-[11px] text-medical-400">同一网络可用局域网地址；异地使用上面的远程邀请链接。已有固定域名时，也可手动填写下方公网地址。</p>
@@ -221,7 +286,7 @@ async function closeLogin(){
                   <textarea v-model="config.neteaseCookie" placeholder="用于获取高清音质和私人歌单" rows="3" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-[10px] font-mono outline-none focus:border-medical-900 resize-none"></textarea>
                 </div>
                 <div class="space-y-1">
-                  <label class="text-[10px] font-bold text-medical-500 uppercase">解析音质上限</label>
+                  <label class="text-[10px] font-bold text-medical-500 uppercase">房主播放音质上限</label>
                   <select v-model="config.neteaseQuality" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-sm outline-none focus:border-medical-900">
                     <option value="standard">标准</option>
                     <option value="higher">较高</option>
@@ -229,6 +294,9 @@ async function closeLogin(){
                     <option value="lossless">无损</option>
                     <option value="hires">高解析度</option>
                   </select>
+                  <p class="text-[11px] text-medical-500 leading-relaxed">这是房主播放账号的解析上限，不是每位成员的独立音质；所有成员沿用房主统一音源，个人端不单独设置。</p>
+                  <p class="text-[11px] text-medical-500 leading-relaxed">选择后先点“保存配置”，再点“应用并重启”才对播放生效；正在听歌的朋友会暂时断开。</p>
+                  <p class="text-[11px] text-medical-500 leading-relaxed">实际可用音质取决于房主网易云账号的会员权益与具体歌曲的版权授权；即使账号是会员／SVIP，也不保证每首歌都能达到所选上限。</p>
                 </div>
               </div>
             </div>
@@ -358,12 +426,13 @@ async function closeLogin(){
         <h2 id="qr-title" class="text-xl font-black">扫码登录网易云</h2>
         <p class="text-xs text-medical-500">使用手机网易云音乐扫码，确认你要使用的账号。</p>
         <img v-if="qrImage" :src="qrImage" alt="网易云登录二维码" class="w-60 h-60 mx-auto" />
-        <div v-else class="min-h-24 flex items-center justify-center text-medical-400">{{ qrExpired ? '请重新获取二维码' : busy ? '正在准备…' : '✓' }}</div>
+        <div v-else class="min-h-24 flex items-center justify-center text-medical-400">{{ qrExpired ? '二维码已失效，请刷新' : busy ? '正在准备…' : '正在获取二维码…' }}</div>
         <p role="status" class="text-sm font-bold break-words">{{ qrMessage }}</p>
-        <p class="text-xs text-medical-400">登录凭证只保存到本机配置。会员歌曲及音质取决于该账号权益。</p>
+        <p class="text-[11px] text-medical-500">扫码后若一直停在“等待扫码”，请先刷新二维码再扫；刷新会立即作废旧二维码，旧轮询不会再保存凭证。同一账号重新扫码也会明确提示。</p>
+        <p class="text-xs text-medical-400">房主播放账号的登录凭证只保存到本机配置。会员歌曲及音质取决于该账号权益。</p>
         <div class="flex gap-3">
-          <button v-if="qrExpired" :disabled="!!busy" @click="beginLogin" class="flex-1 p-2 bg-accent text-white font-bold">刷新二维码</button>
-          <button :disabled="!!busy" @click="closeLogin" class="flex-1 p-2 border border-medical-300">{{ qrImage ? '取消' : '关闭' }}</button>
+          <button :disabled="!!busy" @click="beginLogin" class="flex-1 p-2 bg-accent text-white font-bold">刷新二维码</button>
+          <button :disabled="!!busy&&!qrPreparing" @click="closeLogin" class="flex-1 p-2 border border-medical-300">{{ qrImage||qrPreparing ? '取消' : '关闭' }}</button>
         </div>
       </div>
     </div>

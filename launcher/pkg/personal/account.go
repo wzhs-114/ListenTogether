@@ -75,15 +75,35 @@ type Status struct {
 // QR is the exact shape POST /local-account/qr/start returns.
 type QR struct {
 	Image   string `json:"image"`
+	Kind    string `json:"kind,omitempty"`
 	Message string `json:"message"`
 }
 
 // Check is the exact shape POST /local-account/qr/poll returns.
 type Check struct {
 	Code    int     `json:"code"`
+	Kind    string  `json:"kind,omitempty"`
 	Message string  `json:"message"`
 	Account *Status `json:"account,omitempty"`
 }
+
+// Kinds reported to the local page. They let the UI tell a normal wait from a
+// network failure, an expired code or a credential that was rejected, without
+// exposing any upstream payload. A zero code with kindNetwork means "keep
+// polling"; every other failure kind ends the QR flow and needs a refresh.
+const (
+	kindWaiting      = "waiting"
+	kindScanned      = "scanned"
+	kindSuccess      = "success"
+	kindExpired      = "expired"
+	kindClosed       = "closed"
+	kindStale        = "stale"
+	kindNetwork      = "network"
+	kindNoCredential = "no_credential"
+	kindBadResponse  = "bad_response"
+	kindVerifyFailed = "verify_failed"
+	kindSaveFailed   = "save_failed"
+)
 
 // state is the on-disk shape. It contains the personal cookie; the file is
 // created with 0600 and its directory with 0700.
@@ -374,9 +394,10 @@ func (s *Store) Close() {
 
 // StartQR obtains a fresh login QR from the loopback Netease API.
 //
-// The generation captured before the upstream call makes the flow cancellable:
-// if the user cancels or starts another QR while this one is being created, the
-// late result is discarded instead of becoming the pending login.
+// The pending key is dropped and the generation bumped before the upstream
+// call, so a refresh always invalidates the previous code even if the new one
+// cannot be created. A cancel or a second refresh while this call is in flight
+// turns the late result into a stale outcome instead of the pending login.
 func (s *Store) StartQR(ctx context.Context) (QR, error) {
 	s.mu.Lock()
 	s.syncInherited()
@@ -384,82 +405,120 @@ func (s *Store) StartQR(ctx context.Context) (QR, error) {
 		s.mu.Unlock()
 		return QR{}, fmt.Errorf("本机页面已关闭，请重新打开")
 	}
+	s.qrKey = ""
+	s.qrGen++
 	generation := s.qrGen
 	s.mu.Unlock()
 	api, err := s.client()
 	if err != nil {
-		return QR{}, err
+		return QR{Kind: kindNetwork, Message: "个人账号服务暂时不可用，请稍后重试"}, nil
 	}
 	qr, err := api.Create(ctx)
 	if err != nil {
-		return QR{}, err
+		if isTerminalLoginError(err) {
+			return QR{Kind: kindBadResponse, Message: err.Error()}, nil
+		}
+		return QR{Kind: kindNetwork, Message: err.Error() + "；请检查网络后重试"}, nil
 	}
 	if strings.TrimSpace(qr.Key) == "" || !strings.HasPrefix(qr.Image, "data:image/png;base64,") {
-		return QR{}, fmt.Errorf("二维码生成失败")
+		return QR{Kind: kindNetwork, Message: "二维码生成失败，请稍后重试"}, nil
 	}
 	s.mu.Lock()
 	if s.closed || s.qrGen != generation {
 		s.mu.Unlock()
-		return QR{}, fmt.Errorf("登录已取消，请重新获取二维码")
+		return QR{Kind: kindStale, Message: "登录已取消，请重新获取二维码"}, nil
 	}
 	s.qrKey = qr.Key
-	s.qrGen++
 	s.mu.Unlock()
-	return QR{Image: qr.Image, Message: "打开手机网易云音乐，扫一扫并确认登录"}, nil
+	return QR{Image: qr.Image, Kind: kindWaiting, Message: "打开手机网易云音乐，扫一扫并确认登录"}, nil
 }
 
-// PollQR advances the pending personal login. The personal cookie is persisted
-// before success is reported; a failed save keeps the previous account, and a
-// result from a cancelled/superseded QR generation is discarded.
+// PollQR advances the pending personal login. The credential is verified with
+// the loopback API before it is persisted: a scan that the upstream cannot
+// confirm must never replace a working personal account, and a save failure is
+// reported instead of a fake success. A result from a cancelled, refreshed or
+// logged-out generation is discarded.
 func (s *Store) PollQR(ctx context.Context) (Check, error) {
 	s.mu.Lock()
 	key, generation, closed := s.qrKey, s.qrGen, s.closed
 	s.mu.Unlock()
 	if closed {
-		return Check{Code: 800, Message: "本机页面已关闭，请重新打开"}, nil
+		return Check{Code: 800, Kind: kindClosed, Message: "本机页面已关闭，请重新打开"}, nil
 	}
 	if key == "" {
-		return Check{Code: 800, Message: "二维码已过期，请刷新"}, nil
+		return Check{Code: 800, Kind: kindExpired, Message: "二维码已过期，请刷新"}, nil
 	}
 	api, err := s.client()
 	if err != nil {
-		return Check{}, err
+		return Check{Code: 0, Kind: kindNetwork, Message: "个人账号服务暂时不可用，正在重试；也可刷新二维码"}, nil
 	}
 	result, err := api.Check(ctx, key)
 	if err != nil {
-		return Check{}, err
+		// A transient upstream failure keeps the pending key so the page can
+		// retry. A terminal answer (no credential / unreadable response) must
+		// end the flow instead of being retried forever as a network error.
+		if errors.Is(err, login.ErrNoCredential) {
+			s.expireQR(key, generation)
+			return Check{Code: 800, Kind: kindNoCredential, Message: err.Error()}, nil
+		}
+		if isTerminalLoginError(err) {
+			s.expireQR(key, generation)
+			return Check{Code: 800, Kind: kindBadResponse, Message: err.Error() + "；请刷新二维码重试"}, nil
+		}
+		return Check{Code: 0, Kind: kindNetwork, Message: err.Error() + "；正在重试，也可刷新二维码"}, nil
 	}
-	if result.Code == 803 {
+	switch result.Code {
+	case 803:
 		cookie := strings.TrimSpace(result.Cookie)
 		if !strings.Contains(cookie, "MUSIC_U=") {
-			return Check{}, fmt.Errorf("网易云未返回有效登录凭证，请重新扫码")
+			s.expireQR(key, generation)
+			return Check{Code: 800, Kind: kindNoCredential, Message: "已扫码授权，但网易云未返回有效登录凭证，未保存，请重新扫码"}, nil
 		}
-		committed, err := s.commitLogin(key, generation, cookie)
-		if err != nil {
-			return Check{}, err
+		if !s.pending(key, generation) {
+			return Check{Code: 800, Kind: kindStale, Message: "登录状态已更新，请重新获取二维码"}, nil
+		}
+		account, verifyErr := api.Account(ctx, cookie)
+		if verifyErr != nil {
+			s.expireQR(key, generation)
+			return Check{Code: 800, Kind: kindVerifyFailed, Message: "已扫码授权，但账号核验未完成（网络或接口异常），未保存，原账号保持不变；请检查网络后刷新重试"}, nil
+		}
+		if !account.LoggedIn || account.UserID == 0 {
+			s.expireQR(key, generation)
+			return Check{Code: 800, Kind: kindVerifyFailed, Message: "已扫码授权，但账号核验失败，未保存，原账号保持不变；请重新扫码"}, nil
+		}
+		committed, saveErr := s.commitLogin(key, generation, cookie, account)
+		if saveErr != nil {
+			s.opt.Log("[ERROR] 个人账号保存失败，原账号保持不变")
+			return Check{Code: 800, Kind: kindSaveFailed, Message: saveErr.Error() + "；原账号保持不变，请检查目录权限后刷新重试"}, nil
 		}
 		if !committed {
-			return Check{Code: 800, Message: "登录状态已更新，请重新获取二维码"}, nil
+			return Check{Code: 800, Kind: kindStale, Message: "登录状态已更新，请重新获取二维码"}, nil
 		}
-		out := Check{Code: 803, Message: "登录成功，个人账号已保存"}
-		if account, aerr := api.Account(ctx, cookie); aerr == nil && account.LoggedIn {
-			// If logout/new-login happened while Account was in flight, do not
-			// return the just-committed identity as the current login.
-			if s.commitIdentity(cookie, account) {
-				out.Account = &Status{
-					Available: true,
-					LoggedIn:  true,
-					Nickname:  account.Nickname,
-					UserID:    account.UserID,
-				}
-			}
-		}
-		return out, nil
-	}
-	if result.Code == 800 {
+		return Check{Code: 803, Kind: kindSuccess, Message: "登录成功，个人账号已保存", Account: &Status{Available: true, LoggedIn: true, Nickname: account.Nickname, UserID: account.UserID}}, nil
+	case 800:
 		s.expireQR(key, generation)
+		return Check{Code: 800, Kind: kindExpired, Message: result.Message}, nil
+	default:
+		kind := kindWaiting
+		if result.Code == 802 {
+			kind = kindScanned
+		}
+		return Check{Code: result.Code, Kind: kind, Message: result.Message}, nil
 	}
-	return Check{Code: result.Code, Message: result.Message}, nil
+}
+
+// pending reports whether key/generation still describe the current QR flow.
+func (s *Store) pending(key string, generation uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && s.qrKey == key && s.qrGen == generation
+}
+
+// isTerminalLoginError reports whether err describes an answer that will not
+// change by retrying the same pending key: an unreadable response or an
+// unknown QR state. Network and HTTP-level failures stay retryable.
+func isTerminalLoginError(err error) bool {
+	return errors.Is(err, login.ErrBadResponse) || errors.Is(err, login.ErrMalformed)
 }
 
 // expireQR clears the pending key only if it is still the same generation.
@@ -474,8 +533,9 @@ func (s *Store) expireQR(key string, generation uint64) {
 
 // commitLogin replaces the personal credential without touching playback
 // config. It is atomic with the QR generation check, so a stale poll can never
-// overwrite a newer login/cancel.
-func (s *Store) commitLogin(key string, generation uint64, cookie string) (bool, error) {
+// overwrite a newer login/cancel, and the verified identity is stored in the
+// same write as the credential.
+func (s *Store) commitLogin(key string, generation uint64, cookie string, account login.Account) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.qrKey != key || s.qrGen != generation {
@@ -485,9 +545,9 @@ func (s *Store) commitLogin(key string, generation uint64, cookie string) (bool,
 	next.Cookie = cookie
 	next.Inherited = false
 	next.LoggedOut = false
-	next.UserID = 0
-	next.Nickname = ""
-	next.CheckedAt = time.Time{}
+	next.UserID = account.UserID
+	next.Nickname = account.Nickname
+	next.CheckedAt = s.now()
 	if err := s.save(next); err != nil {
 		return false, fmt.Errorf("无法保存个人账号，请检查目录权限")
 	}
@@ -514,6 +574,10 @@ func (s *Store) Logout(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.syncInherited()
+	// Invalidate the pending QR before any persistence attempt: a logout that
+	// cannot be saved must still stop an in-flight scan from writing a login.
+	s.qrKey = ""
+	s.qrGen++
 	next := s.state
 	next.Cookie = ""
 	next.UserID = 0
@@ -525,12 +589,48 @@ func (s *Store) Logout(context.Context) error {
 		return fmt.Errorf("无法保存退出状态，请稍后重试")
 	}
 	s.state = next
-	s.qrKey = ""
-	s.qrGen++
 	s.likes = nil
 	s.likesAt = time.Time{}
 	s.likesLoaded = false
 	return nil
+}
+
+// LogoutInherited clears a personal credential that is still inherited from
+// the host playback account and records a tombstone so a later host login
+// cannot silently revive the old identity. An explicitly logged-in personal
+// account is never touched: the two accounts keep their separation.
+//
+// It is used when the user explicitly logs out the host playback account. A
+// closed store is left as-is.
+func (s *Store) LogoutInherited(context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, nil
+	}
+	s.syncInherited()
+	// Even when the tombstone cannot be written, the pending QR must not be
+	// able to log the inherited identity back in.
+	s.qrKey = ""
+	s.qrGen++
+	if !s.state.Inherited {
+		return false, nil
+	}
+	next := s.state
+	next.Cookie = ""
+	next.UserID = 0
+	next.Nickname = ""
+	next.CheckedAt = time.Time{}
+	next.Inherited = false
+	next.LoggedOut = true
+	if err := s.save(next); err != nil {
+		return false, fmt.Errorf("无法保存退出状态，请稍后重试")
+	}
+	s.state = next
+	s.likes = nil
+	s.likesAt = time.Time{}
+	s.likesLoaded = false
+	return true, nil
 }
 
 // credentials resolves the cookie and user id needed by the like APIs.

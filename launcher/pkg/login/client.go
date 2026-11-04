@@ -4,6 +4,7 @@ package login
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+)
+
+// Sentinel errors let callers tell a terminal QR outcome from a transient
+// network problem. A scan that the upstream confirms without a usable
+// credential, or an answer this client cannot interpret, must end the QR flow
+// (and offer a refresh) instead of being retried forever as a "network" error.
+var (
+	// ErrNoCredential means 803 was reported without a usable MUSIC_U cookie.
+	ErrNoCredential = errors.New("网易云未返回有效登录凭证，请重新扫码")
+	// ErrBadResponse means the upstream returned an unknown QR state.
+	ErrBadResponse = errors.New("扫码状态异常，请刷新二维码重试")
+	// ErrMalformed means the upstream body was not the expected JSON.
+	ErrMalformed = errors.New("网易云接口返回格式异常")
 )
 
 type Client struct {
@@ -45,16 +59,25 @@ func (c *Client) request(ctx context.Context, path string, form url.Values, out 
 		return fmt.Errorf("无法创建登录请求")
 	}
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// The bundled Netease API wraps every route in a 2-minute apicache whose
+	// key is hostname + path + cookies and ignores the POST body. Without the
+	// bypass, QR polling replays the first 801 forever (the user scans but the
+	// page never advances) and /login/qr/key returns the same unikey, so a
+	// "refresh" shows the old code. Account/like calls can also answer with
+	// another cookie's cached response. Every call here carries per-request
+	// state, so it must never be served from that cache.
+	r.Header.Set("X-Apicache-Bypass", "true")
+	r.Header.Set("Cache-Control", "no-store")
 	resp, err := c.HTTP.Do(r)
 	if err != nil {
 		return fmt.Errorf("网易云接口暂时无响应，请检查网络后重试")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("网易云接口返回状态 %d，请稍后重试", resp.StatusCode)
+		return fmt.Errorf("网易云接口返回状态 %d，可能是网络或接口异常，请稍后重试", resp.StatusCode)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out) != nil {
-		return fmt.Errorf("网易云接口返回格式异常")
+		return ErrMalformed
 	}
 	return nil
 }
@@ -93,13 +116,13 @@ func (c *Client) Check(ctx context.Context, key string) (Check, error) {
 	if err := c.request(ctx, "/login/qr/check", url.Values{"key": {key}, "noCookie": {"true"}}, &r); err != nil {
 		return Check{}, err
 	}
-	messages := map[int]string{800: "二维码已过期，请刷新", 801: "请用手机网易云音乐扫码", 802: "已扫码，请在手机上确认", 803: "登录成功，Cookie 已保存"}
+	messages := map[int]string{800: "二维码已过期，请刷新后重试", 801: "等待扫码：请用手机网易云音乐扫描二维码", 802: "已扫码，请在手机上确认登录", 803: "登录成功"}
 	m, ok := messages[r.Code]
 	if !ok {
-		return Check{}, fmt.Errorf("扫码状态异常，请刷新二维码重试")
+		return Check{}, ErrBadResponse
 	}
 	if r.Code == 803 && !strings.Contains(r.Cookie, "MUSIC_U=") {
-		return Check{}, fmt.Errorf("网易云未返回有效登录凭证，请重新扫码")
+		return Check{}, ErrNoCredential
 	}
 	return Check{Code: r.Code, Message: m, Cookie: r.Cookie}, nil
 }

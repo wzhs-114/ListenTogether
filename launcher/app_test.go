@@ -21,7 +21,13 @@ func loginTestApp(t *testing.T, code int, cookie string) *App {
 	a.cfg.NeteaseCookie = "MUSIC_U=previous-test"
 	a.setSecrets()
 	a.qrKey = "synthetic-qr"
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"code":%d,"cookie":%q}`, code, cookie) }))
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login/status" {
+			fmt.Fprint(w, `{"data":{"code":200,"profile":{"nickname":"合成账号","userId":42}}}`)
+			return
+		}
+		fmt.Fprintf(w, `{"code":%d,"cookie":%q}`, code, cookie)
+	}))
 	t.Cleanup(s.Close)
 	a.newLoginClient = func(string) *login.Client { return &login.Client{BaseURL: s.URL, HTTP: s.Client()} }
 	return a

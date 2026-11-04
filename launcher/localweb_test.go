@@ -11,11 +11,85 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"launcher/pkg/gateway"
 )
+
+// fakeWindowHost records how the App drives the single desktop player window.
+// Like the real host, it only asks for a ticket when it navigates.
+type fakeWindowHost struct {
+	mu      sync.Mutex
+	keys    []string
+	urls    []string
+	shows   int
+	closes  int
+	lastKey string
+}
+
+func (f *fakeWindowHost) Show(key string, newURL func() string) error {
+	f.mu.Lock()
+	f.keys = append(f.keys, key)
+	f.shows++
+	focus := f.lastKey == key
+	if !focus {
+		f.lastKey = key
+	}
+	f.mu.Unlock()
+	if focus {
+		return nil
+	}
+	raw := ""
+	if newURL != nil {
+		raw = newURL()
+	}
+	f.mu.Lock()
+	f.urls = append(f.urls, raw)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeWindowHost) Close() {
+	f.mu.Lock()
+	f.closes++
+	f.mu.Unlock()
+}
+
+func (f *fakeWindowHost) shown() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shows
+}
+
+// minted counts navigation tickets. Focusing the same room must not mint one.
+func (f *fakeWindowHost) minted() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.urls)
+}
+
+func (f *fakeWindowHost) lastURL() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.urls) == 0 {
+		return ""
+	}
+	return f.urls[len(f.urls)-1]
+}
+
+func (f *fakeWindowHost) closeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closes
+}
+
+func (f *fakeWindowHost) hostKeys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.keys...)
+}
 
 func localTestApp(t *testing.T) *App {
 	t.Helper()
@@ -28,7 +102,18 @@ func localTestApp(t *testing.T) *App {
 		return gateway.NewAssets(map[string][]byte{"index.html": []byte("<html>local-launcher-page</html>")}), nil
 	}
 	a.newGateway = gateway.Start
+	fake := &fakeWindowHost{}
+	a.newWindowHost = func() (playerWindowHost, error) { return fake, nil }
 	return a
+}
+
+func windowHost(t *testing.T, a *App) *fakeWindowHost {
+	t.Helper()
+	host, ok := a.windowHost.(*fakeWindowHost)
+	if !ok {
+		t.Fatalf("window host = %T", a.windowHost)
+	}
+	return host
 }
 
 func TestOpenLocalWebServesTrustedPageAndStopClosesEverything(t *testing.T) {
@@ -71,17 +156,24 @@ func TestOpenLocalWebServesTrustedPageAndStopClosesEverything(t *testing.T) {
 			return http.ErrUseLastResponse
 		},
 	}
-	bootstrap := a.gateway.BootstrapURL()
-	if bootstrap == "" {
-		t.Fatal("no bootstrap URL")
+	host := windowHost(t, a)
+	if host.shown() != 1 {
+		t.Fatalf("player window shown %d times", host.shown())
+	}
+	bootstrap := host.lastURL()
+	if bootstrap == "" || !strings.Contains(bootstrap, "window=1") {
+		t.Fatalf("player window did not receive a window bootstrap URL: %q", bootstrap)
 	}
 	resp, err := client.Get(bootstrap)
 	if err != nil {
 		t.Fatal(err)
 	}
+	hop, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("bootstrap = %d", resp.StatusCode)
+	// The window bootstrap answers with a same-origin hop page: a redirect from
+	// the Wails shell origin would not carry the Strict session cookie.
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(hop), `location.replace("/")`) {
+		t.Fatalf("window bootstrap = %d %s", resp.StatusCode, hop)
 	}
 	page, err := client.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/")
 	if err != nil {
@@ -106,6 +198,163 @@ func TestOpenLocalWebServesTrustedPageAndStopClosesEverything(t *testing.T) {
 	if resp, err := http.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/"); err == nil {
 		resp.Body.Close()
 		t.Fatal("gateway listener survived StopServices")
+	}
+}
+
+func TestSameRoomReusesGatewayAndSingleWindow(t *testing.T) {
+	a := localTestApp(t)
+	defer a.StopServices()
+	target, err := url.Parse("https://same-room.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	if err = a.openLocalWebLocked(target, "remote"); err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	a.mu.Unlock()
+	firstGateway := a.gateway
+	firstStore := a.personalAccount
+	firstPort := a.gateway.Port()
+	host := windowHost(t, a)
+
+	a.mu.Lock()
+	err = a.openLocalWebLocked(target, "remote")
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.gateway != firstGateway || a.personalAccount != firstStore {
+		t.Fatal("reopening the same room rebuilt the gateway or personal store")
+	}
+	if a.gateway.Port() != firstPort {
+		t.Fatalf("reopened room changed port: %d -> %d", firstPort, a.gateway.Port())
+	}
+	if a.windowHost != host {
+		t.Fatal("reopening the same room recreated the player window host")
+	}
+	if host.shown() != 2 {
+		t.Fatalf("same room show calls = %d", host.shown())
+	}
+	if host.minted() != 1 {
+		t.Fatalf("focusing the same room minted %d tickets", host.minted())
+	}
+	keys := host.hostKeys()
+	if len(keys) != 2 || keys[0] != keys[1] {
+		t.Fatalf("same room keys = %v", keys)
+	}
+}
+
+func TestDifferentRoomRebuildsGatewayAndNavigatesSameWindow(t *testing.T) {
+	a := localTestApp(t)
+	defer a.StopServices()
+	first, err := url.Parse("https://room-one.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := url.Parse("https://room-two.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	if err = a.openLocalWebLocked(first, "remote"); err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	a.mu.Unlock()
+	oldGateway := a.gateway
+	oldPort := a.gateway.Port()
+	host := windowHost(t, a)
+	firstKey := host.hostKeys()[0]
+
+	a.mu.Lock()
+	err = a.openLocalWebLocked(second, "remote")
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.gateway == oldGateway {
+		t.Fatal("different room reused the old gateway")
+	}
+	if a.windowHost != host {
+		t.Fatal("different room created a second player window")
+	}
+	if host.shown() != 2 {
+		t.Fatalf("different room show calls = %d", host.shown())
+	}
+	keys := host.hostKeys()
+	if keys[1] == firstKey {
+		t.Fatalf("new room key did not change: %v", keys)
+	}
+	// The old gateway listener is gone, so a stale page cannot keep the room.
+	if _, err := http.Get("http://127.0.0.1:" + strconv.Itoa(oldPort) + "/"); err == nil {
+		t.Fatal("old gateway listener survived the room switch")
+	}
+	if !strings.Contains(host.lastURL(), "window=1") || host.lastURL() == "" {
+		t.Fatalf("new room did not navigate the window: %q", host.lastURL())
+	}
+	if host.minted() != 2 {
+		t.Fatalf("room switch minted %d tickets", host.minted())
+	}
+}
+
+func TestRebuiltGatewayForSameRoomNavigatesWindowAgain(t *testing.T) {
+	a := localTestApp(t)
+	defer a.StopServices()
+	target, err := url.Parse("https://rebuilt-room.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	if err = a.openLocalWebLocked(target, "remote"); err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	a.mu.Unlock()
+	host := windowHost(t, a)
+	firstKey := host.hostKeys()[0]
+	// Simulate a gateway rebuild for the same room (port retry/restart): the
+	// previous listener is gone, so focusing without navigating would leave a
+	// dead page in the window.
+	a.mu.Lock()
+	a.stopGatewayLocked()
+	err = a.openLocalWebLocked(target, "remote")
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := host.hostKeys()
+	if len(keys) != 2 || keys[0] == keys[1] {
+		t.Fatalf("rebuilt gateway reused the window identity: %v", keys)
+	}
+	if firstKey != keys[0] {
+		t.Fatalf("unexpected first key %q", firstKey)
+	}
+	if host.minted() != 2 {
+		t.Fatalf("rebuilt gateway minted %d tickets", host.minted())
+	}
+}
+
+func TestStopServicesClosesPlayerWindow(t *testing.T) {
+	a := localTestApp(t)
+	target, err := url.Parse("https://close-window.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	if err = a.openLocalWebLocked(target, "remote"); err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	a.mu.Unlock()
+	host := windowHost(t, a)
+	a.StopServices()
+	if host.closeCount() != 1 {
+		t.Fatalf("window close calls = %d", host.closeCount())
+	}
+	if a.windowHost != nil || a.gateway != nil || a.personalAccount != nil {
+		t.Fatal("services did not release window/gateway state")
 	}
 }
 

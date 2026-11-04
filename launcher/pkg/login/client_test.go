@@ -3,10 +3,12 @@ package login
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -22,6 +24,9 @@ func TestQRLoginSequence(t *testing.T) {
 	c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.RawQuery != "" {
 			t.Error("login data must be POSTed, not included in URL")
+		}
+		if r.Header.Get("X-Apicache-Bypass") != "true" {
+			t.Error("login request must bypass the bundled API response cache")
 		}
 		r.ParseForm()
 		switch r.URL.Path {
@@ -56,11 +61,19 @@ func TestQRLoginSequence(t *testing.T) {
 	}
 }
 func TestLoginRejectsInvalidResponseWithoutLeaking(t *testing.T) {
-	for _, body := range []string{`{"code":803,"cookie":"untrusted-secret"}`, `{"code":502,"message":"untrusted-secret"}`, `untrusted-secret`} {
-		c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) })
+	cases := []struct {
+		body string
+		want error
+	}{
+		{`{"code":803,"cookie":"untrusted-secret"}`, ErrNoCredential},
+		{`{"code":502,"message":"untrusted-secret"}`, ErrBadResponse},
+		{`untrusted-secret`, ErrMalformed},
+	}
+	for _, tc := range cases {
+		c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) })
 		_, err := c.Check(context.Background(), "key")
-		if err == nil || strings.Contains(err.Error(), "untrusted-secret") {
-			t.Fatalf("unsafe error: %v", err)
+		if err == nil || !errors.Is(err, tc.want) || strings.Contains(err.Error(), "untrusted-secret") {
+			t.Fatalf("%s: unsafe or unclassified error: %v", tc.body, err)
 		}
 	}
 }
@@ -141,5 +154,102 @@ func TestLikeRejectsMissingCredentialWithoutCallingUpstream(t *testing.T) {
 	}
 	if called {
 		t.Fatal("invalid credential reached upstream")
+	}
+}
+
+// apicacheStats records how the simulated upstream cache answered.
+type apicacheStats struct {
+	mu     sync.Mutex
+	bypass int
+	cached int
+}
+
+// cachedUpstream mimics the bundled API's apicache: unless the request carries
+// the documented bypass header, the first response for a path is replayed for
+// every later request, ignoring the POST body. That behavior kept QR polling
+// stuck at the first 801 and returned the same unikey when the user refreshed.
+func cachedUpstream(t *testing.T, handler http.HandlerFunc) (*Client, *apicacheStats) {
+	t.Helper()
+	stats := &apicacheStats{}
+	var mu sync.Mutex
+	cached := map[string][]byte{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Apicache-Bypass") == "true" {
+			stats.mu.Lock()
+			stats.bypass++
+			stats.mu.Unlock()
+			handler(w, r)
+			return
+		}
+		key := r.URL.Path
+		mu.Lock()
+		body, ok := cached[key]
+		mu.Unlock()
+		if ok {
+			stats.mu.Lock()
+			stats.cached++
+			stats.mu.Unlock()
+			_, _ = w.Write(body)
+			return
+		}
+		rec := httptest.NewRecorder()
+		handler(rec, r)
+		body = rec.Body.Bytes()
+		mu.Lock()
+		cached[key] = body
+		mu.Unlock()
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+	return &Client{BaseURL: server.URL, HTTP: server.Client()}, stats
+}
+
+func TestLoginClientBypassesTheUpstreamResponseCache(t *testing.T) {
+	keys := 0
+	c, stats := cachedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/login/qr/key":
+			keys++
+			fmt.Fprintf(w, `{"code":200,"data":{"unikey":"key-%d"}}`, keys)
+		case "/login/qr/create":
+			fmt.Fprint(w, `{"code":200,"data":{"qrimg":"data:image/png;base64,AA=="}}`)
+		case "/login/qr/check":
+			if r.Form.Get("key") == "bogus" {
+				fmt.Fprint(w, `{"code":800,"message":"expired"}`)
+				return
+			}
+			fmt.Fprint(w, `{"code":801,"message":"waiting"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	first, err := c.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Key == second.Key {
+		t.Fatal("refreshing reused a cached QR key instead of a fresh one")
+	}
+	waiting, err := c.Check(context.Background(), first.Key)
+	if err != nil || waiting.Code != 801 {
+		t.Fatalf("valid key = %+v, %v", waiting, err)
+	}
+	expired, err := c.Check(context.Background(), "bogus")
+	if err != nil || expired.Code != 800 {
+		t.Fatalf("bogus key must reach upstream = %+v, %v", expired, err)
+	}
+	stats.mu.Lock()
+	bypass, cached := stats.bypass, stats.cached
+	stats.mu.Unlock()
+	if cached != 0 {
+		t.Fatalf("shared client was served from the upstream cache %d times", cached)
+	}
+	if bypass != 6 {
+		t.Fatalf("bypass header reached upstream %d times, want 6", bypass)
 	}
 }

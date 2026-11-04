@@ -142,6 +142,69 @@ func (c *AppConfig) Validate() error {
 }
 func (c *AppConfig) Save() error { return c.SaveTo(GetConfigPath()) }
 
+// SaveWithoutNetease persists this configuration with the host playback
+// credential removed and scrubs the same field from the automatic backup, so
+// logging out does not leave a usable old cookie in launcher_config.json.bak.
+// Every other setting (chat, queue, room, ports, ...) is preserved.
+//
+// A malformed original is never overwritten: it is reported so the user can
+// restore a backup first, exactly like SaveTo.
+func (c *AppConfig) SaveWithoutNetease(path string) error {
+	next := *c
+	next.NeteaseCookie = ""
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("无法创建配置目录")
+	}
+	old, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if !json.Valid(old) {
+			return fmt.Errorf("原配置损坏，已保留原文件，请先恢复备份")
+		}
+		var previous AppConfig
+		if json.Unmarshal(old, &previous) != nil {
+			return fmt.Errorf("原配置无法识别，已保留原文件")
+		}
+		previous.NeteaseCookie = ""
+		data, marshalErr := json.MarshalIndent(&previous, "", "  ")
+		if marshalErr != nil {
+			return fmt.Errorf("无法备份配置，未保存修改")
+		}
+		if writeErr := os.WriteFile(path+".bak", data, 0600); writeErr != nil {
+			return fmt.Errorf("无法备份配置，未保存修改")
+		}
+	case !os.IsNotExist(err):
+		return fmt.Errorf("无法读取原配置，未保存修改")
+	}
+	// An older backup may still hold a previous cookie; scrub it as well.
+	if backup, readErr := os.ReadFile(path + ".bak"); readErr == nil && json.Valid(backup) {
+		var previous AppConfig
+		if json.Unmarshal(backup, &previous) == nil && previous.NeteaseCookie != "" {
+			previous.NeteaseCookie = ""
+			scrubbed, marshalErr := json.MarshalIndent(&previous, "", "  ")
+			if marshalErr == nil {
+				if writeErr := os.WriteFile(path+".bak", scrubbed, 0600); writeErr != nil {
+					return fmt.Errorf("无法清除备份中的登录凭证，请检查目录权限")
+				}
+			}
+		}
+	}
+	data, err := json.MarshalIndent(&next, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
+		return fmt.Errorf("无法写入临时配置")
+	}
+	if err = os.Rename(path+".tmp", path); err != nil {
+		return fmt.Errorf("无法替换配置文件")
+	}
+	return nil
+}
+
 // SaveTo preserves the last valid config; a malformed original is never overwritten.
 func (c *AppConfig) SaveTo(path string) error {
 	if err := c.Validate(); err != nil {

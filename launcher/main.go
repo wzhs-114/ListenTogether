@@ -2,6 +2,8 @@ package main
 
 import (
 	"embed"
+	"fmt"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -13,6 +15,34 @@ import (
 var assets embed.FS
 
 func main() {
+	if err := dispatch(os.Args[1:], os.Getenv); err != nil {
+		println("Error:", err.Error())
+	}
+}
+
+// Dispatch seams. Tests replace them to verify that the player-window mode
+// never constructs the launcher App (which would read private configuration
+// and could start services).
+var (
+	runLauncherWindowFunc = runLauncherWindow
+	runPlayerWindowFunc   = runPlayerWindow
+)
+
+// dispatch chooses the process role before NewApp is called. The player window
+// is a separate, capability-free process and therefore never touches the
+// single-instance lock or the service manager.
+func dispatch(args []string, getenv func(string) string) error {
+	mode, spec, err := parseLaunchMode(args, getenv)
+	if err != nil {
+		return err
+	}
+	if mode == launchModePlayerWindow {
+		return runPlayerWindowFunc(spec)
+	}
+	return runLauncherWindowFunc()
+}
+
+func runLauncherWindow() error {
 	// Create an instance of the app structure
 	app := NewApp()
 
@@ -42,8 +72,8 @@ func main() {
 			app,
 		},
 	})
-
 	if err != nil {
-		println("Error:", err.Error())
+		return fmt.Errorf("启动器窗口启动失败：%w", err)
 	}
+	return nil
 }

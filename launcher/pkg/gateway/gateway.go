@@ -30,7 +30,9 @@ import (
 )
 
 const (
-	bootstrapPath     = "/__mp/bootstrap"
+	// BootstrapPath is the one-time entry point. It is the only path the
+	// launcher ever hands to a browser or to the desktop player window.
+	BootstrapPath     = "/__mp/bootstrap"
 	defaultTicketTTL  = 2 * time.Minute
 	sessionTTL        = 12 * time.Hour
 	maxAccountBody    = 64 << 10
@@ -182,14 +184,45 @@ func (g *Gateway) Port() int { return g.port }
 // Origin is the exact browser origin this instance accepts.
 func (g *Gateway) Origin() string { return g.origin }
 
-// BootstrapURL is the one-time URL the launcher opens. It is never logged.
+// BootstrapURL is the current one-time URL. It is never logged.
 func (g *Gateway) BootstrapURL() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopped || g.ticket == "" {
 		return ""
 	}
-	return g.origin + bootstrapPath + "?t=" + g.ticket
+	return g.origin + BootstrapPath + "?t=" + g.ticket
+}
+
+// NewBootstrapURL rotates a fresh single-use browser ticket. Reopening the
+// page reuses the same gateway (and therefore the same origin and room
+// storage) without restarting it.
+func (g *Gateway) NewBootstrapURL() string { return g.newTicketURL(false) }
+
+// NewWindowBootstrapURL rotates a fresh single-use ticket for the desktop
+// player window. The extra marker makes the bootstrap answer with a
+// same-origin hop page instead of a redirect: the window starts on the Wails
+// shell origin, so a follow-up navigation initiated by the bootstrap page
+// itself is same-site and carries the Strict session cookie.
+func (g *Gateway) NewWindowBootstrapURL() string { return g.newTicketURL(true) }
+
+func (g *Gateway) newTicketURL(window bool) string {
+	ticket, err := randomToken()
+	if err != nil {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stopped {
+		return ""
+	}
+	g.ticket = ticket
+	g.expires = g.now().Add(g.ttl)
+	raw := g.origin + BootstrapPath + "?t=" + ticket
+	if window {
+		raw += "&window=1"
+	}
+	return raw
 }
 
 // Stop closes the listener, every accepted connection (including hijacked
@@ -250,7 +283,7 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "只允许在本机打开页面")
 		return
 	}
-	if r.URL.Path == bootstrapPath {
+	if r.URL.Path == BootstrapPath {
 		g.handleBootstrap(w, r)
 		return
 	}
@@ -336,7 +369,19 @@ func (g *Gateway) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	values := r.URL.Query()
-	if len(values) != 1 || values.Get("t") == "" {
+	window := values.Get("window") == "1"
+	switch {
+	case values.Get("t") == "":
+		writeJSONError(w, http.StatusForbidden, "本机页面链接无效")
+		return
+	case window:
+		// The window marker is optional and, when present, must be the only
+		// extra parameter. Anything else is rejected before the ticket is used.
+		if len(values) != 2 || len(values["t"]) != 1 || len(values["window"]) != 1 {
+			writeJSONError(w, http.StatusForbidden, "本机页面链接无效")
+			return
+		}
+	case len(values) != 1 || len(values["t"]) != 1:
 		writeJSONError(w, http.StatusForbidden, "本机页面链接无效")
 		return
 	}
@@ -374,10 +419,33 @@ func (g *Gateway) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   int(sessionTTL / time.Second),
 	})
+	if window {
+		// A window that started on the Wails shell origin cannot send the
+		// Strict session cookie on a redirect from that cross-site context.
+		// Navigate from this local page instead: the follow-up request is
+		// same-origin, so the cookie and Sec-Fetch-Site checks both pass.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, bootstrapHopHTML)
+		return
+	}
 	// The ticket disappears here: the redirect target contains no query.
 	w.Header().Set("Location", "/")
 	w.WriteHeader(http.StatusSeeOther)
 }
+
+// bootstrapHopHTML is served only for the desktop player window. It has no
+// content of its own: it immediately continues to the trusted UI at the same
+// origin, which is what makes the Strict session cookie valid there.
+const bootstrapHopHTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MusicParty 一起听</title>
+<style>html,body{height:100%;margin:0;background:#f9fafb;color:#6b7280;font-family:system-ui,"Microsoft YaHei",sans-serif}body{display:flex;align-items:center;justify-content:center}main{text-align:center}p{margin:0;font-size:14px;font-weight:700}</style>
+</head><body><main><p>正在进入房间…</p></main><script>location.replace("/")</script></body></html>`
 
 func (g *Gateway) handleAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

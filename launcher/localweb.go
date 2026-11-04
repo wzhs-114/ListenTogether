@@ -38,22 +38,45 @@ func (a *App) JoinRemoteRoom(invite string) error {
 	return a.openLocalWebLocked(target, "remote")
 }
 
-// openLocalWebLocked creates the private gateway and opens its one-time URL.
-// The caller must hold a.mu.
+// openLocalWebLocked makes sure the private gateway for this room is running
+// and displays it in the one player window. The caller must hold a.mu.
+//
+// Reopening the same room reuses the existing gateway (same loopback origin,
+// same personal store and same room localStorage) and only focuses or
+// re-navigates the window. A different room is the only reason to rebuild the
+// gateway, and even then the unique window is navigated instead of duplicated.
+func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
+	key := gateway.TargetKey(target)
+	if key == "" {
+		return fmt.Errorf("房间地址无效")
+	}
+	if a.gateway == nil || a.gatewayKey != key {
+		if err := a.startGatewayLocked(target, key); err != nil {
+			return err
+		}
+	}
+	a.gatewayMode = mode
+	// The display identity includes the gateway generation: rebuilding the
+	// gateway for the same room (for example after a port retry) must navigate
+	// the window again instead of only focusing a page whose listener is gone.
+	return a.presentLocalWebLocked(fmt.Sprintf("%s#%d", key, a.gatewayGen))
+}
+
+// startGatewayLocked creates the private gateway that serves the trusted JAR
+// UI and proxies exactly one room. The caller must hold a.mu.
 //
 // Each normalized room target owns a stable loopback port (persisted in
 // localweb_ports.json), so reopening the same room keeps its origin while a
 // different room gets its own origin and therefore cannot see the previous
 // room's localStorage (identity, password, admin state).
-func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
+func (a *App) startGatewayLocked(target *url.URL, key string) error {
 	assets, err := a.loadAssets(filepath.Join(a.getBinDir(), "server.jar"))
 	if err != nil {
 		return fmt.Errorf("本机网页组件不完整，请重新解压整合包")
 	}
 	var account gateway.Account
 	var store *personal.Store
-	var storeErr error
-	store, storeErr = personal.New(personal.Options{
+	store, storeErr := personal.New(personal.Options{
 		Path:    a.personalPath,
 		Inherit: a.getPlaybackCookie,
 		Client:  a.personalAPI,
@@ -71,11 +94,6 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 		}
 	}
 	book := a.portBookLocked()
-	key := gateway.TargetKey(target)
-	if key == "" {
-		closeStore()
-		return fmt.Errorf("房间地址无效")
-	}
 	options := gateway.Options{
 		Target:  target,
 		Assets:  assets,
@@ -120,13 +138,47 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 		}
 	}
 	a.gateway = instance
+	a.gatewayKey = key
+	a.gatewayGen++
 	a.personalAccount = store
-	a.gatewayMode = mode
-	if a.ctx != nil {
-		wails_runtime.BrowserOpenURL(a.ctx, instance.BootstrapURL())
-	}
-	a.logToTerminal("[SYSTEM] 已打开本机听歌页面")
 	return nil
+}
+
+// presentLocalWebLocked hands the room to the desktop player window. Only if
+// that window cannot be created at all does it fall back to the system
+// browser, so a missing WebView2 cannot leave the user with no page. The
+// caller must hold a.mu and a.gateway must be running.
+func (a *App) presentLocalWebLocked(key string) error {
+	if a.gateway == nil {
+		return fmt.Errorf("本机页面尚未就绪")
+	}
+	if a.newWindowHost != nil {
+		if a.windowHost == nil {
+			host, err := a.newWindowHost()
+			if err != nil {
+				a.logToTerminal("[ERROR] 无法创建独立播放窗口：" + err.Error())
+			} else {
+				a.windowHost = host
+			}
+		}
+		if a.windowHost != nil {
+			// The window mints a ticket only when it actually navigates.
+			if err := a.windowHost.Show(key, a.gateway.NewWindowBootstrapURL); err == nil {
+				a.logToTerminal("[SYSTEM] 已在独立播放窗口打开本机听歌页面")
+				return nil
+			} else {
+				a.logToTerminal("[ERROR] 独立播放窗口未能打开：" + err.Error())
+			}
+		}
+	}
+	if a.ctx != nil {
+		if raw := a.gateway.NewBootstrapURL(); raw != "" {
+			wails_runtime.BrowserOpenURL(a.ctx, raw)
+			a.logToTerminal("[SYSTEM] 已用系统浏览器打开本机听歌页面")
+			return nil
+		}
+	}
+	return fmt.Errorf("无法打开本机听歌页面")
 }
 
 // portBookLocked loads the room -> port mapping once. A corrupt file is never
@@ -164,6 +216,7 @@ func (a *App) stopGatewayLocked() {
 		_ = a.gateway.Stop()
 		a.gateway = nil
 	}
+	a.gatewayKey = ""
 	if a.personalAccount != nil {
 		a.personalAccount.Close()
 		a.personalAccount = nil
