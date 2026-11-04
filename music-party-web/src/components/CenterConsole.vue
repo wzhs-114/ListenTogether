@@ -631,9 +631,18 @@ onUnmounted(() => {
   mask-composite: intersect;
 }
 
-/* 仅沉浸：宽范围模糊封面纹理，向整幅画布右侧渗色，衔接柔亮底与远右加深 */
+/* 仅沉浸：宽范围模糊封面纹理，向整幅画布右侧渗色，衔接柔亮底与远右加深；
+   封面与纹理都贴 top/left 0，避免宽度受限时垂直居中在左上留下空隙 */
 .console-stage.is-immersive:not(.is-compact) .console-hero {
   z-index: 1;
+  top: 0;
+  left: 0;
+  transform: none;
+}
+.console-stage.is-immersive:not(.is-compact) .scene-fusion {
+  top: 0;
+  left: 0;
+  transform: none;
 }
 .scene-fusion {
   position: absolute;

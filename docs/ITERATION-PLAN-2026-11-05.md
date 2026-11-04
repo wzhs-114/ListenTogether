@@ -181,7 +181,7 @@
 - 非抢占后台截图／浏览器调试可在任务范围内直接做；实际抢用户鼠标或前台输入需先获批准。后台进程默认隐藏窗口。
 - 不读出或打印私人Cookie／密码，不把个人数据放入测试或源码。
 - 历史自动化：`scripts/qa-webui-room.cjs`、`qa-webui-browser.cjs`、`qa-webui-navigation.cjs`；私有 `.tools/qa/round5-ui.cjs`、`transition-review.cjs`、`ui-interaction-check.cjs`、`round3-gateway.cjs`、`verify-delivery.py`。私有脚本不保证跨电脑存在，先核对版本与选择器，不能直接把历史PASS当当前PASS。
-- 构建入口：`scripts/build-webui.ps1`（接续实施后默认webui.7）、`scripts/build-integrated.ps1`、`scripts/package-integrated.ps1`。Wails会重新生成绑定，检查生成差异。npm ci前关闭自己启动的Vite，避免Windows文件锁。
+- 构建入口：`scripts/build-webui.ps1`（接续实施后默认webui.8）、`scripts/build-integrated.ps1`、`scripts/package-integrated.ps1`。Wails会重新生成绑定，检查生成差异。npm ci前关闭自己启动的Vite，避免Windows文件锁。
 - 本地工具线索：`.tools/java-home.txt`、`.tools/compatible/go/bin/go.exe`、`.tools/bin/wails.exe`、`.tools/qa/node_modules/playwright-core`；实际存在性接手再查。
 - 建档时只做文档保存；其后已实际实施、构建与本机更新，最新状态以第10节和验证记录为准，不能沿用此处历史快照判断当前程序。
 
@@ -231,6 +231,8 @@ music-party-web/test/representativeColor.test.js
 > 请接手 G:\ai work\MusicParty-integrated。先读取本文件第10节与 docs/INTEGRATED-VALIDATION.md 最新 webui.7 记录，再检查 Git／运行包／worker 状态，保留现有改动。EXE真实扫码及基础功能已由用户确认正常，webui.7 已改善沉浸融合、歌曲信息区和透明窗口控件，并更新本机及干净朋友包，不要把建档时的失败描述当成当前状态重做。继续已确认的 DSH 实施／Codex 独立审查流程，按用户下一条实际反馈处理；窗口拖动／任务栏恢复、主观外观、网页个人真实扫码、会员音质及朋友异地双设备仍待使用确认。音质沿用房主共享音源，个人独立取流已取消。官方手机一起听精简客户端 OFF-01 仍是后续单独最小验证，暂不上传 GitHub。
 
 ## 10. 接续实施状态（2026-11-05；优先于上方历史快照）
+
+最新补充：webui.8已修复沉浸封面窄高比例顶部空隙和透明窗口栏仍铺色的问题；用户退出当前房间后已安全更新本机，私人文件哈希不变，旧版备份 `delivery/pre-webui8-update-20261105`。取色调查已实际展开官方3.1.42资源，确认优先CDN分区custom色，本轮冻结自制取色；下一步若用户要求按官方方式改色，应先读 `NETEASE-COLOR-INVESTIGATION-2026-11-05.md`，不要继续只按截图调灰度，也不能把已知客户端回退当成完整服务端／特效规则。下面保留此前实施过程。
 
 - 已恢复本机 DSH 桥接，创建本轮登录、视觉、窗口生命周期三个专属 worker；均已完成并停止写入，不影响其他聊天的 worker。
 - 已逐模块审查历史候选及本轮修复，本地提交 `b1ccc31`（扫码／退出／独立窗）、`15a0dfa`（沉浸双语／整图代表色），未上传 GitHub。提交沿用用户 Author 并附 Codex 共同署名。

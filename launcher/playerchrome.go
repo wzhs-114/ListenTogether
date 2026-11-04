@@ -230,10 +230,10 @@ const playerChromeScript = `(function () {
     return fallback;
   }
 
-  function isLightTriplet(triplet) {
+  function isLightTriplet(triplet, threshold) {
     var parts = triplet.split(' ').map(Number);
     var luminance = 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2];
-    return luminance > 150;
+    return luminance > (typeof threshold === 'number' ? threshold : 150);
   }
 
   function setVar(name, value) {
@@ -244,8 +244,8 @@ const playerChromeScript = `(function () {
     if (bar.style.color !== value) bar.style.color = value;
   }
 
-  function applyContrast(triplet) {
-    var lightBackground = isLightTriplet(triplet);
+  function applyContrast(triplet, threshold) {
+    var lightBackground = isLightTriplet(triplet, threshold);
     bar.classList.toggle('is-light', lightBackground);
     setVar('--mp-chrome-hover',
       lightBackground ? 'rgba(15, 17, 21, 0.10)' : 'rgba(255, 255, 255, 0.16)');
@@ -270,12 +270,14 @@ const playerChromeScript = `(function () {
     if (mode === 'immersive') {
       var left = readTriplet('--mp-scene-left', '15 17 21');
       var right = readTriplet('--mp-scene-right', '15 17 21');
-      var sceneForeground = readTriplet('--mp-scene-title', '255 255 255');
       setVar('--mp-chrome-left', left);
       setVar('--mp-chrome-right', right);
-      setVar('--mp-chrome-alpha', '0.46');
-      setColor('rgb(' + sceneForeground + ')');
-      applyContrast(sceneForeground);
+      /* 沉浸：原生 chrome 真正透明，不再铺 48px 独立色带；按钮只叠在画布上，
+         按控件区域（画布右端）的明暗选深/浅图标，保持 hover/focus 可读。 */
+      setVar('--mp-chrome-alpha', '0');
+      var lightControls = isLightTriplet(right, 128);
+      setColor(lightControls ? 'rgba(15, 17, 21, 0.78)' : 'rgba(255, 255, 255, 0.94)');
+      applyContrast(right, 128);
     } else if (mode === 'normal') {
       var surface = readTriplet('--mp-surface', '255 255 255');
       var title = readTriplet('--mp-title', '17 24 39');
