@@ -5,6 +5,7 @@ import org.springframework.http.ResponseEntity;
 import org.thornex.musicparty.config.AppProperties;
 import org.thornex.musicparty.dto.CoverImage;
 import org.thornex.musicparty.dto.LyricsResponse;
+import org.thornex.musicparty.service.CoverColorMetadata;
 import org.thornex.musicparty.service.CoverProxyService;
 import org.thornex.musicparty.service.api.IMusicApiService;
 import reactor.core.publisher.Mono;
@@ -64,6 +65,42 @@ class ApiControllerLyricsCoverTest {
         assertNotNull(response);
         assertEquals(200, response.getStatusCode().value());
         assertEquals("image/png", response.getHeaders().getContentType().toString());
+        assertArrayEquals(bytes, (byte[]) response.getBody());
+    }
+
+    @Test
+    void coverEndpointForwardsValidatedColorHeader() {
+        IMusicApiService service = mock(IMusicApiService.class);
+        CoverProxyService coverProxy = mock(CoverProxyService.class);
+        byte[] bytes = new byte[]{1, 2, 3};
+        String metadata = "V:0.3|M:32C8A0;32C8A0|T:FFFFFF;F8F8F8"
+                + "|B:102030;A0B0C0|L:112233;445566|R:778899;AABBCC";
+        when(coverProxy.fetchCover("netease", "1"))
+                .thenReturn(Mono.just(new CoverImage(bytes, "image/png", metadata)));
+
+        ResponseEntity<?> response = controller(service, coverProxy)
+                .getCover("netease", "1");
+
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(metadata,
+                response.getHeaders().getFirst(CoverColorMetadata.RESPONSE_HEADER));
+        assertArrayEquals(bytes, (byte[]) response.getBody());
+    }
+
+    @Test
+    void coverEndpointOmitsColorHeaderWhenMetadataIsAbsent() {
+        IMusicApiService service = mock(IMusicApiService.class);
+        CoverProxyService coverProxy = mock(CoverProxyService.class);
+        byte[] bytes = new byte[]{4, 5};
+        // 兼容既有两参数构造：没有颜色元数据。
+        when(coverProxy.fetchCover("bilibili", "2"))
+                .thenReturn(Mono.just(new CoverImage(bytes, "image/jpeg")));
+
+        ResponseEntity<?> response = controller(service, coverProxy)
+                .getCover("bilibili", "2");
+
+        assertEquals(200, response.getStatusCode().value());
+        assertNull(response.getHeaders().getFirst(CoverColorMetadata.RESPONSE_HEADER));
         assertArrayEquals(bytes, (byte[]) response.getBody());
     }
 

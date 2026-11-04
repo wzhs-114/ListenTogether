@@ -26,12 +26,19 @@ import {
     sceneToCssVars
 } from '../utils/scenePalette.js';
 import { loadCoverImage } from '../utils/coverLoader.js';
+import {
+    cloneOfficialColors,
+    createOfficialCoverColorsLoader,
+    isOfficialCoverColorsUrl
+} from '../utils/officialCoverColors.js';
 
 const MAX_CACHE_ENTRIES = 64;
 
 // 模块级缓存：跨组件实例/切歌复用；只缓存成功取色的场景（失败不缓存，允许重试）
 const sceneCache = createSceneCache(MAX_CACHE_ENTRIES);
 const inflight = new Map(); // url -> Promise<{ scene, src }>
+// 官方分区颜色：独立的 GET header 读取 + 解析 LRU，绝不参与/阻塞封面图片加载。
+const officialColorsLoader = createOfficialCoverColorsLoader({ limit: MAX_CACHE_ENTRIES });
 
 let samplingCanvas = null;
 let samplingContext = null;
@@ -89,6 +96,8 @@ async function loadScene(url) {
     }
     const img = await loadCoverImage(url);
     const scene = sampleSceneFromImage(img);
+    // sceneCache 只存纯图场景（不含官方 metadata）：同一 primary URL 可能被不同歌曲/
+    // 平台复用，官方色绝不能随 URL 缓存携带。
     sceneCache.set(url, scene);
     return { scene, src: url };
 }
@@ -164,14 +173,39 @@ export function useCoverPalette(primarySource, fallbackSource) {
 
         if (token !== requestToken) return;
         if (result) {
-            scene.value = result.scene;
+            // 官方色只按「当前曲目 proxyUrl」从 loader 取，并附到本次交付的 scene 副本；
+            // 不写回 sceneCache，避免同一 primary URL 被其他歌曲/平台复用时串色。
+            const fallbackUrl = normalizeSource(fallback);
+            const official = isOfficialCoverColorsUrl(fallbackUrl)
+                ? officialColorsLoader.get(fallbackUrl)
+                : null;
+            const deliveredScene = official
+                ? { ...result.scene, officialColors: cloneOfficialColors(official) }
+                : result.scene;
+            scene.value = deliveredScene;
             src.value = result.src;
-            palette.value = result.scene.right;
+            palette.value = deliveredScene.right;
             status.value = 'ok';
         } else {
             // 失败必须回退「当前曲目」的默认场景，不能保留上一首封面
             applyThemeScene('failed');
         }
+    }
+
+    /**
+     * 官方分区颜色：独立同源 GET 读 header，失败/超时/迟到都不影响当前封面。
+     * 仅当 token 与当前曲目、同源网易云代理都仍匹配时，才把只读副本补给当前 scene；
+     * 不向任何 sceneCache 写入官方 metadata。
+     */
+    function startOfficialColorsLookup(proxyUrl, token) {
+        if (!isOfficialCoverColorsUrl(proxyUrl)) return;
+        officialColorsLoader.request(proxyUrl).then((colors) => {
+            if (!colors || token !== requestToken) return;
+            if (normalizeSource(fallbackSource.value) !== proxyUrl) return;
+            if (status.value !== 'ok' || !scene.value) return;
+            if (scene.value.officialColors) return;
+            scene.value = { ...scene.value, officialColors: cloneOfficialColors(colors) };
+        });
     }
 
     watch([primarySource, fallbackSource], ([primary, fallback]) => {
@@ -183,6 +217,7 @@ export function useCoverPalette(primarySource, fallbackSource) {
         }
         // 保留旧 scene/src，等新图 decode + 取色完成后再交付（切歌期间显示旧封面）
         status.value = 'loading';
+        startOfficialColorsLookup(normalizeSource(fallback), token);
         resolveSources(primary, fallback, token);
     }, { immediate: true });
 

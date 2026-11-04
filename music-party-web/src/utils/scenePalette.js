@@ -35,6 +35,8 @@
 //
 // 颜色统一用 { r, g, b }（0~255 整数）表示；对外 CSS 变量为 "r g b" 三元组。
 
+import { cloneOfficialColors } from './officialCoverColors.js';
+
 /** 浏览器侧推荐的缩略采样边长（64×64 = 4096 像素）。 */
 export const SCENE_SAMPLE_GRID = 64;
 
@@ -843,6 +845,9 @@ export function cloneScene(scene) {
             : {}),
         ...(scene.representative
             ? { representative: { ...scene.representative, color: cloneColor(scene.representative.color) } }
+            : {}),
+        ...(scene.officialColors
+            ? { officialColors: cloneOfficialColors(scene.officialColors) }
             : {}),
         contrast: scene.contrast ? { ...scene.contrast } : scene.contrast
     };

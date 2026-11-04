@@ -228,9 +228,11 @@ music-party-web/test/representativeColor.test.js
 
 ## 9. 新对话可直接使用的接续语
 
-> 请接手 G:\ai work\MusicParty-integrated。先读取本文件第10节与 docs/INTEGRATED-VALIDATION.md 最新 webui.7 记录，再检查 Git／运行包／worker 状态，保留现有改动。EXE真实扫码及基础功能已由用户确认正常，webui.7 已改善沉浸融合、歌曲信息区和透明窗口控件，并更新本机及干净朋友包，不要把建档时的失败描述当成当前状态重做。继续已确认的 DSH 实施／Codex 独立审查流程，按用户下一条实际反馈处理；窗口拖动／任务栏恢复、主观外观、网页个人真实扫码、会员音质及朋友异地双设备仍待使用确认。音质沿用房主共享音源，个人独立取流已取消。官方手机一起听精简客户端 OFF-01 仍是后续单独最小验证，暂不上传 GitHub。
+> 请接手 G:\ai work\MusicParty-integrated。先读第10节、docs/INTEGRATED-VALIDATION.md 的webui.9和取色调查的编译引擎运行章节，再检查Git／运行包／worker，保留现有改动。本机已更新webui.9：顶部贴角、连续融合、CDN完整分区色及明确标注的近白彩色回退；Find Me参考背景像素对齐，Observing仍偏黄，不能称全量复刻。基础功能与EXE扫码已由用户确认，不重做历史失败排查。DSH数据层完成，渲染阶段因连续400失败由Codex显式收尾；视觉worker failed且仍留1条未触发旧队列，勿重启覆盖成品。继续按用户实际反馈处理主观外观及原生／真实双人开放验收；音质沿用房主共享音源，OFF-01另作最小验证，GitHub暂缓。
 
 ## 10. 接续实施状态（2026-11-05；优先于上方历史快照）
+
+**最新为webui.9**：已读WASM并隔离运行SDK35取得真实GPU参数，接入完整CDN分区色；桌面沉浸改为单遮罩/统一暗化，Find Me参考背景像素对齐。Observing近白边缘使用明确标注的本项目custom彩色回退，仍比截图偏黄，不能说已复刻全部网易云规则。网页95/95、Java160/160、Go test/vet、31/31交互、六组截图、生产JAR真实CDN与Go网关metadata检查通过；已备份安全更新本机，5份私人文件哈希不变。详见 `INTEGRATED-VALIDATION.md` 的webui.9及取色调查新增引擎章节。没有新原生/真实双人或手机验收，GitHub未上传。DSH视觉worker在完成数据层后连续两次400失败，尚留1条未触发队列；Codex已显式接手并完成渲染整合，勿重启旧stage2任务覆盖成品。下述webui.8/7内容为历史。
 
 最新补充：webui.8已修复沉浸封面窄高比例顶部空隙和透明窗口栏仍铺色的问题；用户退出当前房间后已安全更新本机，私人文件哈希不变，旧版备份 `delivery/pre-webui8-update-20261105`。取色调查已实际展开官方3.1.42资源，确认优先CDN分区custom色，本轮冻结自制取色；下一步若用户要求按官方方式改色，应先读 `NETEASE-COLOR-INVESTIGATION-2026-11-05.md`，不要继续只按截图调灰度，也不能把已知客户端回退当成完整服务端／特效规则。下面保留此前实施过程。
 

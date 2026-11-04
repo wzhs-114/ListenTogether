@@ -17,8 +17,10 @@ import org.thornex.musicparty.exception.CoverProxyException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.net.URI;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -168,6 +170,95 @@ class CoverProxyServiceTest {
         return service(client);
     }
 
+    private CoverProxyService serviceWithKnownCover(String platform, String coverUrl, WebClient client) {
+        when(player.getCurrentMusicSnapshot()).thenReturn(new PlayableMusic(
+                "m1", "Song", List.of("Artist"), 180_000, platform,
+                "https://x/1.mp3", coverUrl, false));
+        return service(client);
+    }
+
+    /** 返回图片并在可选时附带 CDN 颜色头，同时记录实际请求 URL。 */
+    private WebClient metaClient(byte[] body, String colorHeader, AtomicReference<URI> seen) {
+        return WebClient.builder()
+                .exchangeFunction(request -> {
+                    if (seen != null) seen.set(request.url());
+                    ClientResponse.Builder builder = ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, "image/png");
+                    if (colorHeader != null) {
+                        builder.header(CoverColorMetadata.CDN_HEADER, colorHeader);
+                    }
+                    return Mono.just(builder
+                            .body(Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(body)))
+                            .build());
+                })
+                .build();
+    }
+
+    private static final String RAW_COLORS =
+            "v:0.3|m:32c8a0;32c8a0|t:ffffff;f8f8f8|b:102030;a0b0c0|l:112233;445566|r:778899;aabbcc";
+    private static final String NORMALIZED_COLORS =
+            "V:0.3|M:32C8A0;32C8A0|T:FFFFFF;F8F8F8|B:102030;A0B0C0|L:112233;445566|R:778899;AABBCC";
+
+    @Test
+    void neteaseCoverRequestsMetaAndReturnsValidatedColors() {
+        byte[] png = new byte[]{1, 2, 3, 4};
+        AtomicReference<URI> seen = new AtomicReference<>();
+        CoverProxyService service = serviceWithKnownCover(metaClient(png, RAW_COLORS, seen));
+
+        CoverImage image = service.fetchCover("netease", "m1").block();
+
+        assertNotNull(image);
+        assertArrayEquals(png, image.bytes());
+        assertEquals("image/png", image.contentType());
+        assertEquals(NORMALIZED_COLORS, image.colorMetadata());
+        assertNotNull(seen.get());
+        assertEquals("xnos=1&imageView", seen.get().getRawQuery(), "网易云封面需进入提供 metadata 的处理路由");
+    }
+
+    @Test
+    void missingOrMalformedColorHeaderKeepsTheImage() {
+        byte[] png = new byte[]{9};
+        for (String header : new String[]{null, "not-a-color-header", "V:0.3|M:32C8A0;32C8A0"}) {
+            CoverProxyService service = serviceWithKnownCover(
+                    metaClient(png, header, new AtomicReference<>()));
+            CoverImage image = service.fetchCover("netease", "m1").block();
+
+            assertNotNull(image, "颜色头异常不得影响图片: " + header);
+            assertArrayEquals(png, image.bytes());
+            assertNull(image.colorMetadata(), "坏头必须省略: " + header);
+        }
+    }
+
+    @Test
+    void bilibiliCoverDoesNotRequestOrForwardColors() {
+        byte[] jpg = new byte[]{7};
+        AtomicReference<URI> seen = new AtomicReference<>();
+        CoverProxyService service = serviceWithKnownCover("bilibili",
+                "https://i0.hdslb.com/bfs/archive/cover.jpg",
+                metaClient(jpg, RAW_COLORS, seen));
+
+        CoverImage image = service.fetchCover("bilibili", "m1").block();
+
+        assertNotNull(image);
+        assertEquals("https://i0.hdslb.com/bfs/archive/cover.jpg", seen.get().toString());
+        assertNull(image.colorMetadata(), "B 站封面不得透传网易云颜色头");
+    }
+
+    @Test
+    void existingXnosParameterIsReplacedWithoutDuplication() {
+        AtomicReference<URI> seen = new AtomicReference<>();
+        CoverProxyService service = serviceWithKnownCover("netease",
+                "https://p1.music.126.net/cover.png?xnos=0&size=512",
+                metaClient(new byte[]{1}, RAW_COLORS, seen));
+
+        CoverImage image = service.fetchCover("netease", "m1").block();
+
+        assertNotNull(image);
+        String query = seen.get().getRawQuery();
+        assertEquals("size=512&xnos=1&imageView", query);
+        assertEquals(1, query.split("xnos=").length - 1, "xnos 只能出现一次");
+    }
+
     @Test
     void validImageIsProxied() {
         byte[] png = new byte[]{1, 2, 3, 4};
@@ -204,6 +295,12 @@ class CoverProxyServiceTest {
                 () -> service.fetchCover("netease", "m1").block());
 
         assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
+    }
+
+    @Test
+    void existingImageProcessingOptionsArePreserved() {
+        assertEquals("https://p1.music.126.net/a.jpg?imageView&thumbnail=1200y1200&quality=95&xnos=1",
+                CoverProxyService.withXnosMeta("https://p1.music.126.net/a.jpg?imageView&thumbnail=1200y1200&quality=95&xnos=0"));
     }
 
     @Test

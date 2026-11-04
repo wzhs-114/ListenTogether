@@ -13,6 +13,7 @@ import org.thornex.musicparty.dto.Playlist;
 import org.thornex.musicparty.dto.UserSearchResult;
 import org.thornex.musicparty.exception.ApiRequestException;
 import org.thornex.musicparty.exception.CoverProxyException;
+import org.thornex.musicparty.service.CoverColorMetadata;
 import org.thornex.musicparty.service.CoverProxyService;
 import org.thornex.musicparty.service.api.IMusicApiService;
 import reactor.core.publisher.Mono;
@@ -113,10 +114,14 @@ public class ApiController {
             if (image == null) {
                 return coverError(HttpStatus.BAD_GATEWAY, "封面获取失败");
             }
-            return ResponseEntity.ok()
+            ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType(image.contentType()))
-                    .cacheControl(CacheControl.maxAge(Duration.ofHours(6)).cachePublic())
-                    .body(image.bytes());
+                    .cacheControl(CacheControl.maxAge(Duration.ofHours(6)).cachePublic());
+            // 只透传服务层已严格校验并规范化的颜色串；缺失时省略该头，图片照常返回。
+            if (image.colorMetadata() != null && !image.colorMetadata().isEmpty()) {
+                response.header(CoverColorMetadata.RESPONSE_HEADER, image.colorMetadata());
+            }
+            return response.body(image.bytes());
         } catch (CoverProxyException ex) {
             return coverError(ex.getStatus(), ex.getMessage());
         } catch (IllegalStateException ex) {

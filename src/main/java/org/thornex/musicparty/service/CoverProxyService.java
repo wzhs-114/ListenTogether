@@ -50,6 +50,13 @@ public class CoverProxyService {
     private static final Set<String> TRUSTED_IMAGE_HOST_SUFFIXES = Set.of(
             "music.126.net", "music.163.com", "hdslb.com", "biliimg.com");
 
+    /**
+     * 只有来自这些网易云图片域名的请求才追加 {@code xnos=1} 以取得分区颜色
+     * meta；B 站或其他来源一律不伪造该参数。
+     */
+    private static final Set<String> NETEASE_IMAGE_HOST_SUFFIXES = Set.of(
+            "music.126.net", "music.163.com");
+
     /** 只放行位图格式；显式排除 SVG（可携带脚本）。 */
     private static final Set<String> ALLOWED_IMAGE_SUBTYPES = Set.of("png", "jpeg", "jpg", "webp", "gif");
 
@@ -78,7 +85,19 @@ public class CoverProxyService {
             log.warn("Rejected cover url for {}:{} - {}", platform, musicId, e.getMessage());
             return Mono.error(new CoverProxyException(HttpStatus.BAD_GATEWAY, "封面来源不可信，已拒绝代理"));
         }
-        return fetchImage(safeUrl);
+        boolean wantsColors = "netease".equalsIgnoreCase(platform) && isNeteaseImageHost(safeUrl);
+        String fetchUrl = safeUrl;
+        if (wantsColors) {
+            String enriched = withXnosMeta(safeUrl);
+            if (enriched != null) {
+                fetchUrl = enriched;
+            } else {
+                // 参数构造失败时退回原图，仍然返回图片，只是没有分区颜色。
+                wantsColors = false;
+                log.warn("Cover meta parameter could not be built for {}:{}", platform, musicId);
+            }
+        }
+        return fetchImage(fetchUrl, wantsColors);
     }
 
     /**
@@ -159,7 +178,75 @@ public class CoverProxyService {
         return host.matches("\\d{1,3}(\\.\\d{1,3}){3}");
     }
 
-    private Mono<CoverImage> fetchImage(String url) {
+    /** 是否是网易云可信图片域名（用于决定是否请求分区颜色 meta）。 */
+    static boolean isNeteaseImageHost(String url) {
+        try {
+            String host = new URI(url).getHost();
+            if (!StringUtils.hasText(host)) {
+                return false;
+            }
+            String normalizedHost = host.toLowerCase(Locale.ROOT);
+            return NETEASE_IMAGE_HOST_SUFFIXES.stream()
+                    .anyMatch(suffix -> normalizedHost.equals(suffix)
+                            || normalizedHost.endsWith("." + suffix));
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 为网易云封面 URL 追加或替换 {@code xnos=1}，保留原有其他查询参数与顺序；
+     * 不改变 scheme/host/path，也不把参数解释成任意目标。
+     */
+    static String withXnosMeta(String url) {
+        if (!StringUtils.hasText(url)) {
+            return null;
+        }
+        String base = url;
+        String fragment = "";
+        int hash = base.indexOf('#');
+        if (hash >= 0) {
+            fragment = base.substring(hash);
+            base = base.substring(0, hash);
+        }
+        int queryStart = base.indexOf('?');
+        String path = queryStart >= 0 ? base.substring(0, queryStart) : base;
+        String query = queryStart >= 0 ? base.substring(queryStart + 1) : "";
+
+        StringBuilder kept = new StringBuilder();
+        boolean hasImageView = false;
+        if (!query.isEmpty()) {
+            for (String pair : query.split("&")) {
+                if (pair.isEmpty()) {
+                    continue;
+                }
+                int eq = pair.indexOf('=');
+                String name = eq >= 0 ? pair.substring(0, eq) : pair;
+                if ("imageView".equals(name)) {
+                    hasImageView = true;
+                }
+                if ("xnos".equalsIgnoreCase(name)) {
+                    continue;
+                }
+                if (kept.length() > 0) {
+                    kept.append('&');
+                }
+                kept.append(pair);
+            }
+        }
+        if (kept.length() > 0) {
+            kept.append('&');
+        }
+        kept.append("xnos=1");
+        // Some original-image CDN responses omit metadata even with xnos=1.
+        // Enter its image-processing route without replacing existing size/quality.
+        if (!hasImageView) {
+            kept.append("&imageView");
+        }
+        return path + '?' + kept + fragment;
+    }
+
+    private Mono<CoverImage> fetchImage(String url, boolean wantsColors) {
         return webClient.get()
                 .uri(URI.create(url))
                 .accept(MediaType.IMAGE_PNG, MediaType.IMAGE_JPEG, MediaType.IMAGE_GIF, MediaType.ALL)
@@ -180,13 +267,23 @@ public class CoverProxyService {
                         return Mono.error(new CoverProxyException(HttpStatus.BAD_GATEWAY, "封面图片格式不受支持"));
                     }
 
+                    String rawMetadata = null;
+                    if (wantsColors) {
+                        var values = response.headers().header(CoverColorMetadata.CDN_HEADER);
+                        // 多个同名头视为不可信，宁可省略也不合并。
+                        if (values.size() == 1) {
+                            rawMetadata = values.get(0);
+                        }
+                    }
+                    final String metadata = CoverColorMetadata.normalize(rawMetadata);
+
                     return DataBufferUtils.join(response.bodyToFlux(DataBuffer.class), MAX_IMAGE_BYTES)
                             .switchIfEmpty(Mono.error(new CoverProxyException(HttpStatus.BAD_GATEWAY, "封面内容为空")))
                             .map(buffer -> {
                                 try {
                                     byte[] bytes = new byte[buffer.readableByteCount()];
                                     buffer.read(bytes);
-                                    return new CoverImage(bytes, "image/" + subtype);
+                                    return new CoverImage(bytes, "image/" + subtype, metadata);
                                 } finally {
                                     DataBufferUtils.release(buffer);
                                 }

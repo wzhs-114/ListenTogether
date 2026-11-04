@@ -6,20 +6,6 @@
       :style="consoleStyle"
   >
     <div class="console-content relative h-full w-full">
-      <!-- 沉浸装饰：同源封面模糊层，只向右侧取色底渗纹理，位于前景与文字之后 -->
-      <div v-if="isImmersive && !isCompact" class="scene-fusion" aria-hidden="true">
-        <img
-            v-for="(layer, index) in layers"
-            :key="`fusion-${layer.id}`"
-            :src="layer.src"
-            alt=""
-            draggable="false"
-            class="scene-fusion-layer"
-            :class="{ 'is-active': layer.active }"
-            :style="{ zIndex: index }"
-        />
-      </div>
-
       <!-- ===== 桌面/沉浸：完整 contain 方形封面贴左，右缘单层羽化融入取色底 ===== -->
       <div class="console-hero">
         <div class="relative h-full w-full select-none overflow-hidden">
@@ -63,6 +49,9 @@
 
         </div>
       </div>
+
+      <div v-if="isImmersive && !isCompact && layers.length"
+           class="scene-cover-shade" aria-hidden="true" />
 
       <!-- ===== 右侧：标题 + 聚焦歌词 ===== -->
       <div class="console-right">
@@ -147,8 +136,8 @@
     </div>
   </div>
 
-    <!-- 封面场景向下延展 64px，仅作沉浸底栏真实磨砂的取景层；不改变封面比例与歌词高度 -->
-    <div v-if="isImmersive" class="scene-extension" aria-hidden="true">
+    <!-- 窄布局保留镜像取景；桌面封面本身已延伸至底栏下方 -->
+    <div v-if="isImmersive && isCompact" class="scene-extension" aria-hidden="true">
       <img
           v-for="(layer, index) in layers"
           :key="`ext-${layer.id}`"
@@ -171,6 +160,7 @@ import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
 import { getCoverProxyUrl } from '../utils/cover';
 import { createImmersiveScene, contrastRatio, mixRgb } from '../utils/scenePalette';
+import { composeCoverScene, coverBlendMask, coverShadeGradient } from '../utils/coverComposition';
 import { useCoverPalette } from '../composables/useCoverPalette';
 import { useSceneTransition } from '../composables/useSceneTransition';
 import { ImageOff, Loader2, Pause, Play } from 'lucide-vue-next';
@@ -206,10 +196,14 @@ const coverSize = computed(() => {
   }
   // 桌面优先「贴左大封面铺满半边」：铺满实际可用高度，最多占容器宽 65%；
   // 不设 980 等硬上限，宽矮窗口仍由 object-contain 完整显示、不裁切。
-  return Math.round(Math.min(availableHeight.value, stageWidth.value * 0.65));
+  return Math.round(Math.min(isImmersive.value ? stageHeight.value : availableHeight.value, stageWidth.value * 0.65));
 });
-// 歌词起点取封面实际右边界约 95%：单层 mask 在末端约 28% 宽渐隐，文字落在近透明区
-const textLeft = computed(() => Math.round(coverSize.value * 0.95));
+// 保持原歌词对齐轴；桌面沉浸封面新增底栏覆盖区时不推动文字列。
+const textLeft = computed(() => Math.round(
+  (isImmersive.value && !isCompact.value
+    ? Math.min(availableHeight.value, stageWidth.value * 0.65)
+    : coverSize.value) * 0.95
+));
 const coverFade = computed(() => Math.max(32, Math.round(coverSize.value * 0.28)));
 const lyricsHeight = computed(() => {
   const available = availableHeight.value;
@@ -236,6 +230,9 @@ const consoleStyle = computed(() => ({
   '--lyrics-center': `${IMMERSIVE_LYRICS_CENTER * 100}%`,
   '--meta-top': `${immersiveMetaTop.value}px`,
   '--bar-reserve': `${barReserve.value}px`,
+  '--cover-blend-mask': coverBlendMask(),
+  '--cover-shade': coverShadeGradient(coverSize.value, stageWidth.value),
+  '--cover-brightness': String(1 - (scene.value?.coverComposition?.dim ?? 0.1)),
   '--mp-browse-ink': browseInk.value
     ? `${browseInk.value.r} ${browseInk.value.g} ${browseInk.value.b}`
     : '242 245 244'
@@ -250,7 +247,8 @@ const coverUrl = computed(() => player.nowPlaying?.music?.coverUrl || '');
 const proxyCoverUrl = computed(() => getCoverProxyUrl(player.nowPlaying?.music));
 const { scene: coverScene, src, status } = useCoverPalette(coverUrl, proxyCoverUrl);
 // 普通模式保持原 baseScene；仅沉浸派生融合场景，切模式仍走 useSceneTransition 的 700ms 变量过渡
-const scene = computed(() => isImmersive.value ? createImmersiveScene(coverScene.value) : coverScene.value);
+const scene = computed(() => !isImmersive.value ? coverScene.value
+  : isCompact.value ? createImmersiveScene(coverScene.value) : composeCoverScene(coverScene.value));
 const { layers, reducedMotion, hasSettledLayer } = useSceneTransition({ scene, src, status });
 
 // 手动浏览阅读色：亮柔背景用深灰墨色、暗背景用浅色；按画布左右两端（最差端）的
@@ -603,82 +601,33 @@ onUnmounted(() => {
   mask-composite: intersect;
 }
 
-/* 仅沉浸：封面右缘用长距离连续渐隐融入灰青/灰绿底（多档位，避免折线/硬边） */
+/* Cover and regional color share one mask and one shade, without a second texture. */
+.console-stage.is-immersive:not(.is-compact) {
+  background-color: rgb(var(--mp-scene-left, var(--mp-bg)));
+  background-image: none;
+}
 .console-stage.is-immersive:not(.is-compact) .scene-stack {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 0%,
-    #000 44%,
-    rgb(0 0 0 / 0.94) 55%,
-    rgb(0 0 0 / 0.78) 66%,
-    rgb(0 0 0 / 0.55) 77%,
-    rgb(0 0 0 / 0.3) 87%,
-    rgb(0 0 0 / 0.1) 95%,
-    transparent 100%
-  );
-  -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(
-    to right,
-    #000 0%,
-    #000 44%,
-    rgb(0 0 0 / 0.94) 55%,
-    rgb(0 0 0 / 0.78) 66%,
-    rgb(0 0 0 / 0.55) 77%,
-    rgb(0 0 0 / 0.3) 87%,
-    rgb(0 0 0 / 0.1) 95%,
-    transparent 100%
-  );
-  mask-composite: intersect;
+  -webkit-mask-image: var(--cover-blend-mask);
+  mask-image: var(--cover-blend-mask);
+  -webkit-mask-composite: source-over;
+  mask-composite: add;
 }
-
-/* 仅沉浸：宽范围模糊封面纹理，向整幅画布右侧渗色，衔接柔亮底与远右加深；
-   封面与纹理都贴 top/left 0，避免宽度受限时垂直居中在左上留下空隙 */
 .console-stage.is-immersive:not(.is-compact) .console-hero {
-  z-index: 1;
-  top: 0;
-  left: 0;
-  transform: none;
-}
-.console-stage.is-immersive:not(.is-compact) .scene-fusion {
-  top: 0;
-  left: 0;
-  transform: none;
-}
-.scene-fusion {
-  position: absolute;
-  left: 0;
-  top: calc((100% - var(--bar-reserve, 0px)) / 2);
-  transform: translateY(-50%);
-  width: min(calc(var(--cover-size, 608px) * 2.25), 100%);
-  height: var(--cover-size, 608px);
-  overflow: hidden;
-  pointer-events: none;
   z-index: 0;
-  -webkit-mask-image:
-    linear-gradient(to right, #000 0%, #000 30%, rgb(0 0 0 / 0.55) 56%, rgb(0 0 0 / 0.22) 78%, transparent 96%),
-    linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(to right, #000 0%, #000 30%, rgb(0 0 0 / 0.55) 56%, rgb(0 0 0 / 0.22) 78%, transparent 96%),
-    linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
-  mask-composite: intersect;
-}
-.scene-fusion-layer {
-  position: absolute;
-  left: 0;
   top: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 28% center;
-  opacity: 0;
-  transform: scale(1.03);
-  transform-origin: center;
-  filter: blur(56px) saturate(0.92);
-  transition: opacity 700ms ease;
+  left: 0;
+  transform: none;
 }
-.scene-fusion-layer.is-active {
-  opacity: 0.22;
+.scene-cover-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image: var(--cover-shade);
+}
+.console-stage.is-immersive:not(.is-compact) .scene-layer {
+  filter: brightness(var(--cover-brightness, 0.9));
+  transition: opacity 700ms ease, filter 700ms ease;
 }
 
 .scene-layer {
@@ -914,9 +863,6 @@ onUnmounted(() => {
     transition: none !important;
   }
   .scene-extension-layer {
-    transition: none !important;
-  }
-  .scene-fusion-layer {
     transition: none !important;
   }
 }
