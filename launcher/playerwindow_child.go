@@ -43,8 +43,13 @@ func runPlayerWindow(spec playerWindowSpec) error {
 }
 
 // buildPlayerWindowOptions is separate from execution so the window contract
-// (maximised, resizable native frame, dedicated WebView2 profile, no bound Go
-// methods, no single-instance lock) can be verified without opening a window.
+// (frameless, maximised, resizable native frame, dedicated WebView2 profile,
+// no bound Go methods, no single-instance lock) can be verified without
+// opening a window.
+//
+// Frameless hides the black Windows caption. Wails keeps WS_OVERLAPPEDWINDOW
+// plus the work-area client rect when maximised, so the taskbar stays visible
+// and the window remains resizable; the in-page chrome replaces min/max/close.
 func buildPlayerWindowOptions(dataPath string) *options.App {
 	return &options.App{
 		Title:            "MusicParty 一起听 · 播放窗口",
@@ -53,7 +58,13 @@ func buildPlayerWindowOptions(dataPath string) *options.App {
 		MinWidth:         900,
 		MinHeight:        560,
 		WindowStartState: options.Maximised,
+		Frameless:        true,
 		BackgroundColour: &options.RGBA{R: 249, G: 250, B: 251, A: 1},
+		// Wails injects its JS runtime only into AssetServer pages; the room
+		// page is served by the loopback gateway, so the injected chrome falls
+		// back to Wails' own fixed window messages. Only that loopback origin is
+		// allowed, and this window still has no Go bindings.
+		BindingsAllowedOrigins: playerChromeAllowedOrigin,
 		AssetServer: &assetserver.Options{
 			Handler: http.HandlerFunc(servePlayerShell),
 		},
@@ -131,27 +142,43 @@ type playerWindowApp struct {
 
 func (p *playerWindowApp) onDomReady(ctx context.Context) {
 	p.mu.Lock()
-	if p.stopped || p.started {
-		// Repeated DOM-ready/navigation callbacks must not start a second
-		// consumer loop or replace the live cancel function.
+	if p.stopped {
 		p.mu.Unlock()
 		return
 	}
 	if p.newRuntime == nil {
 		p.newRuntime = newWailsPlayerWindowRuntime
 	}
-	p.runtime = p.newRuntime(ctx)
-	loopCtx, cancel := context.WithCancel(context.Background())
-	p.cancel = cancel
-	p.started = true
-	done := make(chan struct{})
-	p.loopDone = done
+	runtime := p.runtime
+	if runtime == nil {
+		runtime = p.newRuntime(ctx)
+		p.runtime = runtime
+	}
+	startLoop := !p.started
+	var loopCtx context.Context
+	var cancel context.CancelFunc
+	var done chan struct{}
+	if startLoop {
+		// Repeated DOM-ready/navigation callbacks must not start a second
+		// consumer loop or replace the live cancel function.
+		loopCtx, cancel = context.WithCancel(context.Background())
+		p.cancel = cancel
+		p.started = true
+		done = make(chan struct{})
+		p.loopDone = done
+	}
 	p.mu.Unlock()
 
-	go func() {
-		defer close(done)
-		p.loop(loopCtx)
-	}()
+	// Every navigation produces a fresh document, so the chrome is installed
+	// once per document. The script itself is idempotent within a document.
+	runtime.ExecJS(playerChromeScript)
+
+	if startLoop {
+		go func() {
+			defer close(done)
+			p.loop(loopCtx)
+		}()
+	}
 }
 
 // stop ends the control loop and waits for it to return, so shutdown never

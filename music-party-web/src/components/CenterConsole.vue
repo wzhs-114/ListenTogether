@@ -2,7 +2,7 @@
   <div
       ref="consoleRef"
       class="console-stage relative h-full w-full overflow-hidden"
-      :class="{ 'is-immersive': isImmersive, 'is-compact': isCompact }"
+      :class="{ 'is-immersive': isImmersive, 'is-compact': isCompact, 'is-browsing': isImmersive && !isFollowing }"
       :style="consoleStyle"
   >
     <div class="console-content relative h-full w-full">
@@ -68,7 +68,7 @@
       <div class="console-right">
         <div class="console-right-inner">
           <div ref="metaRef" class="console-meta">
-          <div class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-muted/80">
+          <div class="console-meta-flags mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-muted/80">
             <span v-if="requesterLabel" class="truncate">{{ requesterLabel }}</span>
             <span v-if="requesterLabel" class="text-muted/40">·</span>
             <span class="flex items-center gap-1">
@@ -79,11 +79,15 @@
           </div>
 
           <!-- 当前曲目：长标题自然换行，不挤垮歌词区 -->
-          <div class="mb-3 px-1">
-            <h2 class="line-clamp-2 break-words text-[20px] font-semibold leading-tight text-title md:text-[26px]">
+          <div class="console-meta-track mb-3 px-1">
+            <h2 class="console-track-title line-clamp-2 break-words text-[20px] font-semibold leading-tight text-title md:text-[26px]">
               {{ trackTitle }}
             </h2>
-            <p class="mt-1 truncate text-[12px] text-muted md:text-[13px]">{{ trackArtists }}</p>
+            <p class="console-meta-artists mt-1 truncate text-[12px] text-muted md:text-[13px]">{{ trackArtists }}</p>
+            <p
+                v-if="isImmersive && immersiveMetaLine"
+                class="console-meta-line"
+            >{{ immersiveMetaLine }}</p>
           </div>
           </div>
 
@@ -166,7 +170,7 @@ import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
 import { getCoverProxyUrl } from '../utils/cover';
-import { createImmersiveScene } from '../utils/scenePalette';
+import { createImmersiveScene, contrastRatio, mixRgb } from '../utils/scenePalette';
 import { useCoverPalette } from '../composables/useCoverPalette';
 import { useSceneTransition } from '../composables/useSceneTransition';
 import { ImageOff, Loader2, Pause, Play } from 'lucide-vue-next';
@@ -187,9 +191,12 @@ const barReserve = computed(() => (isImmersive.value ? 64 : 0));
 const availableHeight = computed(() => Math.max(240, stageHeight.value - barReserve.value));
 
 // 沉浸布局：metadata（右上标题）真实高度 + 当前行垂直位置 + 歌词窗口占比
-const IMMERSIVE_META_TOP = 0.125;      // 与 .console-meta 的 top: 12.5% 保持一致
 const IMMERSIVE_LYRICS_CENTER = 0.60; // 当前行落在可用高约 60%（要求 58~62%）
 const IMMERSIVE_LYRICS_RATIO = 0.61;  // 窗口约占可用高 58~64%
+// 顶部约 100px 起标题（随窗口高度收敛），同时避开原生透明窗口控件顶部约 48px 区域
+// 顶部固定 48px 留给原生透明窗口控件区（网页不实现 min/max/close）；
+// 参考标题约 y106、下方 metadata 约 y150，随窗口高度收敛但始终在 48px 之下。
+const immersiveMetaTop = computed(() => Math.round(clamp(stageHeight.value * 0.103, 78, 106)));
 const metaRef = ref(null);
 const { height: metaHeight } = useElementSize(metaRef);
 
@@ -213,7 +220,7 @@ const lyricsHeight = computed(() => {
   // 沉浸：目标约可用高 61%，但先让位给 metadata 真实底边与底栏边界，
   // 避免窗口增高后压住右上标题；短窗口自动收缩而不是裁切歌词。
   const center = available * IMMERSIVE_LYRICS_CENTER;
-  const titleBottom = available * IMMERSIVE_META_TOP + (metaHeight.value || 0) + 16;
+  const titleBottom = immersiveMetaTop.value + (metaHeight.value || 0) + 16;
   const maxByTitle = Math.max(0, (center - titleBottom) * 2);
   const maxByBottom = Math.max(0, (available - 16 - center) * 2);
   const max = Math.max(180, Math.min(640, maxByTitle, maxByBottom));
@@ -227,8 +234,11 @@ const consoleStyle = computed(() => ({
   '--cover-fade': `${coverFade.value}px`,
   '--lyrics-height': `${lyricsHeight.value}px`,
   '--lyrics-center': `${IMMERSIVE_LYRICS_CENTER * 100}%`,
+  '--meta-top': `${immersiveMetaTop.value}px`,
   '--bar-reserve': `${barReserve.value}px`,
-  '--scene-right-stop': `${textLeft.value}px`
+  '--mp-browse-ink': browseInk.value
+    ? `${browseInk.value.r} ${browseInk.value.g} ${browseInk.value.b}`
+    : '242 245 244'
 }));
 
 function clamp(value, min, max) {
@@ -242,6 +252,24 @@ const { scene: coverScene, src, status } = useCoverPalette(coverUrl, proxyCoverU
 // 普通模式保持原 baseScene；仅沉浸派生融合场景，切模式仍走 useSceneTransition 的 700ms 变量过渡
 const scene = computed(() => isImmersive.value ? createImmersiveScene(coverScene.value) : coverScene.value);
 const { layers, reducedMotion, hasSettledLayer } = useSceneTransition({ scene, src, status });
+
+// 手动浏览阅读色：亮柔背景用深灰墨色、暗背景用浅色；按画布左右两端（最差端）的
+// 最小对比选择，只影响 isFollowing=false 的浏览状态，跟随恢复后自动失效。
+const BROWSE_OPACITY = 0.88;
+const BROWSE_DARK_INK = { r: 26, g: 32, b: 31 };
+const BROWSE_LIGHT_INK = { r: 247, g: 249, b: 248 };
+const browseInk = computed(() => {
+  if (!isImmersive.value) return null;
+  const base = scene.value;
+  if (!base?.left || !base?.right) return null;
+  const worstContrast = (ink) => Math.min(
+    contrastRatio(mixRgb(base.left, ink, BROWSE_OPACITY), base.left),
+    contrastRatio(mixRgb(base.right, ink, BROWSE_OPACITY), base.right)
+  );
+  return worstContrast(BROWSE_DARK_INK) >= worstContrast(BROWSE_LIGHT_INK)
+    ? BROWSE_DARK_INK
+    : BROWSE_LIGHT_INK;
+});
 
 const showPlaceholder = computed(() => !hasSettledLayer.value);
 // 图标/文案只在「还没有任何图片层」时显示；淡入期间保留纯渐变底，避免字透在封面下
@@ -259,6 +287,27 @@ const trackTitle = computed(() => player.nowPlaying?.music?.name || '等待播�
 const trackArtists = computed(() => {
   const artists = player.nowPlaying?.music?.artists;
   return Array.isArray(artists) && artists.length > 0 ? artists.join(' / ') : '—';
+});
+// 沉浸歌曲信息：只用服务端已有 metadata；album 目前真实数据可能缺失，缺失就整段省略。
+const PLATFORM_LABELS = Object.freeze({
+  netease: '网易云音乐',
+  bilibili: '哔哩哔哩'
+});
+const trackAlbum = computed(() => {
+  const album = player.nowPlaying?.music?.album;
+  return typeof album === 'string' ? album.trim() : '';
+});
+const trackSourceLabel = computed(() => {
+  const platform = player.nowPlaying?.music?.platform;
+  return typeof platform === 'string' ? (PLATFORM_LABELS[platform] || '') : '';
+});
+const immersiveMetaLine = computed(() => {
+  const parts = [];
+  if (trackAlbum.value) parts.push(`专辑: ${trackAlbum.value}`);
+  const artists = player.nowPlaying?.music?.artists;
+  if (Array.isArray(artists) && artists.length > 0) parts.push(`歌手: ${artists.join(' / ')}`);
+  if (trackSourceLabel.value) parts.push(`来源: ${trackSourceLabel.value}`);
+  return parts.join(' · ');
 });
 const requesterLabel = computed(() => {
   const info = player.nowPlaying;
@@ -343,9 +392,8 @@ function lineStyle(index) {
     if (activeIndex.value < 0) return { opacity: 0.55 };
     const distance = Math.abs(index - activeIndex.value);
     if (distance === 0) return { opacity: 1 };
-    const opacity = isFollowing.value
-      ? clamp(0.55 - (distance - 1) * 0.045, 0.42, 0.55)
-      : 0.55;
+    if (!isFollowing.value) return { opacity: 0.88 };
+    const opacity = clamp(0.55 - (distance - 1) * 0.045, 0.42, 0.55);
     return { opacity };
   }
 
@@ -404,13 +452,13 @@ onUnmounted(() => {
   background-color: rgb(var(--mp-bg));
 }
 
-/* 沉浸：左→右取色底在歌词起点处完成过渡，封面右缘与歌词底色连成一幅画面 */
+/* 沉浸：同一灰青/灰绿色相从中段柔亮连续过渡到远右略深，不再有左/右两块拼接线 */
 .console-stage.is-immersive {
   background-color: rgb(var(--mp-scene-right, var(--mp-bg)));
   background-image: linear-gradient(
     90deg,
-    rgb(var(--mp-scene-left, var(--mp-bg))) 0px,
-    rgb(var(--mp-scene-right, var(--mp-bg))) var(--scene-right-stop, 50%),
+    rgb(var(--mp-scene-left, var(--mp-bg))) 0%,
+    rgb(var(--mp-scene-left, var(--mp-bg))) 32%,
     rgb(var(--mp-scene-right, var(--mp-bg))) 100%
   );
 }
@@ -473,11 +521,45 @@ onUnmounted(() => {
   position: absolute;
   left: 0;
   right: 0;
-  top: 12.5%;
+  top: var(--meta-top, 96px);
 }
 .console-stage.is-immersive:not(.is-compact) .console-meta > div {
   padding-left: 0;
   padding-right: 0;
+}
+/* 沉浸信息区：移除 REQ/播放状态噪点，标题 26px 中等字重，下方一行轻量 metadata */
+.console-stage.is-immersive .console-meta-flags {
+  display: none;
+}
+.console-stage.is-immersive .console-meta-artists {
+  display: none;
+}
+.console-stage.is-immersive .console-meta-track {
+  margin-bottom: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+.console-stage.is-immersive .console-track-title {
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.console-stage.is-immersive.is-compact .console-track-title {
+  font-size: 22px;
+}
+.console-meta-line {
+  display: none;
+}
+.console-stage.is-immersive .console-meta-line {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: rgb(var(--mp-scene-title) / 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .console-stage.is-immersive:not(.is-compact) .console-lyrics-panel {
   display: block;
@@ -521,29 +603,35 @@ onUnmounted(() => {
   mask-composite: intersect;
 }
 
-/* 仅沉浸：更宽的自然右缘羽化，去掉普通布局的上下 2% 暗边 */
+/* 仅沉浸：封面右缘用长距离连续渐隐融入灰青/灰绿底（多档位，避免折线/硬边） */
 .console-stage.is-immersive:not(.is-compact) .scene-stack {
   -webkit-mask-image: linear-gradient(
     to right,
     #000 0%,
-    #000 52%,
-    rgb(0 0 0 / 0.85) 64%,
-    rgb(0 0 0 / 0.35) 80%,
+    #000 44%,
+    rgb(0 0 0 / 0.94) 55%,
+    rgb(0 0 0 / 0.78) 66%,
+    rgb(0 0 0 / 0.55) 77%,
+    rgb(0 0 0 / 0.3) 87%,
+    rgb(0 0 0 / 0.1) 95%,
     transparent 100%
   );
   -webkit-mask-composite: source-in;
   mask-image: linear-gradient(
     to right,
     #000 0%,
-    #000 52%,
-    rgb(0 0 0 / 0.85) 64%,
-    rgb(0 0 0 / 0.35) 80%,
+    #000 44%,
+    rgb(0 0 0 / 0.94) 55%,
+    rgb(0 0 0 / 0.78) 66%,
+    rgb(0 0 0 / 0.55) 77%,
+    rgb(0 0 0 / 0.3) 87%,
+    rgb(0 0 0 / 0.1) 95%,
     transparent 100%
   );
   mask-composite: intersect;
 }
 
-/* 仅沉浸：模糊封面装饰层，只向右侧取色底渗纹理，不参与布局/交互 */
+/* 仅沉浸：宽范围模糊封面纹理，向整幅画布右侧渗色，衔接柔亮底与远右加深 */
 .console-stage.is-immersive:not(.is-compact) .console-hero {
   z-index: 1;
 }
@@ -552,35 +640,36 @@ onUnmounted(() => {
   left: 0;
   top: calc((100% - var(--bar-reserve, 0px)) / 2);
   transform: translateY(-50%);
-  width: calc(var(--cover-size, 608px) + clamp(64px, 10vw, 140px));
+  width: min(calc(var(--cover-size, 608px) * 2.25), 100%);
   height: var(--cover-size, 608px);
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
   -webkit-mask-image:
-    linear-gradient(to right, #000 0%, #000 45%, rgb(0 0 0 / 0.5) 65%, transparent 82%),
-    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    linear-gradient(to right, #000 0%, #000 30%, rgb(0 0 0 / 0.55) 56%, rgb(0 0 0 / 0.22) 78%, transparent 96%),
+    linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
   -webkit-mask-composite: source-in;
   mask-image:
-    linear-gradient(to right, #000 0%, #000 45%, rgb(0 0 0 / 0.5) 65%, transparent 82%),
-    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    linear-gradient(to right, #000 0%, #000 30%, rgb(0 0 0 / 0.55) 56%, rgb(0 0 0 / 0.22) 78%, transparent 96%),
+    linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
   mask-composite: intersect;
 }
 .scene-fusion-layer {
   position: absolute;
   left: 0;
   top: 0;
-  width: var(--cover-size, 608px);
-  height: var(--cover-size, 608px);
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 28% center;
   opacity: 0;
-  transform: scale(1.02);
+  transform: scale(1.03);
   transform-origin: center;
-  filter: blur(40px) saturate(1.04);
+  filter: blur(56px) saturate(0.92);
   transition: opacity 700ms ease;
 }
 .scene-fusion-layer.is-active {
-  opacity: 0.5;
+  opacity: 0.22;
 }
 
 .scene-layer {
@@ -703,6 +792,13 @@ onUnmounted(() => {
   .console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
     font-size: clamp(22px, 7cqi, 24px);
   }
+}
+
+/* 手动浏览阅读色：只切换原文/译文颜色（同字号 400 不变），当前 1、其余约 0.88；
+   亮柔背景自动改用深灰墨色、暗背景保留浅色；恢复跟随或 5 秒自动跟随即移除。 */
+.console-stage.is-immersive.is-browsing .lyric-line .lyric-original,
+.console-stage.is-immersive.is-browsing .lyric-line .lyric-translation {
+  color: rgb(var(--mp-browse-ink));
 }
 
 /* 沉浸：更长的连续 viewport mask，上下自然消失；滚动条视觉隐藏，

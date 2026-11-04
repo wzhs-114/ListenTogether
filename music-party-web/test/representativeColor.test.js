@@ -7,6 +7,8 @@
 //   - 蓝封面：代表色保持蓝色，少量霓虹红噪点被占比阈值过滤；
 //   - 暖封面：代表色落在深棕而不是亮橙高光；
 //   - 代表色不是全图 RGB 平均（饱和度显著高于 average）；
+//   - 沉浸综合色：整图均值（偏绿）与代表色（偏蓝）结合，色相取均值的绿青倾向；
+//   - 沉浸画布中段柔亮、远右略深，整幅为同一低饱和灰青/灰绿过渡；
 //   - 灰图/缺图安全回退，不产生 representative，也不染色；
 //   - buildScene 普通输出（left/right/title/muted/raw/source/regionSource）
 //     与 0a2ae09 基线一致，新 metadata 不改变普通取色结果；
@@ -84,10 +86,14 @@ test('绿发封面 + 灰蓝右缘：代表色取全图绿色簇，不走右缘�
     assert.ok(hueOf(scene.right) > 195 && hueOf(scene.right) < 240, `普通右底色仍应由右缘决定 hue=${hueOf(scene.right)}`);
     assert.ok(saturationOf(scene.right) < 0.2, '普通右底色仍是低饱和灰蓝');
 
+    // 沉浸：浅柔灰绿，同一色相的中段柔亮 + 远右略深，而不是整块深绿/深蓝
+    const immersiveLum = relativeLuminance(immersive.right);
     assert.ok(hueOf(immersive.right) > 90 && hueOf(immersive.right) < 160, `沉浸底色应偏绿 hue=${hueOf(immersive.right)}`);
-    assert.ok(immersive.right.g > immersive.right.r, '沉浸底色绿通道应占优');
-    assert.ok(immersive.right.g > immersive.right.b, '沉浸底色不应回到灰蓝');
-    assert.ok(relativeLuminance(immersive.right) <= 0.17, '沉浸底色应足够深，保证浅色歌词可读');
+    assert.ok(immersive.right.g > immersive.right.r && immersive.right.g > immersive.right.b, '沉浸底色绿通道应占优');
+    assert.ok(immersiveLum >= 0.15 && immersiveLum <= 0.32, `沉浸底色应为浅柔灰绿 lum=${immersiveLum}`);
+    assert.ok(saturationOf(immersive.right) <= 0.2, `沉浸底色应低饱和 sat=${saturationOf(immersive.right)}`);
+    assert.ok(relativeLuminance(immersive.left) > immersiveLum, '中段柔亮、远右逐渐加深');
+    assert.ok(Math.abs(hueOf(immersive.left) - hueOf(immersive.right)) < 6, '整幅画布色相连续统一');
     assert.ok(contrastRatio(immersive.right, immersive.title) >= 3.0);
 });
 
@@ -111,8 +117,11 @@ test('蓝封面 + 霓虹红噪点：代表色仍蓝，噪点被占比阈值过�
 
     const immersive = createImmersiveScene(buildScene(regions));
     assert.ok(hueOf(immersive.right) > 195 && hueOf(immersive.right) < 235, `沉浸底色仍蓝 hue=${hueOf(immersive.right)}`);
-    assert.ok(immersive.right.b > immersive.right.r + 40, '沉浸底色蓝通道应明显占优');
-    assert.ok(saturationOf(immersive.right) >= 0.35, '压暗后仍应保留蓝色饱和度');
+    assert.ok(immersive.right.b > immersive.right.r, '沉浸底色蓝通道应占优');
+    assert.ok(saturationOf(immersive.right) <= 0.2, '浅柔灰青应低饱和，不是整块深蓝');
+    const lum = relativeLuminance(immersive.right);
+    assert.ok(lum >= 0.15 && lum <= 0.32, `沉浸底色应为浅柔灰青 lum=${lum}`);
+    assert.ok(contrastRatio(immersive.right, immersive.title) >= 3.0);
 });
 
 test('暖封面：代表色落深棕，不被亮橙高光带跑', () => {
@@ -132,9 +141,52 @@ test('暖封面：代表色落深棕，不被亮橙高光带跑', () => {
 
     const immersive = createImmersiveScene(buildScene(regions));
     assert.ok(immersive.right.r > immersive.right.g && immersive.right.g > immersive.right.b, '沉浸底色保持暖色关系');
-    assert.ok(relativeLuminance(immersive.right) >= 0.05, `不应压成纯黑 lum=${relativeLuminance(immersive.right)}`);
-    assert.ok(relativeLuminance(immersive.right) <= 0.12, `应为深棕而不是亮橙 lum=${relativeLuminance(immersive.right)}`);
-    assert.ok(immersive.right.r < 150, `明度应低于亮橙高光 r=${immersive.right.r}`);
+    const lum = relativeLuminance(immersive.right);
+    assert.ok(lum >= 0.15, `不应压成纯黑 lum=${lum}`);
+    assert.ok(lum <= 0.32, `应为浅柔暖灰而不是亮橙 lum=${lum}`);
+    assert.ok(immersive.right.r < 190, `明度应低于亮橙高光 r=${immersive.right.r}`);
+    assert.ok(saturationOf(immersive.right) <= 0.2, `暖色也应压到低饱和 sat=${saturationOf(immersive.right)}`);
+    assert.ok(contrastRatio(immersive.right, immersive.title) >= 3.0);
+});
+
+test('整图均值偏绿 + 代表色偏蓝：沉浸色相隔均值融合，不只追蓝簇', () => {
+    // 本曲真实 Find Me 的实测 metadata（整图均值 155/191/187，代表色 82/175/206），
+    // 验证 0a2ae09 之后的沉浸派生不会只被偏蓝的代表色带走。
+    const scene = {
+        left: { r: 65, g: 124, b: 139 },
+        right: { r: 87, g: 122, b: 119 },
+        base: { r: 87, g: 122, b: 119 },
+        title: { r: 246, g: 248, b: 251 },
+        muted: { r: 214, g: 224, b: 233 },
+        source: 'cover',
+        neutral: false,
+        regionSource: { left: 'left', right: 'right' },
+        raw: { left: { r: 120, g: 160, b: 150 }, right: { r: 100, g: 140, b: 150 } },
+        contrast: { title: 4, muted: 3 },
+        average: { r: 155, g: 191, b: 187 },
+        representative: {
+            color: { r: 82, g: 175, b: 206 },
+            share: 0.43,
+            coverage: 0.2,
+            saturation: 0.6,
+            edgeShare: 0.2,
+            hue: 195,
+            score: 0.5
+        }
+    };
+    const immersive = createImmersiveScene(scene);
+    const avgHue = hueOf(scene.average);
+    const repHue = hueOf(scene.representative.color);
+    const outHue = hueOf(immersive.right);
+    assert.ok(
+        Math.abs(outHue - avgHue) < Math.abs(outHue - repHue),
+        `沉浸色相 ${outHue} 应更接近整图均值 ${avgHue} 而不是代表色 ${repHue}`
+    );
+    assert.ok(outHue > 160 && outHue < 185, `沉浸应为灰青/灰绿 hue=${outHue}`);
+    assert.ok(relativeLuminance(immersive.left) > relativeLuminance(immersive.right), '中段柔亮、远右逐渐加深');
+    assert.ok(immersive.left.r >= 145 && immersive.left.g >= 170, `中段应柔亮 ${JSON.stringify(immersive.left)}`);
+    assert.ok(immersive.right.g >= 150 && immersive.right.g > immersive.right.r, '远右略深仍是灰绿');
+    assert.ok(contrastRatio(immersive.right, immersive.title) >= 2.5, '浅色标题在浅柔底上仍可辨认');
 });
 
 test('灰图/纯白/纯黑：没有代表色，沉浸安全回退不染色', () => {
@@ -176,6 +228,7 @@ test('buildScene 普通输出保持 0a2ae09 基线（新增 metadata 不改变�
     // 新增 metadata 只用于沉浸派生；普通输出里存在但不参与左右底色
     assert.ok(scene.representative, '应有可选代表色 metadata');
     assert.ok(hueOf(scene.representative.color) > 195 && hueOf(scene.representative.color) < 235);
+    assert.deepEqual(scene.average, regions.average, '沉浸综合色需要整图均值 metadata');
 });
 
 test('采样与沉浸派生都不修改输入（像素缓冲 / 场景对象）', () => {

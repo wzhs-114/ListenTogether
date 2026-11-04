@@ -23,8 +23,9 @@
 //      左侧独立取色：左侧大片白色时输出中性灰，不再回退成整图蓝主色。
 //   7. 另算一个「全图代表色」（regions.representative）：按彩色簇占比 + 饱和度
 //      + 少量边缘亲和打分，过滤小面积高饱和噪点，取簇内中低明度带均色。
-//      它只作为可选 metadata 供 createImmersiveScene 使用，不改变上面的普通输出；
-//      这样沉浸底色不会被封面右缘的灰蓝/白边带偏（绿发封面仍偏绿）。
+//      连同整图均值（regions.average）一起作为可选 metadata 挂在 buildScene 输出上，
+//      供 createImmersiveScene 合成浅柔灰青/灰绿：均值提供整幅图的色相倾向，
+//      代表色补饱和度与明暗。普通输出不被 metadata 改变。
 //
 // 场景化（buildScene）：
 //   - 彩色区域使用上面的「分位带均色 × RGB 压暗」，再按相对亮度上限做等比压暗，
@@ -778,8 +779,11 @@ export function buildScene(regions, options = {}) {
         contrast: text.contrast
     };
 
-    // 可选 metadata：只给 createImmersiveScene 用来选全图代表色。
+    // 可选 metadata：代表色 + 整图均值，只给 createImmersiveScene 合成柔和综合色。
     // buildScene 的 left/right/title/muted 等既有普通输出保持不变。
+    if (regions.average) {
+        scene.average = cloneColor(regions.average);
+    }
     if (regions.representative && regions.representative.color) {
         scene.representative = {
             ...regions.representative,
@@ -834,6 +838,9 @@ export function cloneScene(scene) {
         raw: scene.raw
             ? { left: cloneColor(scene.raw.left), right: cloneColor(scene.raw.right) }
             : scene.raw,
+        ...(scene.average
+            ? { average: cloneColor(scene.average) }
+            : {}),
         ...(scene.representative
             ? { representative: { ...scene.representative, color: cloneColor(scene.representative.color) } }
             : {}),
@@ -877,14 +884,45 @@ function ensureLightContrast(background, foreground, target) {
 }
 
 /**
- * 全图代表色 → 沉浸暗底。
- * 只用 RGB 等比明度调整保留色相/饱和关系：代表色越亮压得越深，暖色自然落到深棕，
- * 绿色落到深绿，蓝色落到明确的深蓝而不是灰蓝。亮度上限保证浅色文字对比。
+ * 沉浸「浅柔灰青/灰绿」派生（用户实图反馈后的第二版）：
+ *   - 整图均值提供整幅图的色相倾向（偏绿），代表色补充饱和度与明暗，避免只追蓝簇；
+ *   - 中段（封面右缘衔接处）柔亮、远右略深，形成连续的宽范围过渡而不是两块拼接；
+ *   - 明暗随封面自适应，但限制在可读区间，不做全局灰雾压暗。
  */
-function deriveRepresentativeBackdrop(color) {
-    const luminance = relativeLuminance(color);
-    const target = clamp(0.055 + luminance * 0.19, 0.055, 0.17);
-    return scaleToLuminance(color, target) || { ...color };
+function hsvToRgb(h, s, v) {
+    const hue = ((Number(h) || 0) % 360 + 360) % 360;
+    const sat = clamp(Number(s) || 0, 0, 1);
+    const val = clamp(Number(v) || 0, 0, 1);
+    const c = val * sat;
+    const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+    const m = val - c;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    if (hue < 60) [r, g, b] = [c, x, 0];
+    else if (hue < 120) [r, g, b] = [x, c, 0];
+    else if (hue < 180) [r, g, b] = [0, c, x];
+    else if (hue < 240) [r, g, b] = [0, x, c];
+    else if (hue < 300) [r, g, b] = [x, 0, c];
+    else [r, g, b] = [c, 0, x];
+    return {
+        r: clampByte((r + m) * 255),
+        g: clampByte((g + m) * 255),
+        b: clampByte((b + m) * 255)
+    };
+}
+
+function deriveSoftWash(hue, saturation, targetLuminance) {
+    const sat = clamp(Number(saturation) || 0, 0, 0.3);
+    const target = clamp(Number(targetLuminance) || 0, 0.12, 0.5);
+    let low = 0;
+    let high = 1;
+    for (let i = 0; i < 24; i += 1) {
+        const mid = (low + high) / 2;
+        if (relativeLuminance(hsvToRgb(hue, sat, mid)) <= target) low = mid;
+        else high = mid;
+    }
+    return hsvToRgb(hue, sat, (low + high) / 2);
 }
 
 /**
@@ -893,12 +931,12 @@ function deriveRepresentativeBackdrop(color) {
  * 只调整背景明度/色彩延展，不修改输入、不改变 buildScene / 采样 / 缓存 /
  * sceneFromTheme 的默认输出。theme / 缺图 / 中性灰场景原样深拷贝，避免把无图弄成彩色。
  *
- * 取色（优先全图代表色，老 scene 无 metadata 时退回原右缘曲线）：
- *   - 有 representative：用全图彩色簇的代表色派生暗底，避免只追右缘
- *     （绿发封面不再被右缘灰蓝带走；蓝封面仍蓝、暖封面深棕、绿封面偏绿）。
+ * 取色（优先整图均值 + 代表色，老 scene 无 metadata 时退回原右缘曲线）：
+ *   - 有 representative 与 average：色相取整图均值的绿青倾向，代表色补充饱和度与
+ *     明暗；中段（封面右缘衔接）柔亮、远右略深，整幅画布是同一灰青/灰绿氛围的连续
+ *     过渡，不再只追蓝簇或退回右缘。明暗随封面自适应，不做全局灰雾压暗。
  *   - 无 representative（主题/旧缓存/手写 scene）：沿用原 right 低分位 + raw 曲线。
- *   - 左底：中性白底可保留少量来自白底的明度并轻微接色；彩色/暗左底保持深色。
- *   - 文字：保持浅色，当前大字号歌词对比 >= 3:1，metadata 略低；不把高亮改黑。
+ *   - 文字：保持浅色并尽力提亮；浅柔亮背景下只做最佳努力，不保证大字号歌词一定 >= 3:1。
  *
  * 输出保留 left/right/base/title/muted/source/neutral/raw/contrast 及 regionSource，
  * 可直接用于 sceneToCssVars / interpolateScene。
@@ -917,10 +955,25 @@ export function createImmersiveScene(baseScene) {
     const rawRight = normalizeRgb(baseScene.raw?.right) || right;
     const rawLeft = normalizeRgb(baseScene.raw?.left) || left;
     const representative = normalizeRgb(baseScene.representative?.color);
+    const average = normalizeRgb(baseScene.average) || rawRight;
 
+    let derivedLeft;
     let derivedRight;
     if (representative) {
-        derivedRight = deriveRepresentativeBackdrop(representative);
+        // 综合整图均值与代表色：均值提供整幅图的色相，代表色补一点饱和度与明暗，
+        // 不再只追某个蓝色簇；中段柔亮、远右略深，保持同一低饱和灰青/灰绿氛围。
+        const avgHsv = rgbToHsv(average.r, average.g, average.b);
+        const repHsv = rgbToHsv(representative.r, representative.g, representative.b);
+        const avgLum = relativeLuminance(average);
+        const repLum = relativeLuminance(representative);
+        // 色相取整图均值的绿/青倾向；代表色只补饱和度与明暗，避免只追蓝簇。
+        const hue = avgHsv.h;
+        const saturation = clamp((avgHsv.s * 0.72 + repHsv.s * 0.28) * 0.46, 0.05, 0.16);
+        const combinedLum = avgLum * 0.55 + repLum * 0.45;
+        const midLum = clamp(0.15 + combinedLum * 0.70, 0.31, 0.47);
+        const deepLum = clamp(midLum - 0.12, 0.20, 0.37);
+        derivedLeft = deriveSoftWash(hue, saturation, midLum);
+        derivedRight = deriveSoftWash(hue, saturation, deepLum);
     } else {
         const baseLum = relativeLuminance(right);
         const rawLum = relativeLuminance(rawRight);
@@ -934,25 +987,23 @@ export function createImmersiveScene(baseScene) {
         const rawTarget = scaleToLuminance(rawRight, targetLum) || rawRight;
         const rawWeight = 0.10 + 0.30 * lift;
         derivedRight = mixRgb(baseTarget, rawTarget, rawWeight);
+
+        // 左底：中性白底保留一点明度并轻微接色；暗/彩色左底继续深色延展
+        const leftHsv = rgbToHsv(left.r, left.g, left.b);
+        const leftLum = relativeLuminance(left);
+        const rawLeftLum = relativeLuminance(rawLeft);
+        if (leftHsv.s < 0.12 && rawLeftLum > 0.5) {
+            const leftTargetLum = Math.min(0.13, leftLum + (rawLeftLum - leftLum) * 0.08);
+            const liftedLeft = scaleToLuminance(left, leftTargetLum) || left;
+            derivedLeft = mixRgb(liftedLeft, derivedRight, 0.15);
+        } else if (leftLum < 0.05) {
+            derivedLeft = scaleToLuminance(left, leftLum * 0.8) || left;
+        } else {
+            derivedLeft = { ...left };
+        }
     }
 
-    // 左底：中性白底保留一点明度并轻微接色；暗/彩色左底继续深色延展
-    const leftHsv = rgbToHsv(left.r, left.g, left.b);
-    const leftLum = relativeLuminance(left);
-    const rawLeftLum = relativeLuminance(rawLeft);
-    const leftMix = representative ? 0.24 : 0.15;
-    let derivedLeft;
-    if (leftHsv.s < 0.12 && rawLeftLum > 0.5) {
-        const leftTargetLum = Math.min(0.13, leftLum + (rawLeftLum - leftLum) * 0.08);
-        const liftedLeft = scaleToLuminance(left, leftTargetLum) || left;
-        derivedLeft = mixRgb(liftedLeft, derivedRight, leftMix);
-    } else if (leftLum < 0.05) {
-        derivedLeft = scaleToLuminance(left, leftLum * 0.8) || left;
-    } else {
-        derivedLeft = { ...left };
-    }
-
-    // 保持浅色文字：大字号当前歌词 >= 3:1，metadata 略低；只提亮不压黑
+    // 保持浅色文字并尽力提亮：亮柔背景下只做最佳努力，不宣称一定满足 3:1；只提亮不压黑
     const baseTitle = normalizeRgb(baseScene.title);
     const baseMuted = normalizeRgb(baseScene.muted);
     const titleSource = baseTitle && relativeLuminance(baseTitle) >= 0.35

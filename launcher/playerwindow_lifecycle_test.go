@@ -56,16 +56,34 @@ func (f *fakePlayerWindowRuntime) Quit() {
 	f.quitOne.Do(func() { close(f.quitCh) })
 }
 
-func (f *fakePlayerWindowRuntime) scriptsSnapshot() []string {
+// navigationScripts returns only the location.replace scripts produced by the
+// control loop; the per-document chrome installation is counted separately.
+func (f *fakePlayerWindowRuntime) navigationScripts() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.scripts...)
+	var scripts []string
+	for _, script := range f.scripts {
+		if strings.Contains(script, "window.location.replace(") {
+			scripts = append(scripts, script)
+		}
+	}
+	return scripts
 }
 
-func (f *fakePlayerWindowRuntime) execCount() int {
+func (f *fakePlayerWindowRuntime) navigationCount() int {
+	return len(f.navigationScripts())
+}
+
+func (f *fakePlayerWindowRuntime) chromeInstallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.scripts)
+	count := 0
+	for _, script := range f.scripts {
+		if strings.Contains(script, "mp-window-chrome") {
+			count++
+		}
+	}
+	return count
 }
 
 func (f *fakePlayerWindowRuntime) quitCount() int {
@@ -241,15 +259,18 @@ func TestPlayerWindowLifecycleRepeatedDomReadyKeepsSingleControlLoop(t *testing.
 	if requests != 1 || maxConcurrent != 1 {
 		t.Fatalf("重复 OnDomReady 后请求数=%d 并发=%d，期望恰好一个控制消费者", requests, maxConcurrent)
 	}
+	if installs := runtime.chromeInstallCount(); installs != 6 {
+		t.Fatalf("6 次 DOM ready 只应注入 6 次 chrome（每个 document 一次），实际 %d", installs)
+	}
 
 	urlA := "http://127.0.0.1:52341/__mp/bootstrap?t=a&window=1"
 	channel.push(t, windowCommand{Type: "navigate", URL: urlA})
-	waitForPlayerWindowCondition(t, "首个导航", func() bool { return runtime.execCount() == 1 })
+	waitForPlayerWindowCondition(t, "首个导航", func() bool { return runtime.navigationCount() == 1 })
 	app.onDomReady(context.Background()) // the loaded room page completes
 
 	urlB := "http://127.0.0.1:52341/__mp/bootstrap?t=b&window=1"
 	channel.push(t, windowCommand{Type: "navigate", URL: urlB})
-	waitForPlayerWindowCondition(t, "切房导航", func() bool { return runtime.execCount() == 2 })
+	waitForPlayerWindowCondition(t, "切房导航", func() bool { return runtime.navigationCount() == 2 })
 	app.onDomReady(context.Background()) // the switched room page completes
 
 	waitForPlayerWindowCondition(t, "导航后的下一次轮询", func() bool { return channel.requestCount() >= 3 })
@@ -258,7 +279,10 @@ func TestPlayerWindowLifecycleRepeatedDomReadyKeepsSingleControlLoop(t *testing.
 	if requests != 3 || maxConcurrent != 1 {
 		t.Fatalf("两次导航后请求数=%d 并发=%d，期望单一消费者继续轮询", requests, maxConcurrent)
 	}
-	scripts := runtime.scriptsSnapshot()
+	if installs := runtime.chromeInstallCount(); installs != 8 {
+		t.Fatalf("8 次 DOM ready 应注入 8 次 chrome，实际 %d", installs)
+	}
+	scripts := runtime.navigationScripts()
 	quotedA, _ := json.Marshal(urlA)
 	quotedB, _ := json.Marshal(urlB)
 	wantA := "window.location.replace(" + string(quotedA) + ");"
@@ -284,7 +308,7 @@ func TestPlayerWindowLifecycleNavigationPreventsIdleClose(t *testing.T) {
 		Type: "navigate",
 		URL:  "http://127.0.0.1:52341/__mp/bootstrap?t=room&window=1",
 	})
-	waitForPlayerWindowCondition(t, "房间导航", func() bool { return runtime.execCount() == 1 })
+	waitForPlayerWindowCondition(t, "房间导航", func() bool { return runtime.navigationCount() == 1 })
 
 	// The old implementation gave each extra loop its own navigated=false and
 	// closed a healthy playing window after the no-navigation timeout.
@@ -294,6 +318,9 @@ func TestPlayerWindowLifecycleNavigationPreventsIdleClose(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if runtime.quitCount() != 0 {
 		t.Fatalf("已导航窗口在 %v 无命令后被误关 %d 次", app.idleNoNavigation, runtime.quitCount())
+	}
+	if installs := runtime.chromeInstallCount(); installs != 5 {
+		t.Fatalf("5 次 DOM ready 应注入 5 次 chrome，实际 %d", installs)
 	}
 	if _, _, maxConcurrent, _ := channel.snapshot(); maxConcurrent > 1 {
 		t.Fatalf("导航后出现 %d 个并发控制消费者", maxConcurrent)
@@ -371,6 +398,9 @@ func TestPlayerWindowLifecycleStopEndsLoopAndPendingRequests(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if after := channel.requestCount(); after != before {
 		t.Fatalf("shutdown 之后 OnDomReady 重新启动了循环：%d -> %d", before, after)
+	}
+	if installs := runtime.chromeInstallCount(); installs != 1 {
+		t.Fatalf("shutdown 之后仍尝试注入 chrome：%d 次", installs)
 	}
 	if runtime.quitCount() != 0 {
 		t.Fatalf("stop 不应关闭窗口进程，Quit 调用了 %d 次", runtime.quitCount())

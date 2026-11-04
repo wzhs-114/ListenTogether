@@ -81,8 +81,11 @@ func TestBuildPlayerWindowOptionsUsesIsolatedNativeWindow(t *testing.T) {
 	if opts.WindowStartState != options.Maximised {
 		t.Fatalf("start state = %v", opts.WindowStartState)
 	}
-	if opts.Frameless || opts.DisableResize {
-		t.Fatal("player window must keep native frame and resizing")
+	if !opts.Frameless {
+		t.Fatal("player window must hide the native caption so the in-page chrome is the only title bar")
+	}
+	if opts.DisableResize {
+		t.Fatal("frameless player window must stay resizable")
 	}
 	if opts.Width <= 0 || opts.Height <= 0 || opts.MinWidth <= 0 || opts.MinHeight <= 0 {
 		t.Fatalf("invalid window size: %dx%d min %dx%d", opts.Width, opts.Height, opts.MinWidth, opts.MinHeight)
@@ -92,6 +95,9 @@ func TestBuildPlayerWindowOptionsUsesIsolatedNativeWindow(t *testing.T) {
 	}
 	if len(opts.Bind) != 0 {
 		t.Fatal("player window must not expose Go bindings")
+	}
+	if opts.BindingsAllowedOrigins != playerChromeAllowedOrigin {
+		t.Fatalf("runtime message origins = %q, want the player's loopback origin only", opts.BindingsAllowedOrigins)
 	}
 	if opts.Windows == nil || opts.Windows.WebviewUserDataPath != dataPath {
 		t.Fatalf("player window profile = %+v", opts.Windows)
