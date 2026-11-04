@@ -181,9 +181,9 @@
 - 非抢占后台截图／浏览器调试可在任务范围内直接做；实际抢用户鼠标或前台输入需先获批准。后台进程默认隐藏窗口。
 - 不读出或打印私人Cookie／密码，不把个人数据放入测试或源码。
 - 历史自动化：`scripts/qa-webui-room.cjs`、`qa-webui-browser.cjs`、`qa-webui-navigation.cjs`；私有 `.tools/qa/round5-ui.cjs`、`transition-review.cjs`、`ui-interaction-check.cjs`、`round3-gateway.cjs`、`verify-delivery.py`。私有脚本不保证跨电脑存在，先核对版本与选择器，不能直接把历史PASS当当前PASS。
-- 构建入口：`scripts/build-webui.ps1`（接续实施后默认webui.6）、`scripts/build-integrated.ps1`、`scripts/package-integrated.ps1`。Wails会重新生成绑定，检查生成差异。npm ci前关闭自己启动的Vite，避免Windows文件锁。
+- 构建入口：`scripts/build-webui.ps1`（接续实施后默认webui.7）、`scripts/build-integrated.ps1`、`scripts/package-integrated.ps1`。Wails会重新生成绑定，检查生成差异。npm ci前关闭自己启动的Vite，避免Windows文件锁。
 - 本地工具线索：`.tools/java-home.txt`、`.tools/compatible/go/bin/go.exe`、`.tools/bin/wails.exe`、`.tools/qa/node_modules/playwright-core`；实际存在性接手再查。
-- 当前计划只做文档保存，未重新运行生产测试、真实扫码或朋友网络验收，未停止或替换应用。
+- 建档时只做文档保存；其后已实际实施、构建与本机更新，最新状态以第10节和验证记录为准，不能沿用此处历史快照判断当前程序。
 
 ## 8. 2026-11-05 工作区快照（交接时已存在，未纳入本次文档提交）
 
@@ -228,7 +228,7 @@ music-party-web/test/representativeColor.test.js
 
 ## 9. 新对话可直接使用的接续语
 
-> 请接手 G:\ai work\MusicParty-integrated。先读取 docs/ITERATION-PLAN-2026-11-05.md 和 docs/INTEGRATED-VALIDATION.md，检查现有未提交改动并保留。按已确认的 DSH 实施／Codex 独立审查流程继续，先修 MP-01／MP-02：EXE和网页扫码均失败，二维码要能手动刷新、同账号重扫有反馈、能明确退出。不要直接重做、清空或把所有改动提交；重新确认DSH连接和worker状态。随后验收独立播放窗、沉浸歌词／取色与房主统一音质入口，构建可给朋友试用的干净整合包。用户已取消个人独立音质方向。官方手机一起听精简客户端先作为后续单独最小验证。暂不上传GitHub。
+> 请接手 G:\ai work\MusicParty-integrated。先读取本文件第10节与 docs/INTEGRATED-VALIDATION.md 最新 webui.7 记录，再检查 Git／运行包／worker 状态，保留现有改动。EXE真实扫码及基础功能已由用户确认正常，webui.7 已改善沉浸融合、歌曲信息区和透明窗口控件，并更新本机及干净朋友包，不要把建档时的失败描述当成当前状态重做。继续已确认的 DSH 实施／Codex 独立审查流程，按用户下一条实际反馈处理；窗口拖动／任务栏恢复、主观外观、网页个人真实扫码、会员音质及朋友异地双设备仍待使用确认。音质沿用房主共享音源，个人独立取流已取消。官方手机一起听精简客户端 OFF-01 仍是后续单独最小验证，暂不上传 GitHub。
 
 ## 10. 接续实施状态（2026-11-05；优先于上方历史快照）
 
@@ -239,4 +239,6 @@ music-party-web/test/representativeColor.test.js
 - MP-04～06：生产 EXE／JAR webui.6 已构建，网页 73、Java 147、Go test／vet、生产双浏览器、12 项视觉和 31 项交互通过。真实窗口操作验收正在进行，不能将自动化等同实机结果。
 - 本机首次 WebView2 转储指向 RTSS 注入模块；用户授权并手动退出后最终 EXE 能正常扫码。此次前台验收后已正常退出隔离启动器，恢复 RTSS，核实 RTSS 与 Hooks Loader 均运行，未修改配置。
 - MP-07：干净包七文件清单、版本及 EXE／JAR 哈希核验已通过；旧包／旧本机组件已备份至 `delivery/pre-webui6-update-20261105`，本机 EXE 与已释放 JAR 已更新，5 份私人配置／记录哈希不变。用户已反馈“基础功能都正常了”并提供真实歌曲播放截图；观察到关闭后新建播放窗，重开的进程持续超过两分钟。朋友异地网络、真实双人歌曲同步和会员音质仍待实际试用。OFF-01 未实施，继续暂缓 GitHub 上传。
-- **用户验收后的视觉返工正在实施**：反馈左右仍像两层、上半部分不如网易云自然。继续原视觉 worker `musicparty-visual-review-20261105`，仅调整沉浸封面／底色融合和歌曲信息区域。主验收封面改用真实《Find Me》／*Luna（网易云歌曲 3455088181），不再用合成绿发图替代。当前交付 webui.6 仍是返工前版本，不能把候选变化写成已打包。正常布局和已通过的基础功能保持既有验收边界。
+- **视觉返工已完成并交付 webui.7**：用户最新澄清也包括黑色 Windows 标题栏。原视觉／窗口 worker 分别实施，Codex 定向返工并独立审查；源码提交 `4fe9300`，本轮 worker 均 idle、排队0。主验收为真实《Find Me》／*Luna 原封面，沉浸采用柔和综合色和连续明度，轻量歌曲信息区；独立播放窗改为无边框透明控件，仍保留任务栏和窗口操作，关闭不停止房间。新增手动浏览阅读配色仅在浏览状态生效，避免浅亮背景下歌词变淡。
+- 最终独立网页74/74、交互31/31、14项截图矩阵、Go test／vet、生产构建和 EXE 内嵌 JAR 字节核验通过。真实原生隔离测试证明跨导航控件唯一、1920×1032最大化／1280×860还原／再最大化、关闭退出码0；没有把合成页面或 headless 模拟当成完整朋友场景。
+- 本机 EXE 与已释放 JAR 已更新到 webui.7，5份私人配置／记录哈希不变；旧版备份位于 `delivery/pre-webui7-update-20261105`。干净朋友 ZIP 只含七文件，版本和哈希相符，源码以 Git archive 打包。原生拖动／任务栏恢复、用户主观视觉、网页个人手机扫码、最高会员音质及朋友异地双设备仍待实际使用；OFF-01 未实施，GitHub 未上传。
