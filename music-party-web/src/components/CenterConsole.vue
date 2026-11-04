@@ -67,7 +67,7 @@
       <!-- ===== 右侧：标题 + 聚焦歌词 ===== -->
       <div class="console-right">
         <div class="console-right-inner">
-          <div class="console-meta">
+          <div ref="metaRef" class="console-meta">
           <div class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-muted/80">
             <span v-if="requesterLabel" class="truncate">{{ requesterLabel }}</span>
             <span v-if="requesterLabel" class="text-muted/40">·</span>
@@ -186,6 +186,13 @@ const isCompact = computed(() => stageWidth.value < 760);
 const barReserve = computed(() => (isImmersive.value ? 64 : 0));
 const availableHeight = computed(() => Math.max(240, stageHeight.value - barReserve.value));
 
+// 沉浸布局：metadata（右上标题）真实高度 + 当前行垂直位置 + 歌词窗口占比
+const IMMERSIVE_META_TOP = 0.125;      // 与 .console-meta 的 top: 12.5% 保持一致
+const IMMERSIVE_LYRICS_CENTER = 0.60; // 当前行落在可用高约 60%（要求 58~62%）
+const IMMERSIVE_LYRICS_RATIO = 0.61;  // 窗口约占可用高 58~64%
+const metaRef = ref(null);
+const { height: metaHeight } = useElementSize(metaRef);
+
 const coverSize = computed(() => {
   if (isCompact.value) {
     return Math.round(clamp(Math.min(stageWidth.value * 0.56, availableHeight.value * 0.34), 120, 260));
@@ -198,11 +205,20 @@ const coverSize = computed(() => {
 const textLeft = computed(() => Math.round(coverSize.value * 0.95));
 const coverFade = computed(() => Math.max(32, Math.round(coverSize.value * 0.28)));
 const lyricsHeight = computed(() => {
+  const available = availableHeight.value;
+  if (isCompact.value) return Math.round(clamp(available * 0.3, 150, 260));
   // 普通布局与 57de887 基线一致；仅沉浸使用更大的聚焦窗口
-  const ratio = isCompact.value ? 0.3 : (isImmersive.value ? 0.44 : 0.42);
-  const min = isCompact.value ? 150 : (isImmersive.value ? 220 : 200);
-  const max = isCompact.value ? 260 : (isImmersive.value ? 440 : 420);
-  return Math.round(clamp(availableHeight.value * ratio, min, max));
+  if (!isImmersive.value) return Math.round(clamp(available * 0.42, 200, 420));
+
+  // 沉浸：目标约可用高 61%，但先让位给 metadata 真实底边与底栏边界，
+  // 避免窗口增高后压住右上标题；短窗口自动收缩而不是裁切歌词。
+  const center = available * IMMERSIVE_LYRICS_CENTER;
+  const titleBottom = available * IMMERSIVE_META_TOP + (metaHeight.value || 0) + 16;
+  const maxByTitle = Math.max(0, (center - titleBottom) * 2);
+  const maxByBottom = Math.max(0, (available - 16 - center) * 2);
+  const max = Math.max(180, Math.min(640, maxByTitle, maxByBottom));
+  const min = Math.min(260, max);
+  return Math.round(clamp(available * IMMERSIVE_LYRICS_RATIO, min, max));
 });
 const lyricsPad = computed(() => Math.round(lyricsHeight.value / 2));
 const consoleStyle = computed(() => ({
@@ -210,6 +226,7 @@ const consoleStyle = computed(() => ({
   '--text-left': `${textLeft.value}px`,
   '--cover-fade': `${coverFade.value}px`,
   '--lyrics-height': `${lyricsHeight.value}px`,
+  '--lyrics-center': `${IMMERSIVE_LYRICS_CENTER * 100}%`,
   '--bar-reserve': `${barReserve.value}px`,
   '--scene-right-stop': `${textLeft.value}px`
 }));
@@ -249,7 +266,8 @@ const requesterLabel = computed(() => {
   return `REQ · ${userStore.resolveName(info.enqueuedById, info.enqueuedByName)}`;
 });
 
-// === 歌词：20px 原文 / 24px 当前 / 15px 译文；距离渐隐，手动浏览保底可读 ===
+// === 歌词：普通布局 20px 原文 / 24px 当前 / 15px 译文；
+// 沉浸布局双语同字号同字重，只靠不透明度突出，手动浏览保底可读 ===
 const lyricsScrollRef = ref(null);
 const activeIndex = ref(-1);
 const isFollowing = ref(true);
@@ -313,8 +331,24 @@ function resumeFollow() {
   scrollToActive(true);
 }
 
-/** 距离当前行越远越淡；手动浏览时远处行保底 0.55，避免全部透明。 */
+/**
+ * 普通布局：沿用 57de887 的距离分档（20px 原文 / 24px 当前 / 15px 译文）。
+ * 沉浸布局（含窄容器）：当前组只靠不透明度突出（1 vs 0.42~0.55），
+ * 字号/字重/颜色完全一致；远近只做连续小幅递减，上下消失交给
+ * scroll viewport 的连续 mask，不再按距离突然分档。
+ * 手动浏览（isFollowing=false）时非当前组统一回到 0.55，保证中部各行可读。
+ */
 function lineStyle(index) {
+  if (isImmersive.value) {
+    if (activeIndex.value < 0) return { opacity: 0.55 };
+    const distance = Math.abs(index - activeIndex.value);
+    if (distance === 0) return { opacity: 1 };
+    const opacity = isFollowing.value
+      ? clamp(0.55 - (distance - 1) * 0.045, 0.42, 0.55)
+      : 0.55;
+    return { opacity };
+  }
+
   if (activeIndex.value < 0) return { opacity: 0.78 };
   const distance = Math.abs(index - activeIndex.value);
   let opacity;
@@ -450,7 +484,7 @@ onUnmounted(() => {
   position: absolute;
   left: 0;
   right: 0;
-  top: 58%;
+  top: var(--lyrics-center, 60%);
   height: var(--lyrics-height);
   transform: translateY(-50%);
 }
@@ -605,38 +639,77 @@ onUnmounted(() => {
   transition: color 200ms ease;
 }
 
-/* 仅沉浸（非 compact）：收紧字重与字号；普通布局保持 98a3ef7 基线 */
-.console-stage.is-immersive:not(.is-compact) .lyric-original {
-  font-size: clamp(22px, 1.6vw, 24px);
-  overflow-wrap: anywhere;
-  transition: color 200ms ease;
-  text-shadow: none;
+/* 仅沉浸（非 compact）：原文与译文（任何语言）完全同字号/同字重/同颜色规则，
+   不再显示更小的译文；当前组只靠不透明度突出，不放大、不加粗、不换色、无橙线/阴影。
+   普通布局保持 98a3ef7 基线（20px 原文 / 24px 当前 / 15px 译文）。 */
+.console-stage.is-immersive:not(.is-compact) .lyric-line {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 0.2, 1);
 }
-.console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
-  font-size: clamp(26px, 1.9vw, 28px);
-  font-weight: 500;
+.console-stage.is-immersive:not(.is-compact) .lyric-original,
+.console-stage.is-immersive:not(.is-compact) .lyric-translation {
+  font-size: clamp(22px, 1.6vw, 24px);
+  font-weight: 400;
+  line-height: 1.32;
+  color: rgb(var(--mp-content));
+  overflow-wrap: anywhere;
+  text-shadow: none;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 .console-stage.is-immersive:not(.is-compact) .lyric-translation {
-  font-size: clamp(16px, 1.2vw, 18px);
-  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
+  font-size: clamp(22px, 1.6vw, 24px);
+  font-weight: 400;
+  color: rgb(var(--mp-content));
   text-shadow: none;
 }
 
-/* 沉浸窄歌词列继续按实际容器宽度收敛 */
+/* 沉浸窄容器（含手机/带侧栏）：同样双语同字号/同字重/同颜色，
+   当前组只以不透明度突出；普通 compact 布局保持原位置/字号/配色。 */
+.console-stage.is-immersive.is-compact .lyric-line {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 0;
+  border-left-width: 0;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.console-stage.is-immersive.is-compact .lyric-original,
+.console-stage.is-immersive.is-compact .lyric-translation {
+  font-size: clamp(20px, 5.2vw, 22px);
+  font-weight: 400;
+  line-height: 1.35;
+  color: rgb(var(--mp-content));
+  overflow-wrap: anywhere;
+  text-shadow: none;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.console-stage.is-immersive.is-compact .lyric-translation {
+  margin-top: 2px;
+}
+.console-stage.is-immersive.is-compact .lyric-line.is-active .lyric-original {
+  font-size: clamp(20px, 5.2vw, 22px);
+  font-weight: 400;
+  color: rgb(var(--mp-content));
+  text-shadow: none;
+}
+
+/* 沉浸窄歌词列仍保持 22~24px；长句自然换行，不缩回小译文 */
 @container (max-width: 420px) {
-  .console-stage.is-immersive:not(.is-compact) .lyric-original {
-    font-size: clamp(20px, 7cqi, 22px);
-  }
+  .console-stage.is-immersive:not(.is-compact) .lyric-original,
+  .console-stage.is-immersive:not(.is-compact) .lyric-translation,
   .console-stage.is-immersive:not(.is-compact) .lyric-line.is-active .lyric-original {
-    font-size: clamp(24px, 8.2cqi, 26px);
-  }
-  .console-stage.is-immersive:not(.is-compact) .lyric-translation {
-    font-size: clamp(15px, 5cqi, 16px);
+    font-size: clamp(22px, 7cqi, 24px);
   }
 }
 
-/* 沉浸滚动条视觉隐藏，滚轮/5s 跟随/回到当前行行为不变 */
+/* 沉浸：更长的连续 viewport mask，上下自然消失；滚动条视觉隐藏，
+   滚轮/5s 跟随/回到当前行行为不变 */
 .console-stage.is-immersive:not(.is-compact) .lyrics-scroll {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 84%, transparent 100%);
   scrollbar-width: none;
   -ms-overflow-style: none;
 }

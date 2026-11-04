@@ -21,6 +21,10 @@
 //   6. 右底色优先级：右缘彩色簇 → 右区彩色簇 → 全图主簇 → 中性均值；
 //      白边/黑边只会进入「中性均值」，不会污染彩色主色。
 //      左侧独立取色：左侧大片白色时输出中性灰，不再回退成整图蓝主色。
+//   7. 另算一个「全图代表色」（regions.representative）：按彩色簇占比 + 饱和度
+//      + 少量边缘亲和打分，过滤小面积高饱和噪点，取簇内中低明度带均色。
+//      它只作为可选 metadata 供 createImmersiveScene 使用，不改变上面的普通输出；
+//      这样沉浸底色不会被封面右缘的灰蓝/白边带偏（绿发封面仍偏绿）。
 //
 // 场景化（buildScene）：
 //   - 彩色区域使用上面的「分位带均色 × RGB 压暗」，再按相对亮度上限做等比压暗，
@@ -63,6 +67,15 @@ export const SCENE_DEFAULTS = Object.freeze({
     // 中性回退的亮度区间：稳定、不过亮也不过黑
     minNeutralLuminance: 0.02,
     maxNeutralLuminance: 0.10,
+    // 沉浸代表色：全图色簇内至少占彩色像素的比例（过滤小面积高饱和噪点）
+    representativeMinShare: 0.06,
+    // 代表簇打分：占比为主，饱和度其次，边缘亲和只作小幅修正（避免只追右缘）
+    representativeShareWeight: 0.60,
+    representativeSaturationWeight: 0.35,
+    representativeEdgeWeight: 0.05,
+    // 代表色取值带：排除极端暗部/高光，保留真正的大面积色
+    representativeBandLowQuantile: 0.20,
+    representativeBandHighQuantile: 0.55,
     // 背景亮度高于该阈值时改用深色文字
     darkTextThreshold: 0.18,
     titleContrastTarget: 4.5,
@@ -257,6 +270,96 @@ function emptyRegion() {
     };
 }
 
+// ---------------------------------------------------------------------------
+// 沉浸代表色：全图彩色簇 → 占比 / 饱和度 / 边缘亲和综合打分
+// ---------------------------------------------------------------------------
+//
+// 普通场景的右底色按「右缘 → 右区 → 全图主簇」优先级取色，这对延续封面右缘
+// 很稳，但当封面主体色并不在右缘（例如绿发角色、右缘是灰蓝背景）时会只追到
+// 右缘的灰蓝。沉浸场景因此额外计算一个「全图代表色」：
+//   - 只统计通过彩色/非白/非黑过滤的像素，按 30° 色相簇聚合；
+//   - 占比按彩色像素（而不是含白底的全部像素）计算，避免大块白底稀释主色；
+//   - 小面积高饱和噪点因簇占比低于 representativeMinShare 被直接排除；
+//   - 边缘亲和仅占 5% 权重，用来在同分簇之间偏向封面右缘，不会压过全图占比；
+//   - 取代表簇内的中低明度带均色，而不是整簇或全图 RGB 平均。
+// 该结果只作为额外 metadata 挂在 buildScene 输出上，供 createImmersiveScene
+// 使用；buildScene 的 left/right/title/muted 等既有输出不变。
+
+function createRepresentativeAccumulator() {
+    return {
+        validPixels: 0,
+        chromaticPixels: 0,
+        clusters: new Map()
+    };
+}
+
+function addRepresentativeSample(acc, r, g, b, hsv, nearEdge) {
+    const hueBin = Math.min(11, Math.max(0, Math.floor(hsv.h / 30)));
+    let cluster = acc.clusters.get(hueBin);
+    if (!cluster) {
+        cluster = {
+            hueCenter: hueBin * 30 + 15,
+            weight: 0,
+            saturationWeight: 0,
+            edgeWeight: 0,
+            samples: []
+        };
+        acc.clusters.set(hueBin, cluster);
+    }
+    cluster.weight += 1;
+    cluster.saturationWeight += hsv.s;
+    if (nearEdge) cluster.edgeWeight += 1;
+    cluster.samples.push({ r, g, b, v: hsv.v, weight: 1 });
+}
+
+function finalizeRepresentative(acc, opts) {
+    if (!acc || !(acc.chromaticPixels > 0)) return null;
+    let best = null;
+    for (const cluster of acc.clusters.values()) {
+        const share = cluster.weight / acc.chromaticPixels;
+        if (!(share >= opts.representativeMinShare)) continue;
+        const saturation = cluster.saturationWeight / cluster.weight;
+        const edgeShare = cluster.edgeWeight / cluster.weight;
+        const score = opts.representativeShareWeight * share
+            + opts.representativeSaturationWeight * saturation
+            + opts.representativeEdgeWeight * edgeShare;
+        if (!best || score > best.score) {
+            best = { cluster, share, saturation, edgeShare, score };
+        }
+    }
+    if (!best) return null;
+
+    const totalWeight = sumWeights(best.cluster.samples);
+    if (!(totalWeight > 0)) return null;
+    const sorted = best.cluster.samples.slice().sort((a, b) => a.v - b.v);
+    let band = selectValueBand(
+        sorted,
+        opts.representativeBandLowQuantile,
+        opts.representativeBandHighQuantile,
+        totalWeight
+    );
+    if (band.weight < totalWeight * opts.bandMinShare) {
+        band = selectValueBand(
+            sorted,
+            Math.max(0, opts.representativeBandLowQuantile - 0.10),
+            Math.min(1, opts.representativeBandHighQuantile + 0.15),
+            totalWeight
+        );
+    }
+    const color = weightedAverage(band.samples) || weightedAverage(best.cluster.samples);
+    if (!color) return null;
+
+    return {
+        color,
+        share: best.share,
+        coverage: best.cluster.weight / acc.validPixels,
+        saturation: best.saturation,
+        edgeShare: best.edgeShare,
+        hue: best.cluster.hueCenter,
+        score: best.score
+    };
+}
+
 function sumWeights(samples) {
     let total = 0;
     for (const sample of samples) total += sample.weight;
@@ -419,12 +522,17 @@ function emptyResult(reason) {
         dominant: emptyRegion(),
         left: emptyRegion(),
         right: emptyRegion(),
-        edge: emptyRegion()
+        edge: emptyRegion(),
+        representative: null
     };
 }
 
 /**
  * 从 RGBA 像素缓冲采样主色与左/右/边缘分区色。
+ *
+ * 除既有分区外，还会返回 `representative`（全图代表色 metadata | null）：
+ * { color, share, coverage, saturation, edgeShare, hue, score }。
+ * 该字段不参与 buildScene 的普通颜色输出。
  *
  * @param {Uint8ClampedArray|Uint8Array|number[]} pixels RGBA 排列的像素
  * @param {number} width
@@ -444,6 +552,7 @@ export function sampleCoverRegions(pixels, width, height, options = {}) {
     const left = createAccumulator();
     const right = createAccumulator();
     const edge = createAccumulator();
+    const representativeAcc = createRepresentativeAccumulator();
 
     const leftEnd = w * opts.leftEndRatio;
     const rightStart = w * opts.rightStartRatio;
@@ -464,6 +573,7 @@ export function sampleCoverRegions(pixels, width, height, options = {}) {
                 continue;
             }
             validPixels += 1;
+            representativeAcc.validPixels += 1;
             const r = pixels[offset];
             const g = pixels[offset + 1];
             const b = pixels[offset + 2];
@@ -471,7 +581,11 @@ export function sampleCoverRegions(pixels, width, height, options = {}) {
             const nearWhite = hsv.v >= opts.nearWhiteValue && hsv.s <= opts.nearWhiteSaturation;
             const nearBlack = hsv.v <= opts.nearBlackValue;
             const chromatic = hsv.s >= opts.minSaturation && !nearWhite && !nearBlack;
-            if (chromatic) chromaticPixels += 1;
+            if (chromatic) {
+                chromaticPixels += 1;
+                representativeAcc.chromaticPixels += 1;
+                addRepresentativeSample(representativeAcc, r, g, b, hsv, x >= edgeStart);
+            }
 
             addSample(total, r, g, b, 1, hsv, chromatic);
             if (x < leftEnd) addSample(left, r, g, b, 1, hsv, chromatic);
@@ -504,7 +618,8 @@ export function sampleCoverRegions(pixels, width, height, options = {}) {
         dominant: finalizeRegion(total, opts.neutralChromaticRatio, opts),
         left: finalizeRegion(left, opts.regionChromaticRatio, opts),
         right: finalizeRegion(right, opts.regionChromaticRatio, opts),
-        edge: finalizeRegion(edge, opts.regionChromaticRatio, opts)
+        edge: finalizeRegion(edge, opts.regionChromaticRatio, opts),
+        representative: finalizeRepresentative(representativeAcc, opts)
     };
 }
 
@@ -647,7 +762,7 @@ export function buildScene(regions, options = {}) {
         || regions.dominant?.color
         || regions.average;
 
-    return {
+    const scene = {
         left,
         right,
         base: right,
@@ -662,6 +777,16 @@ export function buildScene(regions, options = {}) {
         },
         contrast: text.contrast
     };
+
+    // 可选 metadata：只给 createImmersiveScene 用来选全图代表色。
+    // buildScene 的 left/right/title/muted 等既有普通输出保持不变。
+    if (regions.representative && regions.representative.color) {
+        scene.representative = {
+            ...regions.representative,
+            color: cloneColor(regions.representative.color)
+        };
+    }
+    return scene;
 }
 
 /**
@@ -709,6 +834,9 @@ export function cloneScene(scene) {
         raw: scene.raw
             ? { left: cloneColor(scene.raw.left), right: cloneColor(scene.raw.right) }
             : scene.raw,
+        ...(scene.representative
+            ? { representative: { ...scene.representative, color: cloneColor(scene.representative.color) } }
+            : {}),
         contrast: scene.contrast ? { ...scene.contrast } : scene.contrast
     };
 }
@@ -749,15 +877,26 @@ function ensureLightContrast(background, foreground, target) {
 }
 
 /**
+ * 全图代表色 → 沉浸暗底。
+ * 只用 RGB 等比明度调整保留色相/饱和关系：代表色越亮压得越深，暖色自然落到深棕，
+ * 绿色落到深绿，蓝色落到明确的深蓝而不是灰蓝。亮度上限保证浅色文字对比。
+ */
+function deriveRepresentativeBackdrop(color) {
+    const luminance = relativeLuminance(color);
+    const target = clamp(0.055 + luminance * 0.19, 0.055, 0.17);
+    return scaleToLuminance(color, target) || { ...color };
+}
+
+/**
  * 从现有封面 scene 派生「沉浸场景」。
  *
  * 只调整背景明度/色彩延展，不修改输入、不改变 buildScene / 采样 / 缓存 /
  * sceneFromTheme 的默认输出。theme / 缺图 / 中性灰场景原样深拷贝，避免把无图弄成彩色。
  *
- * 曲线（基于 base.right 低分位色调 + raw 元信息）：
- *   - base 亮度偏高（亮彩封面）：向 raw 的高光亮度温和提亮，并混入少量 raw 色彩，
- *     保留更多明度与适度色彩（不荧光、不压成灰蓝）。
- *   - base 亮度偏低（暗暖封面）：继续压深，维持深色延展，不把亮橙高光当背景。
+ * 取色（优先全图代表色，老 scene 无 metadata 时退回原右缘曲线）：
+ *   - 有 representative：用全图彩色簇的代表色派生暗底，避免只追右缘
+ *     （绿发封面不再被右缘灰蓝带走；蓝封面仍蓝、暖封面深棕、绿封面偏绿）。
+ *   - 无 representative（主题/旧缓存/手写 scene）：沿用原 right 低分位 + raw 曲线。
  *   - 左底：中性白底可保留少量来自白底的明度并轻微接色；彩色/暗左底保持深色。
  *   - 文字：保持浅色，当前大字号歌词对比 >= 3:1，metadata 略低；不把高亮改黑。
  *
@@ -777,29 +916,36 @@ export function createImmersiveScene(baseScene) {
     const left = normalizeRgb(baseScene.left) || right;
     const rawRight = normalizeRgb(baseScene.raw?.right) || right;
     const rawLeft = normalizeRgb(baseScene.raw?.left) || left;
+    const representative = normalizeRgb(baseScene.representative?.color);
 
-    const baseLum = relativeLuminance(right);
-    const rawLum = relativeLuminance(rawRight);
-    const lift = smoothstep(0.06, 0.15, baseLum);
-    const liftedLum = Math.min(0.24, baseLum + Math.max(0, rawLum - baseLum) * 0.22);
-    const deepenedLum = baseLum * 0.30;
-    const targetLum = deepenedLum + (liftedLum - deepenedLum) * lift;
+    let derivedRight;
+    if (representative) {
+        derivedRight = deriveRepresentativeBackdrop(representative);
+    } else {
+        const baseLum = relativeLuminance(right);
+        const rawLum = relativeLuminance(rawRight);
+        const lift = smoothstep(0.06, 0.15, baseLum);
+        const liftedLum = Math.min(0.24, baseLum + Math.max(0, rawLum - baseLum) * 0.22);
+        const deepenedLum = baseLum * 0.30;
+        const targetLum = deepenedLum + (liftedLum - deepenedLum) * lift;
 
-    // 保留 base 低分位色调，只做 RGB 等比明度调整 + 少量 raw 色彩混合
-    const baseTarget = scaleToLuminance(right, targetLum) || right;
-    const rawTarget = scaleToLuminance(rawRight, targetLum) || rawRight;
-    const rawWeight = 0.10 + 0.30 * lift;
-    const derivedRight = mixRgb(baseTarget, rawTarget, rawWeight);
+        // 保留 base 低分位色调，只做 RGB 等比明度调整 + 少量 raw 色彩混合
+        const baseTarget = scaleToLuminance(right, targetLum) || right;
+        const rawTarget = scaleToLuminance(rawRight, targetLum) || rawRight;
+        const rawWeight = 0.10 + 0.30 * lift;
+        derivedRight = mixRgb(baseTarget, rawTarget, rawWeight);
+    }
 
     // 左底：中性白底保留一点明度并轻微接色；暗/彩色左底继续深色延展
     const leftHsv = rgbToHsv(left.r, left.g, left.b);
     const leftLum = relativeLuminance(left);
     const rawLeftLum = relativeLuminance(rawLeft);
+    const leftMix = representative ? 0.24 : 0.15;
     let derivedLeft;
     if (leftHsv.s < 0.12 && rawLeftLum > 0.5) {
         const leftTargetLum = Math.min(0.13, leftLum + (rawLeftLum - leftLum) * 0.08);
         const liftedLeft = scaleToLuminance(left, leftTargetLum) || left;
-        derivedLeft = mixRgb(liftedLeft, derivedRight, 0.15);
+        derivedLeft = mixRgb(liftedLeft, derivedRight, leftMix);
     } else if (leftLum < 0.05) {
         derivedLeft = scaleToLuminance(left, leftLum * 0.8) || left;
     } else {
