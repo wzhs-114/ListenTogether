@@ -68,6 +68,8 @@ export const usePlayerStore = defineStore('player', () => {
     const localProgress = ref(0);
     const isBuffering = ref(false);
     const isErrorState = ref(false);
+    // 本机声音恢复：按钮只递增这个令牌，由 useAudio 消费；不发送任何房间控制。
+    const audioRetryNonce = ref(0);
 
     // 投票切歌相关
     const isVoteSkipEnabled = ref(false);
@@ -246,6 +248,10 @@ export const usePlayerStore = defineStore('player', () => {
     };
 
     const requestResync = () => socketService.send(WS_DEST.RESYNC);
+    // 仅重试本机 audio；不 pause/切歌/seek，也不重建房间连接。
+    const requestAudioRetry = () => {
+        audioRetryNonce.value += 1;
+    };
 
     // --- 指令发送 ---
     const playNext = () => requireAuth() && checkCooldown() && socketService.send(WS_DEST.PLAYER_NEXT);
@@ -350,10 +356,11 @@ export const usePlayerStore = defineStore('player', () => {
         isPauseLocked, isSkipLocked, isPlayModeLocked, isSeekLocked, playbackId, seekRevision,
         connected, isLoading, lyricText, translatedLyricText, lyricStatus, lyricError,
         seekPreviewMs, seekPending,
-        localProgress, isBuffering, isErrorState, streamListenerCount, streamActive,
+        localProgress, isBuffering, isErrorState, audioRetryNonce, streamListenerCount, streamActive,
         isVoteSkipEnabled, voteSkipThreshold, voteSkipWaitTime, currentVotes, eligibleUsers,
         canPrevious, previousVotes, navigationVoteDirection,
         connect, tryReconnect, getCurrentProgress, getDisplayProgress, syncState, // 导出 syncState
+        requestAudioRetry,
         playNext, playPrevious, togglePause, cyclePlayMode,
         enqueue, enqueuePlaylist, topSong, removeSong,
         bindAccount, renameUser, sendChatMessage, sendLike,

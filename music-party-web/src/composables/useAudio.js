@@ -3,12 +3,27 @@
 import { ref, onMounted, onUnmounted, watch } from 'vue';
 import { socketService } from '../services/socket';
 import { WS_DEST } from '../constants/api';
+import { audioDiagnostics, sanitizePlaybackError } from '../utils/audioDiagnostics';
+import { createAudioRecovery } from '../utils/audioRecovery';
 
 // 阈值常量
 const ENDED_RESYNC_DELAY = 2500;       // 当前曲播完但服务器未推新曲时，等待多久后主动重同步
-const STALL_TIMEOUT = 8000;            // 持续缓冲超时（ms），超时后重载 + 重同步
 const POSITION_STATE_INTERVAL = 1000;  // setPositionState 节流间隔（ms）
 const SHELL_NOTIFY_INTERVAL = 15000;   // 安卓原生壳通知栏进度刷新间隔（ms）
+const RECOVERY_ERROR_GRACE_MS = 250;   // 切歌后短暂窗口内忽略迟到 error
+const DIAGNOSTICS_SAMPLE_INTERVAL = 1000;
+
+// 本机声音恢复：以实际媒体时间是否前进为准，事件本身不算成功。
+const RECOVERY_CONFIG = {
+    maxAttempts: 3,
+    initialDelayMs: 8000,
+    retryDelayMs: 3000,
+    longRetryDelayMs: 6000,
+    errorRetryDelayMs: 1500,
+    verifyMs: 4000,
+    successWindowMs: 1500,
+    successAdvanceMs: 500,
+};
 
 export function useAudio(audioRef, playerStore) {
     const localProgress = ref(0);
@@ -19,9 +34,21 @@ export function useAudio(audioRef, playerStore) {
     let wakeLock = null;
     let endedTimer = null;
     let endedTrackId = null;
-    let stallTimer = null;
+    let endedPlaybackId = '';
     let lastPositionStateAt = 0;
     let lastShellNotifyAt = 0;
+
+    // === 会话/异步守卫 ===
+    let playSeq = 0;
+    let sessionEpoch = 0;
+    let sessionStartedAt = Date.now();
+    let lastDiagAt = 0;
+    let lastDiagEvent = '';
+    let lastDiagEventAt = 0;
+
+    const recovery = createAudioRecovery(RECOVERY_CONFIG);
+    let recoveryAlignment = { attempt: 0, done: false };
+    let suppressCorrectionUntil = 0;
 
     // === 服务器 seek 对齐 ===
     // 仅当 PlayerState.seekRevision 变化（= 有一次成功 seek）时强制应用服务器目标位置；
@@ -30,8 +57,62 @@ export function useAudio(audioRef, playerStore) {
     let lastSeekPlaybackId = playerStore.playbackId || '';
     let pendingSeekTarget = null; // { playbackId, revision, targetMs }
 
+    const getAudio = () => audioRef.value;
+
+    const getTargetMs = () => {
+        try {
+            const value = Number(playerStore.getCurrentProgress());
+            return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+        } catch (error) {
+            return 0;
+        }
+    };
+
+    const recordDiagnostics = (event, stage = '', extra = {}, force = false) => {
+        const now = Date.now();
+        if (!force && event === lastDiagEvent && now - lastDiagEventAt < 500) return;
+        lastDiagEvent = event;
+        lastDiagEventAt = now;
+        const audio = getAudio();
+        try {
+            audioDiagnostics.record({
+                t: now,
+                event,
+                stage,
+                elapsedMs: Math.max(0, now - sessionStartedAt),
+                readyState: audio ? audio.readyState : undefined,
+                networkState: audio ? audio.networkState : undefined,
+                paused: audio ? !!audio.paused : undefined,
+                actualMs: audio ? Math.round((audio.currentTime || 0) * 1000) : 0,
+                targetMs: getTargetMs(),
+                error: extra.error || '',
+                attempt: extra.attempt ?? recovery.attempts()
+            });
+        } catch (error) {
+            // 诊断绝不影响播放。
+        }
+    };
+
+    const toAbsoluteUrl = (value) => {
+        if (typeof document === 'undefined') return value || '';
+        try {
+            return new URL(value, document.baseURI).href;
+        } catch (error) {
+            return value || '';
+        }
+    };
+
+    const audioMatchesCurrentSource = () => {
+        const audio = getAudio();
+        const expected = playerStore.nowPlaying?.music?.url;
+        if (!audio || !expected) return false;
+        const actual = audio.currentSrc;
+        if (!actual) return true; // 尚未建立 currentSrc，不据此丢弃事件
+        return actual === toAbsoluteUrl(expected);
+    };
+
     const applyServerSeekTarget = (playbackId, revision) => {
-        const audio = audioRef.value;
+        const audio = getAudio();
         if (!audio || !playerStore.nowPlaying) return;
         const targetMs = playerStore.getCurrentProgress();
         if (!Number.isFinite(targetMs)) return;
@@ -61,7 +142,7 @@ export function useAudio(audioRef, playerStore) {
             pendingSeekTarget = null;
             return;
         }
-        const audio = audioRef.value;
+        const audio = getAudio();
         if (!audio) return;
         if (audio.readyState < 1) return;
         pendingSeekTarget = null;
@@ -75,22 +156,60 @@ export function useAudio(audioRef, playerStore) {
         playerStore.localProgress = Math.round(targetMs);
     };
 
-    watch(
-        [() => playerStore.seekRevision, () => playerStore.playbackId],
-        ([revision, playbackId]) => {
-            // 第一帧 / 切歌 / 重连后播放标识变化：只建立基线，不把旧 seek 目标硬套到新曲
-            if (lastSeekRevision === null || lastSeekPlaybackId !== playbackId) {
-                lastSeekRevision = revision;
-                lastSeekPlaybackId = playbackId;
-                pendingSeekTarget = null;
-                return;
-            }
-            if (revision !== lastSeekRevision) {
-                lastSeekRevision = revision;
-                applyServerSeekTarget(playbackId, revision);
-            }
+    // 恢复尝试成功后只做一次“跟房间当前位置”的对齐；不要和 200ms 纠偏抢。
+    const maybeAlignRecoveryTarget = () => {
+        if (!recovery.isAttempting()) return false;
+        const audio = getAudio();
+        if (!audio || audio.readyState < 2 || !playerStore.nowPlaying) return false;
+        const attempt = recovery.attempts();
+        if (!recoveryAlignment.attempt || recoveryAlignment.attempt !== attempt) {
+            recoveryAlignment = { attempt, done: false };
         }
-    );
+        if (recoveryAlignment.done) return false;
+
+        const targetMs = playerStore.getCurrentProgress();
+        if (!Number.isFinite(targetMs) || targetMs <= 0) {
+            recoveryAlignment.done = true;
+            return false;
+        }
+
+        try {
+            const duration = Number(audio.duration);
+            let targetSec = targetMs / 1000;
+            if (Number.isFinite(duration) && duration > 0) {
+                targetSec = Math.min(targetSec, Math.max(0, duration - 0.25));
+            }
+            const seekable = audio.seekable;
+            if (seekable && seekable.length > 0) {
+                const target = targetSec;
+                let inRange = false;
+                for (let i = 0; i < seekable.length; i += 1) {
+                    if (target >= seekable.start(i) - 0.25 && target <= seekable.end(i) + 0.25) {
+                        inRange = true;
+                        break;
+                    }
+                }
+                if (!inRange) {
+                    recoveryAlignment.done = true;
+                    recordDiagnostics('align-skipped', 'recovery', { attempt }, true);
+                    return false;
+                }
+            }
+            audio.currentTime = targetSec;
+            recoveryAlignment.done = true;
+            recovery.noteAlignment({ now: Date.now(), currentTimeMs: targetSec * 1000 });
+            suppressCorrectionUntil = Date.now() + 2000;
+            recordDiagnostics('align', 'recovery', { attempt }, true);
+            return true;
+        } catch (error) {
+            recoveryAlignment.done = true;
+            recordDiagnostics('align-failed', 'recovery', {
+                attempt,
+                error: sanitizePlaybackError(error)
+            }, true);
+            return false;
+        }
+    };
 
     // 请求唤醒锁 (防止 WebSocket 断连)
     const requestWakeLock = async () => {
@@ -153,108 +272,289 @@ export function useAudio(audioRef, playerStore) {
         }));
     };
 
-    // 尝试播放并处理浏览器拦截
+    // 尝试播放并处理浏览器拦截；play() resolve 不等于恢复成功，只有实际时间前进才算。
     const safePlay = async () => {
-        if (!audioRef.value || !playerStore.nowPlaying) return;
+        const audio = getAudio();
+        if (!audio || !playerStore.nowPlaying || playerStore.isPaused) return;
+        const seq = ++playSeq;
+        const epoch = sessionEpoch;
 
         try {
-            await audioRef.value.play();
-            isErrorState.value = false;
+            await audio.play();
+            if (seq !== playSeq || epoch !== sessionEpoch) return;
             updateMediaSession();
             requestWakeLock();
+            recordDiagnostics('play-resolved', 'play');
         } catch (e) {
-            if (e.name === 'NotAllowedError') {
-                console.warn("Autoplay blocked. User interaction required.");
-            } else if (e.name !== 'AbortError') {
-                console.warn("Play failed:", e);
+            if (seq !== playSeq || epoch !== sessionEpoch) return;
+            const errorName = sanitizePlaybackError(e);
+            recordDiagnostics('play-rejected', 'play', { error: errorName }, true);
+            if (e?.name === 'AbortError') return;
+            if (e?.name === 'NotAllowedError') {
+                isBuffering.value = false;
+                isErrorState.value = true;
+                retryCount.value = recovery.attempts();
+                recovery.forceFailure('autoplay-blocked');
+                recordDiagnostics('play-blocked', 'failure', { error: errorName }, true);
+                return;
             }
+            // 其他 play rejection 交给 error/stalled/时间看门狗，不在这里做无限重试。
         }
     };
 
-    // === 1. 监听资源加载 (canplay) ===
+    const performRecoveryAttempt = (attempt, reason) => {
+        const audio = getAudio();
+        if (!audio || !playerStore.nowPlaying?.music?.url) return;
+        recoveryAlignment = { attempt, done: false };
+        isErrorState.value = false;
+        isBuffering.value = true;
+        retryCount.value = attempt;
+        playSeq += 1;
+        recordDiagnostics('retry', 'recovery', { attempt }, true);
+
+        try {
+            // load() 会中止 seek；清除上一轮 stuck seeking 的宽限，给新请求重新计时。
+            recovery.noteReloadStarted({ now: Date.now(), currentTimeMs: 0 });
+            audio.load();
+        } catch (error) {
+            recordDiagnostics('retry-load-failed', 'recovery', {
+                attempt,
+                error: sanitizePlaybackError(error)
+            }, true);
+        }
+
+        // load() 后主动起播一次；canplay 还会再尝试。两者都受同一 session 守卫。
+        if (!playerStore.isPaused) void safePlay();
+
+        // 只请求既有房间状态，不发送暂停/切歌/seek，也不强制重建已连接 socket。
+        playerStore.tryReconnect();
+        socketService.send(WS_DEST.RESYNC);
+    };
+
+    const handleRecoveryAction = (action) => {
+        if (!action || action.type === 'none') return;
+        if (action.type === 'attempt') {
+            performRecoveryAttempt(action.attempt, action.reason);
+            return;
+        }
+        if (action.type === 'success') {
+            recoveryAlignment.done = true;
+            suppressCorrectionUntil = Date.now() + 1000;
+            isErrorState.value = false;
+            isBuffering.value = false;
+            retryCount.value = 0;
+            flushPendingSeekTarget();
+            recordDiagnostics('success', 'recovery', { attempt: 0 }, true);
+            return;
+        }
+        if (action.type === 'exhausted') {
+            recoveryAlignment.done = true;
+            isBuffering.value = false;
+            isErrorState.value = true;
+            retryCount.value = recovery.attempts();
+            recordDiagnostics('exhausted', 'failure', { attempt: recovery.attempts() }, true);
+        }
+    };
+
+    const resetPlaybackSession = (reason) => {
+        sessionEpoch += 1;
+        playSeq += 1;
+        clearTimeout(endedTimer);
+        endedTimer = null;
+        endedTrackId = null;
+        endedPlaybackId = '';
+        recoveryAlignment = { attempt: 0, done: false };
+        suppressCorrectionUntil = 0;
+        pendingSeekTarget = null;
+        recovery.startSession({ now: Date.now(), currentTimeMs: 0 });
+        sessionStartedAt = Date.now();
+        retryCount.value = 0;
+        isErrorState.value = false;
+        recordDiagnostics('session-start', reason, {}, true);
+    };
+
+    // === 1. 监听资源加载 (canplay/seeked) ===
     const checkAutoPlay = () => {
         if (!playerStore.nowPlaying) return;
         isBuffering.value = false;
-        clearTimeout(endedTimer);   // 新曲已到位，取消 ended 重同步等待
-        clearTimeout(stallTimer);
+        clearTimeout(endedTimer);
 
         // 服务端 seek 目标若因音频未 ready 被暂存，在 canplay 后应用一次
         flushPendingSeekTarget();
+        maybeAlignRecoveryTarget();
 
         if (playerStore.isPaused) {
-            audioRef.value.pause();
+            getAudio()?.pause();
         } else {
-            safePlay();
+            void safePlay();
         }
+        recordDiagnostics('canplay', 'media');
+    };
+
+    const handleSeeked = () => {
+        const audio = getAudio();
+        if (audio) {
+            recovery.noteSeeking({
+                now: Date.now(),
+                currentTimeMs: audio.currentTime * 1000,
+                seeking: false
+            });
+        }
+        recordDiagnostics('seeked', 'media');
+        checkAutoPlay();
     };
 
     // === 2. 监听后端状态变化 ===
     watch(() => playerStore.isPaused, (newPaused) => {
-        if (!audioRef.value) return;
+        const audio = getAudio();
+        if (!audio) return;
+        const now = Date.now();
         if (newPaused) {
-            audioRef.value.pause();
-            navigator.mediaSession.playbackState = 'paused';
+            playSeq += 1;
+            audio.pause();
+            isBuffering.value = false;
+            recovery.notePaused({
+                now,
+                currentTimeMs: audio.currentTime * 1000,
+                paused: true
+            });
+            if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
             releaseWakeLock();
+            recordDiagnostics('paused', 'control', {}, true);
         } else {
-            safePlay();
-            navigator.mediaSession.playbackState = 'playing';
+            recovery.notePaused({
+                now,
+                currentTimeMs: audio.currentTime * 1000,
+                paused: false
+            });
+            void safePlay();
+            if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+            recordDiagnostics('resumed', 'control', {}, true);
         }
         notifyAndroidShell();
     });
 
-    // === 3. 监听切歌 ===
-    watch(() => playerStore.nowPlaying?.music?.id, () => {
-        // 服务器已推新曲（或清空），取消 ended 重同步等待
-        clearTimeout(endedTimer);
-        endedTrackId = null;
+    // === 3. 监听切歌/重播/换源 ===
+    let lastPlaybackKey = '';
+    let lastMusic = null;
 
-        // 更新媒体中心信息 (锁屏显示)
-        if ('mediaSession' in navigator && playerStore.nowPlaying) {
-            const music = playerStore.nowPlaying.music;
+    const getPlaybackKey = () => {
+        const music = playerStore.nowPlaying?.music;
+        if (!music) return '';
+        return `${playerStore.playbackId || ''}\u0000${music.id || ''}\u0000${music.url || ''}`;
+    };
+
+    const applyPlaybackChange = ([key, loading]) => {
+        const music = playerStore.nowPlaying?.music;
+
+        // 服务器短暂 nowPlaying=null 且 isLoading：保留 lastGoodUrl 与当前会话，
+        // 不要清 src、不要打断上一首，也不要把恢复会话判死。
+        if (!music) {
+            if (loading) {
+                recordDiagnostics('playback-null', 'session');
+                return;
+            }
+            if (lastPlaybackKey === '' && !lastMusic) return;
+            lastPlaybackKey = '';
+            lastMusic = null;
+            sessionEpoch += 1;
+            playSeq += 1;
+            clearTimeout(endedTimer);
+            endedTimer = null;
+            endedTrackId = null;
+            endedPlaybackId = '';
+            recovery.stopSession();
+            recoveryAlignment = { attempt: 0, done: false };
+            suppressCorrectionUntil = 0;
+            isBuffering.value = false;
+            isErrorState.value = false;
+            retryCount.value = 0;
+            getAudio()?.pause();
+            recordDiagnostics('playback-clear', 'session', {}, true);
+            return;
+        }
+
+        if (key === lastPlaybackKey) return;
+
+        const previousMusic = lastMusic;
+        const sameSource = !!previousMusic
+            && previousMusic.id === music.id
+            && previousMusic.url === music.url;
+        lastPlaybackKey = key;
+        lastMusic = music;
+
+        resetPlaybackSession('track-change');
+        const audio = getAudio();
+        const hasLiveAudio = !!audio && !audio.paused && audio.readyState >= 2;
+        // 同一 URL 只换 playbackId 时音频可能仍在播；此时不要把界面锁进“缓冲中”。
+        isBuffering.value = !playerStore.isPaused && (!sameSource || !hasLiveAudio);
+
+        if ('mediaSession' in navigator) {
             navigator.mediaSession.metadata = new MediaMetadata({
                 title: music.name,
                 artist: music.artists.join(' / '),
                 artwork: [{ src: music.coverUrl, sizes: '512x512', type: 'image/png' }]
             });
         }
-
-        retryCount.value = 0;
-        isErrorState.value = false;
         updateMediaSession();
         notifyAndroidShell();
-    });
 
-    // === 4. 错误重试机制 ===
+        // 同一 URL 的重播/新 playbackId 不会让浏览器自动重载；结束时显式重载。
+        if (sameSource && audio && (audio.ended || (audio.paused && !playerStore.isPaused))) {
+            try {
+                audio.load();
+            } catch (error) {
+                recordDiagnostics('replay-load-failed', 'session', {
+                    error: sanitizePlaybackError(error)
+                }, true);
+            }
+            if (!playerStore.isPaused) void safePlay();
+        }
+    };
+
+    watch([getPlaybackKey, () => playerStore.isLoading], applyPlaybackChange, { immediate: true });
+
+    // === 4. 错误重试：由恢复控制器决定次数/间隔，不再用裸 1.5s timer ===
     const handleError = () => {
-        if (!playerStore.nowPlaying?.music?.url) return;
+        const audio = getAudio();
+        const now = Date.now();
+        const expected = playerStore.nowPlaying?.music?.url;
+        const errorName = sanitizePlaybackError(audio?.error);
+        recordDiagnostics('error', 'media', { error: errorName }, true);
 
-        if (audioRef.value && audioRef.value.error && audioRef.value.error.code === 20) return;
-
-        isBuffering.value = false;
-        if (retryCount.value >= 3) {
-            isErrorState.value = true;
+        if (!expected) {
+            recordDiagnostics('error-no-source', 'media', { error: errorName }, true);
             return;
         }
+        if (!audioMatchesCurrentSource()) {
+            recordDiagnostics('error-stale-source', 'media', { error: errorName }, true);
+            return;
+        }
+        if (now - sessionStartedAt < RECOVERY_ERROR_GRACE_MS) {
+            recordDiagnostics('error-grace-ignored', 'media', { error: errorName }, true);
+            return;
+        }
+        if (playerStore.isPaused || recovery.isExhausted() || isErrorState.value) return;
 
-        retryCount.value++;
-        console.log(`Retry audio (${retryCount.value})...`);
-        setTimeout(() => {
-            if (audioRef.value) {
-                audioRef.value.load();
-            }
-        }, 1500);
+        isBuffering.value = true;
+        recovery.noteError({ now });
     };
 
     // === 5. 音频自然结束兜底：服务器没推新曲就主动重同步 ===
     const handleEnded = () => {
         if (playerStore.isPaused) return; // 服务器暂停态：保持暂停，不动作
+        recovery.noteEnded({ now: Date.now() });
+        isBuffering.value = false;
+        recordDiagnostics('ended', 'media', {}, true);
 
         endedTrackId = playerStore.nowPlaying?.music?.id ?? null;
+        endedPlaybackId = playerStore.playbackId || '';
         clearTimeout(endedTimer);
         endedTimer = setTimeout(() => {
             const currentId = playerStore.nowPlaying?.music?.id ?? null;
+            const currentPlaybackId = playerStore.playbackId || '';
             // 超时仍停留在同一曲（或无曲目）→ 服务器广播丢失/连接异常
-            if (currentId === endedTrackId) {
+            if (currentId === endedTrackId && currentPlaybackId === endedPlaybackId) {
                 console.warn('[Ended] No next track pushed, forcing resync...');
                 playerStore.tryReconnect();
                 socketService.send(WS_DEST.RESYNC);
@@ -262,24 +562,48 @@ export function useAudio(audioRef, playerStore) {
         }, ENDED_RESYNC_DELAY);
     };
 
-    // === 6. 持续缓冲看门狗：不再无限干等 ===
+    // === 6. 媒体事件：只更新 UI/诊断；超时由 200ms 时间看门狗决定 ===
     const onWaiting = () => {
+        if (!playerStore.nowPlaying) return;
+        recovery.noteWaiting();
+        if (playerStore.isPaused || recovery.isExhausted() || isErrorState.value) return;
         isBuffering.value = true;
-        clearTimeout(stallTimer);
-        stallTimer = setTimeout(() => {
-            if (audioRef.value && !playerStore.isPaused) {
-                console.warn('[Stall] Buffer timeout, reloading audio...');
-                audioRef.value.load();
-                playerStore.tryReconnect();
-                socketService.send(WS_DEST.RESYNC);
-            }
-        }, STALL_TIMEOUT);
+        recordDiagnostics('waiting', 'media');
+    };
+
+    const onStalled = () => {
+        if (!playerStore.nowPlaying) return;
+        if (playerStore.isPaused || recovery.isExhausted() || isErrorState.value) return;
+        isBuffering.value = true;
+        recordDiagnostics('stalled', 'media');
+    };
+
+    const onLoadStart = () => {
+        if (!playerStore.nowPlaying) return;
+        if (recovery.isExhausted() || isErrorState.value) return;
+        if (!playerStore.isPaused) isBuffering.value = true;
+        recordDiagnostics('loadstart', 'media');
+    };
+
+    const onSeeking = () => {
+        const audio = getAudio();
+        if (!audio) return;
+        recovery.noteSeeking({
+            now: Date.now(),
+            currentTimeMs: audio.currentTime * 1000,
+            seeking: true
+        });
+        recordDiagnostics('seeking', 'media');
+    };
+
+    const onSuspended = () => {
+        recordDiagnostics('suspend', 'media');
     };
 
     const onPlaying = () => {
         isBuffering.value = false;
-        clearTimeout(stallTimer);
         flushPendingSeekTarget();
+        recordDiagnostics('playing', 'media');
     };
 
     // 页面可见性变化监听
@@ -303,7 +627,29 @@ export function useAudio(audioRef, playerStore) {
         }
     };
 
-    // === 7. 进度条同步 ===
+    // 手动“重试播放”：只重置本机恢复预算并触发一次本地 load，不发送房间控制。
+    watch(() => playerStore.audioRetryNonce, () => {
+        const audio = getAudio();
+        if (!audio || !playerStore.nowPlaying?.music?.url) return;
+        if (playerStore.isPaused) {
+            recordDiagnostics('manual-retry-blocked', 'recovery', {}, true);
+            return;
+        }
+        playSeq += 1;
+        isErrorState.value = false;
+        isBuffering.value = true;
+        retryCount.value = 0;
+        const now = Date.now();
+        if (!recovery.isActive()) {
+            recovery.startSession({ now, currentTimeMs: audio.currentTime * 1000 });
+        }
+        recovery.requestManualRetry({ now, currentTimeMs: audio.currentTime * 1000 });
+        recoveryAlignment = { attempt: 0, done: false };
+        suppressCorrectionUntil = 0;
+        recordDiagnostics('manual-retry', 'recovery', {}, true);
+    });
+
+    // === 7. 进度条同步与恢复看门狗 ===
     onMounted(() => {
         document.addEventListener('visibilitychange', handleVisibilityChange);
         window.addEventListener('online', handleNetworkChange);
@@ -317,8 +663,17 @@ export function useAudio(audioRef, playerStore) {
         }
 
         syncTimer = setInterval(() => {
+            const now = Date.now();
+            const audio = getAudio();
+
             if (!playerStore.nowPlaying) {
-                localProgress.value = 0;
+                // 服务器短暂 null 但 isLoading：AudioEngine 仍保留 lastGoodUrl，
+                // 进度继续跟随实际音频，不要显示成 0 并打断下一首。
+                if (playerStore.isLoading && audio && !audio.paused) {
+                    localProgress.value = audio.currentTime * 1000;
+                } else {
+                    localProgress.value = 0;
+                }
                 return;
             }
 
@@ -329,32 +684,50 @@ export function useAudio(audioRef, playerStore) {
             const targetTime = playerStore.getCurrentProgress();
 
             // 2. 更新 UI 绑定值 (localProgress)
-            if (audioRef.value && !audioRef.value.paused) {
-                localProgress.value = audioRef.value.currentTime * 1000;
+            if (audio && !audio.paused) {
+                localProgress.value = audio.currentTime * 1000;
             } else {
                 localProgress.value = targetTime;
             }
 
-            // 3. 强行同步逻辑 (纠偏)
-            if (audioRef.value && !isBuffering.value && !isErrorState.value) {
+            // 3. 强行同步逻辑 (纠偏)：恢复尝试/验证/对齐期间不抢媒体控制权。
+            if (audio && !isBuffering.value && !isErrorState.value
+                && !recovery.isAttempting() && now > suppressCorrectionUntil) {
                 if (playerStore.isPaused) {
-                    if (Math.abs(audioRef.value.currentTime * 1000 - targetTime) > 200) {
-                        audioRef.value.currentTime = targetTime / 1000;
+                    if (Math.abs(audio.currentTime * 1000 - targetTime) > 200) {
+                        audio.currentTime = targetTime / 1000;
                     }
                 } else {
-                    const domTime = audioRef.value.currentTime * 1000;
+                    const domTime = audio.currentTime * 1000;
                     const threshold = document.hidden ? 10000 : 2000;
                     if (Math.abs(domTime - targetTime) > threshold) {
-                        if (audioRef.value.readyState >= 2) {
+                        if (audio.readyState >= 2) {
                             console.log(`[Sync] Correcting time (${document.hidden ? 'bg' : 'fg'}): ${domTime} -> ${targetTime}`);
-                            audioRef.value.currentTime = targetTime / 1000;
+                            audio.currentTime = targetTime / 1000;
                         }
                     }
                 }
             }
 
-            // 4. 锁屏/通知栏真实进度（节流，避免每 200ms 都调用）
-            const now = Date.now();
+            // 4. 恢复看门狗：实际媒体时间是否前进，而不是 waiting/playing 事件次数。
+            if (audio) {
+                const action = recovery.tick({
+                    now,
+                    currentTimeMs: audio.currentTime * 1000,
+                    paused: playerStore.isPaused,
+                    seeking: !!audio.seeking,
+                    hasTrack: true
+                });
+                handleRecoveryAction(action);
+            }
+
+            // 5. 每秒一条脱敏采样，便于重开后回看最近约 100 秒。
+            if (now - lastDiagAt >= DIAGNOSTICS_SAMPLE_INTERVAL) {
+                lastDiagAt = now;
+                recordDiagnostics('sample', 'periodic', {}, true);
+            }
+
+            // 6. 锁屏/通知栏真实进度（节流，避免每 200ms 都调用）
             if (now - lastPositionStateAt >= POSITION_STATE_INTERVAL
                 && 'mediaSession' in navigator && navigator.mediaSession.setPositionState) {
                 lastPositionStateAt = now;
@@ -369,7 +742,7 @@ export function useAudio(audioRef, playerStore) {
                 }
             }
 
-            // 5. 安卓原生壳：定期刷新通知栏进度（WebView 无原生 MediaSession，靠轮询补偿）
+            // 7. 安卓原生壳：定期刷新通知栏进度（WebView 无原生 MediaSession，靠轮询补偿）
             if (now - lastShellNotifyAt >= SHELL_NOTIFY_INTERVAL) {
                 lastShellNotifyAt = now;
                 notifyAndroidShell();
@@ -378,6 +751,9 @@ export function useAudio(audioRef, playerStore) {
     });
 
     onUnmounted(() => {
+        sessionEpoch += 1;
+        playSeq += 1;
+        recovery.stopSession();
         if (typeof window !== 'undefined') {
             delete window.MusicPartyControl;
         }
@@ -385,7 +761,6 @@ export function useAudio(audioRef, playerStore) {
         window.removeEventListener('online', handleNetworkChange);
         clearInterval(syncTimer);
         clearTimeout(endedTimer);
-        clearTimeout(stallTimer);
         releaseWakeLock();
     });
 
@@ -396,8 +771,13 @@ export function useAudio(audioRef, playerStore) {
         retryCount,
         handleError,
         checkAutoPlay,
+        handleSeeked,
         handleEnded,
         onWaiting,
+        onStalled,
+        onLoadStart,
+        onSeeking,
+        onSuspended,
         onPlaying
     };
 }

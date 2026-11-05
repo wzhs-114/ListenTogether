@@ -76,7 +76,30 @@
           </button>
         </h2>
 
-        <p class="mt-0.5 truncate text-xs leading-tight transition-colors duration-300 scene-muted"
+        <p v-if="player.isErrorState && nowPlaying"
+           class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-red-600"
+        >
+          <span class="min-w-0 truncate">本机声音恢复失败</span>
+          <button
+              type="button"
+              class="shrink-0 underline underline-offset-2 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="player.isPaused"
+              :title="player.isPaused ? '房间已暂停，恢复播放后可重试' : '仅重试本机播放，不改变房间播放状态'"
+              @click="retryAudio"
+          >
+            重试播放
+          </button>
+          <button
+              type="button"
+              class="shrink-0 underline underline-offset-2 hover:text-red-700"
+              title="复制本机脱敏播放诊断（不含完整 URL、账号或密码）"
+              aria-label="复制播放诊断"
+              @click="copyAudioDiagnostics"
+          >
+            复制诊断
+          </button>
+        </p>
+        <p v-else class="mt-0.5 truncate text-xs leading-tight transition-colors duration-300 scene-muted"
            :class="!player.connected ? 'text-orange-500 animate-pulse' : ''"
         >
           {{
@@ -331,6 +354,7 @@ import { performPersonalLikeFlow } from '../utils/personalLikeFlow';
 import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, SkipBack, Play, Pause, Volume2, Volume1, VolumeX, Lock, ThumbsUp, Heart, Users, ListMusic, Search, Settings as SettingsIcon, Minimize2 } from 'lucide-vue-next';
 import { useLikedSongs } from '../composables/useLikedSongs';
 import { useToast } from '../composables/useToast';
+import { audioDiagnostics } from '../utils/audioDiagnostics';
 
 const player = usePlayerStore();
 const ui = useUiStore();
@@ -342,6 +366,47 @@ const { addLikedSong } = useLikedSongs();
 const volumeTrackRef = ref(null);
 const progressTrackRef = ref(null);
 const { info, error } = useToast();
+
+const retryAudio = () => {
+  if (player.isPaused) return;
+  info('正在重试本机播放…');
+  player.requestAudioRetry();
+};
+
+const copyAudioDiagnostics = async () => {
+  const text = audioDiagnostics.formatForClipboard();
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      info('播放诊断已复制');
+      return;
+    }
+  } catch (e) {
+    // 继续尝试旧版复制路径。
+  }
+
+  let textarea = null;
+  try {
+    textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand('copy');
+    if (copied) {
+      info('播放诊断已复制');
+      return;
+    }
+  } catch (e) {
+    // 统一走下面的友好提示。
+  } finally {
+    textarea?.remove();
+  }
+  error('复制失败，请检查剪贴板权限后重试');
+};
 
 const nowPlaying = computed(() => player.nowPlaying);
 const likeMarkers = computed(() => nowPlaying.value?.likeMarkers || []);

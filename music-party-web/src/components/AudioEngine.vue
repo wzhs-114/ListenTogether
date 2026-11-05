@@ -5,10 +5,14 @@
         :src="audioSrc"
         @error="handleError"
         @waiting="onWaiting"
+        @stalled="onStalled"
+        @loadstart="onLoadStart"
         @playing="onPlaying"
         @canplay="onCanPlay"
-        @seeked="onCanPlay"
+        @seeking="onSeeking"
+        @seeked="handleSeeked"
         @ended="handleEnded"
+        @suspend="onSuspended"
         referrerpolicy="no-referrer"
     ></audio>
   </div>
@@ -30,8 +34,13 @@ const {
   isErrorState,
   handleError,
   checkAutoPlay,
+  handleSeeked,
   handleEnded,
   onWaiting,
+  onStalled,
+  onLoadStart,
+  onSeeking,
+  onSuspended,
   onPlaying
 } = useAudio(audioRef, player);
 
