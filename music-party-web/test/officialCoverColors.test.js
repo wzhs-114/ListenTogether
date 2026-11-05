@@ -600,3 +600,90 @@ test('useCoverPalette：共享 primary 下旧歌迟到 header 不挂到新歌', 
         restore();
     }
 });
+
+test('loader：手动刷新只失效单 URL、nonce 只进请求、迟到旧响应不覆盖新缓存', async () => {
+    const calls = [];
+    let releaseOld;
+    const loader = createOfficialCoverColorsLoader({
+        timeoutMs: 500,
+        fetchImpl: (url) => {
+            calls.push(url);
+            if (calls.length === 1) {
+                return new Promise((resolve) => { releaseOld = resolve; });
+            }
+            return Promise.resolve({ ok: true, headers: { get: () => OBSERVING } });
+        }
+    });
+    const urlA = '/api/music/cover/netease/30001';
+    const urlOther = '/api/music/cover/netease/30002';
+
+    const oldPending = loader.request(urlA); // 第 1 次：挂起
+    assert.deepEqual(await loader.request(urlOther), parseOrThrow(OBSERVING));
+
+    const fresh = await loader.request(urlA, { refresh: true });
+    assert.deepEqual(fresh, parseOrThrow(OBSERVING));
+    assert.equal(calls[0], urlA, '规范 URL 首次请求不带参数');
+    assert.ok(calls[2].startsWith(`${urlA}?__mp_refresh=`), '刷新只给请求 URL 加 nonce');
+    assert.equal(isOfficialCoverColorsUrl(calls[2]), false, 'nonce URL 不是合法规范 URL');
+    assert.equal(isOfficialCoverColorsUrl(calls[0]), true);
+    assert.deepEqual(loader.get(urlA), parseOrThrow(OBSERVING));
+    assert.deepEqual(loader.get(urlOther), parseOrThrow(OBSERVING), '其它曲目缓存不被清空');
+    assert.equal(loader.size, 2);
+
+    // 迟到旧响应不得把刷新后的缓存覆盖回旧值
+    releaseOld({ ok: true, headers: { get: () => FINDME } });
+    assert.deepEqual(await oldPending, parseOrThrow(FINDME));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(loader.get(urlA), parseOrThrow(OBSERVING), '迟到旧响应不能覆盖刷新结果');
+
+    // 再次刷新：不吃缓存/在途，发新请求且 nonce 不同
+    await loader.request(urlA, { refresh: true });
+    assert.equal(calls.length, 4, '刷新必须真发请求');
+    assert.notEqual(calls[3], calls[2], '每次刷新 nonce 不同');
+    const nonceOf = (requestUrl) => new URL(requestUrl, 'http://local').searchParams.get('__mp_refresh');
+    const firstNonce = nonceOf(calls[2]);
+    const secondNonce = nonceOf(calls[3]);
+    assert.match(firstNonce, /^[a-z0-9]+-[a-z0-9]+$/, 'nonce 为会话前缀-序号，不是裸计数器');
+    assert.notEqual(firstNonce, secondNonce);
+    assert.equal(loader.pending, 0, '完成后最新令牌已清理');
+});
+
+test('loader：连续刷新后令牌清理、pending 不随刷新次数增长', async () => {
+    let calls = 0;
+    const loader = createOfficialCoverColorsLoader({
+        limit: 2,
+        timeoutMs: 200,
+        fetchImpl: async () => {
+            calls += 1;
+            return { ok: true, headers: { get: () => FINDME } };
+        }
+    });
+    for (let i = 0; i < 6; i += 1) {
+        await loader.request(`/api/music/cover/netease/3100${i}`, { refresh: true });
+    }
+    assert.equal(calls, 6);
+    assert.equal(loader.pending, 0, '令牌随完成清理，不随刷新次数无限增长');
+    assert.ok(loader.size <= 2, '缓存仍受 LRU 上限约束');
+});
+
+test('loader：外部 AbortSignal 中止按 null 收敛并清理在途，后续可正常请求', async () => {
+    let calls = 0;
+    const loader = createOfficialCoverColorsLoader({
+        timeoutMs: 500,
+        fetchImpl: () => {
+            calls += 1;
+            if (calls === 1) return new Promise(() => {}); // 故意忽略 abort，验证不挂起
+            return Promise.resolve({ ok: true, headers: { get: () => FINDME } });
+        }
+    });
+    const url = '/api/music/cover/netease/30003';
+    const controller = new AbortController();
+    const pending = loader.request(url, { signal: controller.signal });
+    controller.abort();
+    assert.equal(await pending, null, '中止按 null 收敛，不挂起');
+    assert.equal(loader.get(url), null, '中止不写缓存');
+
+    const colors = await loader.request(url);
+    assert.deepEqual(colors, parseOrThrow(FINDME), '在途已清理，后续请求正常');
+    assert.equal(calls, 2);
+});

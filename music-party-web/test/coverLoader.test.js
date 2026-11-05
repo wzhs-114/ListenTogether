@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { loadCoverImage } from '../src/utils/coverLoader.js';
+import { loadCoverImage, nextCoverRefreshNonce } from '../src/utils/coverLoader.js';
 
 /**
  * 假 Image：设置 src 后按选项触发 onload/onerror/静默（超时）。
@@ -86,4 +86,44 @@ test('loadCoverImage: createImage 抛错时 reject', async () => {
         }),
         /no image/
     );
+});
+
+test('loadCoverImage: AbortSignal 中止立即拒绝并清理回调/定时器', async () => {
+    const image = makeFakeImage({ load: 'none', decode: () => Promise.resolve() });
+    const controller = new AbortController();
+    const pending = loadCoverImage('cover-g.jpg', {
+        createImage: () => image,
+        timeoutMs: 1000,
+        signal: controller.signal
+    });
+    controller.abort();
+    await assert.rejects(pending, (error) => error && error.name === 'AbortError');
+    assert.equal(image.onload, null, '中止后必须清理 onload');
+    assert.equal(image.onerror, null, '中止后必须清理 onerror');
+});
+
+test('loadCoverImage: 已中止 signal 不创建 Image 直接拒绝', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let created = 0;
+    await assert.rejects(
+        loadCoverImage('cover-h.jpg', {
+            createImage: () => { created += 1; return makeFakeImage(); },
+            signal: controller.signal
+        }),
+        (error) => error && error.name === 'AbortError'
+    );
+    assert.equal(created, 0, '已中止时不应再创建 Image');
+});
+
+test('nextCoverRefreshNonce: 会话前缀 + 单调序号，整页内唯一且有界', () => {
+    const first = nextCoverRefreshNonce();
+    const second = nextCoverRefreshNonce();
+    assert.notEqual(first, second, '每次刷新 nonce 必须不同');
+    assert.match(first, /^[a-z0-9]+-[a-z0-9]+$/, '格式为 日期/随机前缀-序号');
+    const prefix = first.slice(0, first.lastIndexOf('-'));
+    assert.ok(prefix.length >= 8 && prefix.length <= 24, `前缀长度有界: ${prefix.length}`);
+    assert.ok(second.startsWith(`${prefix}-`), '同一页面共享会话前缀');
+    assert.notEqual(first.slice(first.lastIndexOf('-') + 1), second.slice(second.lastIndexOf('-') + 1));
+    assert.ok(first.length <= 40 && second.length <= 40, 'nonce 总长度有界');
 });

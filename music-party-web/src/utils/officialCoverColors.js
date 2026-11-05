@@ -11,6 +11,12 @@
 //
 // 这里只做格式校验、只读深拷贝与「有限并发 + LRU」请求包装；不解释颜色语义、
 // 不做取色/调色，也不消费官方颜色——沉浸派生由后续调用方决定。
+//
+// 手动刷新（refresh: true）只对「单个规范 URL」失效缓存/在途，并给网络请求追加
+// 本项目内部 nonce（`__mp_refresh`）以绕开浏览器缓存；缓存键、并发键与迟到护栏
+// 仍使用规范 URL，nonce 永远不会被当成合法规范 URL 接受。
+
+import { nextCoverRefreshNonce } from './coverLoader.js';
 
 /** 同源封面代理固定返回的颜色头名称（与后端一致）。 */
 export const OFFICIAL_COLORS_HEADER = 'X-MP-Cover-Colors';
@@ -127,6 +133,9 @@ export function createOfficialCoverColorsLoader(options = {}) {
     const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6000;
     const cache = new Map();
     const inflight = new Map();
+    // 每 URL 的「最新尝试」身份令牌：只有最新尝试能写缓存，迟到旧响应被拒绝。
+    // 令牌在任务完成时移除，数量只与并发在途相关，不会随刷新次数无限增长。
+    const latestTasks = new Map();
 
     function getCached(url) {
         if (!cache.has(url)) return null;
@@ -150,12 +159,35 @@ export function createOfficialCoverColorsLoader(options = {}) {
         return typeof fetch === 'function' ? fetch : null;
     }
 
-    async function request(url) {
+    /** 仅内部使用：规范 URL 通过校验后才追加刷新 nonce，不改缓存键。 */
+    function withRefreshNonce(url) {
+        const separator = url.includes('?') ? '&' : '?';
+        return `${url}${separator}__mp_refresh=${nextCoverRefreshNonce()}`;
+    }
+
+    /**
+     * @param {string} url 规范同源网易云封面代理地址
+     * @param {{ refresh?: boolean, signal?: AbortSignal }} [requestOptions]
+     */
+    async function request(url, requestOptions = {}) {
         if (!isOfficialCoverColorsUrl(url)) return null;
-        const cached = getCached(url);
-        if (cached) return cached;
-        const running = inflight.get(url);
-        if (running) return running;
+        const refresh = !!requestOptions.refresh;
+        const signal = requestOptions.signal;
+
+        if (!refresh) {
+            const cached = getCached(url);
+            if (cached) return cached;
+            const running = inflight.get(url);
+            if (running) return running;
+        } else {
+            // 只失效这一个 URL 的缓存；不清空其它曲目的 LRU。
+            cache.delete(url);
+        }
+
+        let externalAbortHandler = null;
+        let abortReject = null;
+        // 身份令牌在任务创建前生成，避免同步异常路径引用未赋值的 task。
+        const token = {};
 
         const task = (async () => {
             const fetchImpl = resolveFetch();
@@ -164,9 +196,25 @@ export function createOfficialCoverColorsLoader(options = {}) {
             let timer = null;
             let response = null;
             try {
-                // Refresh images cached before this header was introduced; image display
-                // remains independent, and the parsed metadata has its own bounded LRU.
+                if (signal && signal.aborted) return null;
                 const init = { method: 'GET', credentials: 'same-origin', cache: 'reload' };
+                if (typeof AbortController !== 'undefined') {
+                    controller = new AbortController();
+                    init.signal = controller.signal;
+                }
+                let abortPromise = null;
+                if (signal) {
+                    abortPromise = new Promise((resolve, reject) => { abortReject = reject; });
+                    // 即使调用方不 await 也不会产生未处理拒绝。
+                    abortPromise.catch(() => {});
+                    externalAbortHandler = () => {
+                        try {
+                            if (controller) controller.abort();
+                        } catch (error) { /* ignore */ }
+                        if (abortReject) abortReject(new Error('cover colors aborted'));
+                    };
+                    signal.addEventListener('abort', externalAbortHandler, { once: true });
+                }
                 const timeoutPromise = new Promise((resolve, reject) => {
                     timer = setTimeout(() => {
                         try {
@@ -175,21 +223,20 @@ export function createOfficialCoverColorsLoader(options = {}) {
                         reject(new Error('cover colors timeout'));
                     }, timeoutMs);
                 });
-                if (typeof AbortController !== 'undefined') {
-                    controller = new AbortController();
-                    init.signal = controller.signal;
-                }
-                // 即使 fetch 实现忽略 AbortSignal，超时也保证按 null 收敛，绝不悬挂。
-                response = await Promise.race([fetchImpl(url, init), timeoutPromise]);
+                const pending = [fetchImpl(refresh ? withRefreshNonce(url) : url, init), timeoutPromise];
+                if (abortPromise) pending.push(abortPromise);
+                // 即使 fetch 实现忽略 AbortSignal，超时/中止也保证按 null 收敛，绝不悬挂。
+                response = await Promise.race(pending);
                 if (!response || !response.ok) return null;
                 const raw = response.headers && typeof response.headers.get === 'function'
                     ? response.headers.get(OFFICIAL_COLORS_HEADER)
                     : null;
                 const colors = parseOfficialCoverColors(raw);
-                if (colors) remember(url, colors);
+                // 迟到护栏：只有最新尝试可以写缓存，旧响应返回给调用方但不得污染。
+                if (colors && latestTasks.get(url) === token) remember(url, colors);
                 return colors;
             } catch (error) {
-                // 无 header、超时、网络错误或坏头都只是没有官方颜色，绝不 reject
+                // 无 header、超时、网络错误、中止或坏头都只是没有官方颜色，绝不 reject
                 return null;
             } finally {
                 // 只读了 header，不再需要图片 body：取消本次独立请求的剩余下载，
@@ -201,10 +248,20 @@ export function createOfficialCoverColorsLoader(options = {}) {
                     }
                 } catch (error) { /* ignore */ }
                 if (timer) clearTimeout(timer);
-                inflight.delete(url);
+                if (signal && externalAbortHandler) {
+                    signal.removeEventListener('abort', externalAbortHandler);
+                    externalAbortHandler = null;
+                }
             }
         })();
+        latestTasks.set(url, token);
         inflight.set(url, task);
+        // 只清理自己这一代：旧任务完成时不能删掉刷新后的新在途/新令牌。
+        const cleanup = () => {
+            if (inflight.get(url) === task) inflight.delete(url);
+            if (latestTasks.get(url) === token) latestTasks.delete(url);
+        };
+        task.then(cleanup, cleanup);
         return task;
     }
 
@@ -213,6 +270,10 @@ export function createOfficialCoverColorsLoader(options = {}) {
         get: getCached,
         get size() {
             return cache.size;
+        },
+        /** 诊断/测试：尚未完成清理的在途令牌数量（有界，随并发回落）。 */
+        get pending() {
+            return latestTasks.size;
         },
         clear() {
             cache.clear();

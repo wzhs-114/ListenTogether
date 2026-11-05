@@ -228,9 +228,11 @@ music-party-web/test/representativeColor.test.js
 
 ## 9. 新对话可直接使用的接续语
 
-> 请接手 G:\ai work\MusicParty-integrated。最新修复为 webui.10：修正近白米色边缘的彩度误判，使用明确标注的本项目柔和背景策略；新对照封面远右 78/106/78、用户网易云参考同区域 80/108/80，Find Me 保持 domain 基准，Observing 减黄但仍有未解释色相差。音频新增本机实际时间看门狗、3 次有限恢复、失败后重试及最多 100 条脱敏本地诊断；不改房间进度显示，不暂停/切歌/改音质。两个本轮 DSH worker 已完成且 idle，Codex 负责冻结验证/打包，记录见 INTEGRATED-VALIDATION.md 最新段及 .tools/qa/fix-plan-20261105b。不能把 headless 故障注入等同原生 WebView2 或真实双人验收，也不能认定真实丢包。用户本机运行目录仍 webui.9，未中断房间；新包的安全替换须同时更新 EXE 和 bin/server.jar。GitHub 继续暂缓，不触发旧 worker 或残留队列。
+> 请接手 G:\ai work\MusicParty-integrated。最新增补为 webui.11：同一视觉 DSH worker 增加大封面的有限自动重试、手动刷新、展示层错误恢复；不修改 webui.10 的取色算法与音频恢复。诊断和验收见 INTEGRATED-VALIDATION.md 最新段及 .tools/qa/cover-refresh-20261106，上一轮双问题证据在 .tools/qa/fix-plan-20261105b。不能把 headless 故障注入等同原生 WebView2 或真实双人验收，仍不能认定真实丢包或具体一次封面失败诱因。用户本机运行目录仍 webui.9，未中断房间；新包的安全替换须同时更新 EXE 和 bin/server.jar。GitHub 继续暂缓，不触发旧 worker 或残留队列。
 
 ## 10. 接续实施状态（2026-11-05；优先于上方历史快照）
+
+**webui.11 封面增补（2026-11-06）**：用户报告封面偶发不可用且缺少手动入口。复核确认旧链路在直链/代理失败后不会重试同一 URL，预解码成功后的实际展示图片也无错误处理。复用 musicparty-cover-correction-20261105b，实现有界自动恢复、刷新当前封面与官方分区色、保留本曲成功画面、切歌/卸载取消及当前展示层错误处理。Codex 独立故障注入检查实际声音继续、无音频重载和房间控制；截图审查发现沉浸模式按钮被底栏遮住，已退回原 worker 修正。最终验收以 INTEGRATED-VALIDATION.md 最新段为准。本机运行版暂不替换。
 
 **webui.10 修复（2026-11-06 接续）**：用户通过 grilling 确认双问题修复与 DSH 实现。两名新 worker（musicparty-audio-recovery-20261105b / musicparty-cover-correction-20261105b）完成代码和限定返工，均已 idle；原封不动保留运行中的本机版和私人数据。音频复现与验证、取色数值与剩余差异见 `INTEGRATED-VALIDATION.md` 最新段。新的源码和交付包以 webui.10 为准；本机仍运行 webui.9，尚未替换。下文 webui.9/8/7 状态保留为历史，不据此重做旧任务。
 

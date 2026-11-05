@@ -21,6 +21,14 @@
               >
                 <ImageOff class="h-10 w-10 opacity-60" :stroke-width="1.4" />
                 <span class="font-mono text-[10px] tracking-[0.22em]">{{ placeholderLabel }}</span>
+                <button
+                    v-if="status === 'failed' && hasCoverSource"
+                    type="button"
+                    class="cover-retry"
+                    :disabled="!coverCanRefresh"
+                    :aria-busy="coverRefreshing"
+                    @click="refreshCover"
+                >{{ coverRefreshing ? '重试中…' : '重试封面' }}</button>
               </div>
             </div>
 
@@ -33,6 +41,7 @@
                 class="scene-layer absolute inset-0 h-full w-full object-contain"
                 :class="{ 'is-active': layer.active }"
                 :style="{ zIndex: index + 1 }"
+                @error="onCoverLayerError(layer)"
             />
           </div>
 
@@ -136,6 +145,22 @@
     </div>
   </div>
 
+    <!-- 手动刷新封面：固定在舞台可见区（底栏上方），hover/focus/touch 均可达 -->
+    <button
+        type="button"
+        class="cover-refresh"
+        :class="{ 'is-error': status === 'failed' || coverRefreshError }"
+        :disabled="!coverCanRefresh"
+        :aria-label="coverRefreshLabel"
+        :aria-busy="coverRefreshing"
+        :title="coverRefreshLabel"
+        @click="refreshCover"
+    >
+      <Loader2 v-if="coverRefreshing" class="h-3.5 w-3.5 motion-safe:animate-spin" />
+      <RefreshCw v-else class="h-3.5 w-3.5" />
+      <span>{{ coverRefreshLabel }}</span>
+    </button>
+
     <!-- 窄布局保留镜像取景；桌面封面本身已延伸至底栏下方 -->
     <div v-if="isImmersive && isCompact" class="scene-extension" aria-hidden="true">
       <img
@@ -163,7 +188,7 @@ import { createImmersiveScene, contrastRatio, mixRgb } from '../utils/scenePalet
 import { composeCoverScene, coverBlendMask, coverShadeGradient } from '../utils/coverComposition';
 import { useCoverPalette } from '../composables/useCoverPalette';
 import { useSceneTransition } from '../composables/useSceneTransition';
-import { ImageOff, Loader2, Pause, Play } from 'lucide-vue-next';
+import { ImageOff, Loader2, Pause, Play, RefreshCw } from 'lucide-vue-next';
 
 const player = usePlayerStore();
 const userStore = useUserStore();
@@ -245,7 +270,11 @@ function clamp(value, min, max) {
 // === 封面场景：加载/取色 + 交叉淡入 + 根变量 700ms 过渡 ===
 const coverUrl = computed(() => player.nowPlaying?.music?.coverUrl || '');
 const proxyCoverUrl = computed(() => getCoverProxyUrl(player.nowPlaying?.music));
-const { scene: coverScene, src, status } = useCoverPalette(coverUrl, proxyCoverUrl);
+const {
+  scene: coverScene, src, status,
+  refreshing: coverRefreshing, refreshError: coverRefreshError, canRefresh: coverCanRefresh,
+  refresh: refreshCover, notifyDisplayFailure
+} = useCoverPalette(coverUrl, proxyCoverUrl);
 // 普通模式保持原 baseScene；仅沉浸派生融合场景，切模式仍走 useSceneTransition 的 700ms 变量过渡
 const scene = computed(() => !isImmersive.value ? coverScene.value
   : isCompact.value ? createImmersiveScene(coverScene.value) : composeCoverScene(coverScene.value));
@@ -279,6 +308,25 @@ const placeholderLabel = computed(() => {
   if (status.value === 'loading') return '封面载入中…';
   return '暂无封面';
 });
+
+// 手动刷新入口：有封面源（直链或同源代理）才可用；刷新中禁用防连点。
+const hasCoverSource = computed(() => !!(coverUrl.value || proxyCoverUrl.value));
+const coverRefreshLabel = computed(() => {
+  if (coverRefreshing.value) return '刷新中…';
+  if (status.value === 'failed') return '重试封面';
+  if (coverRefreshError.value) return '刷新失败，重试';
+  return '刷新封面';
+});
+
+/**
+ * 展示层 <img> 失败：只处理当前目标层。预 decode 成功后 DOM 再次失败时，
+ * 交给 useCoverPalette 做一次有界恢复；淡出/过期旧层失败直接忽略。
+ */
+function onCoverLayerError(layer) {
+  const target = layers.value.length ? layers.value[layers.value.length - 1] : null;
+  if (!target || !layer || layer.id !== target.id) return;
+  notifyDisplayFailure(layer.src);
+}
 
 // === 业务文字：始终对应当前歌曲 ===
 const trackTitle = computed(() => player.nowPlaying?.music?.name || '等待播放');
@@ -650,6 +698,75 @@ onUnmounted(() => {
 .console-stage:not(.is-immersive) .scene-placeholder {
   background: rgb(var(--mp-surface-3));
   color: rgb(var(--mp-subtle));
+}
+
+/* ===== 封面刷新入口：固定在舞台可见区（沉浸底栏上方），不随封面方块越界 ===== */
+.cover-refresh {
+  position: absolute;
+  left: 12px;
+  bottom: calc(var(--bar-reserve, 0px) + 12px);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(12 15 18 / 0.5);
+  color: rgb(240 244 246 / 0.92);
+  font-size: 11px;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  opacity: 0.72;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+.cover-refresh:hover,
+.cover-refresh:focus-visible {
+  opacity: 1;
+  background: rgb(12 15 18 / 0.72);
+}
+.cover-refresh:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.6);
+  outline-offset: 2px;
+}
+.cover-refresh:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cover-refresh > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cover-refresh.is-error {
+  border-color: rgb(255 255 255 / 0.3);
+  background: rgb(60 24 24 / 0.62);
+}
+
+.cover-retry {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  background: rgb(12 15 18 / 0.5);
+  color: rgb(240 244 246 / 0.94);
+  font-size: 12px;
+  line-height: 1.1;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+.cover-retry:hover,
+.cover-retry:focus-visible {
+  background: rgb(12 15 18 / 0.72);
+}
+.cover-retry:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.6);
+  outline-offset: 2px;
+}
+.cover-retry:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ===== 歌词聚焦区 ===== */
