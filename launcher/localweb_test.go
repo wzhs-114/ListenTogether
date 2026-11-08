@@ -97,6 +97,7 @@ func localTestApp(t *testing.T) *App {
 	a := NewApp()
 	a.personalPath = filepath.Join(dir, "personal_account.json")
 	a.portsPath = filepath.Join(dir, "localweb_ports.json")
+	a.nicknamePath = filepath.Join(dir, "player_nickname.json")
 	a.ctx = nil
 	a.loadAssets = func(string) (*gateway.Assets, error) {
 		return gateway.NewAssets(map[string][]byte{"index.html": []byte("<html>local-launcher-page</html>")}), nil

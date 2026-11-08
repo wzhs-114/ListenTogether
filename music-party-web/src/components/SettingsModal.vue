@@ -137,7 +137,7 @@
                         已登录：{{ personal.nickname || '网易云用户' }}
                       </p>
                       <p v-if="personal.userId" class="mt-0.5 text-[13px] text-muted">ID：{{ personal.userId }}</p>
-                      <p class="mt-1 text-[13px] text-muted">个人收藏仅自己可见，不会替换房间账号绑定。</p>
+                      <p class="mt-1 text-[13px] text-muted">个人收藏仅自己可见。</p>
                     </div>
                     <p v-else class="text-[13px] leading-relaxed text-muted">
                       登录后可把当前网易云歌曲收藏到个人账号；房间点赞不受影响。

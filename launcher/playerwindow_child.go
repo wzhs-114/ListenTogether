@@ -39,6 +39,8 @@ func runPlayerWindow(spec playerWindowSpec) error {
 	opts.OnDomReady = app.onDomReady
 	opts.OnBeforeClose = func(context.Context) bool { return false }
 	opts.OnShutdown = app.stop
+	stopRestoreWatcher := watchPlayerWindowRestore()
+	defer stopRestoreWatcher()
 	return wails.Run(opts)
 }
 

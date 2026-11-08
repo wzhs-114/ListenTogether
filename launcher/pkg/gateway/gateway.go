@@ -59,6 +59,10 @@ type Options struct {
 	Assets *Assets
 	// Account may be nil when the personal store is unavailable.
 	Account Account
+	// Nickname holds the host's shared preferred player nickname. It is
+	// independent from Account and every room's localStorage. Nil makes the
+	// endpoint read empty and reject writes without affecting room access.
+	Nickname *NicknameStore
 	// Log receives sanitized messages only (never tickets or cookies).
 	Log func(string)
 	// Now and TicketTTL are optional determinism seams for tests.
@@ -76,13 +80,14 @@ var ErrPortInUse = errors.New("本机页面端口被占用")
 
 // Gateway is one loopback listener bound to one room target.
 type Gateway struct {
-	target  *url.URL
-	assets  *Assets
-	account Account
-	proxy   http.Handler
-	log     func(string)
-	now     func() time.Time
-	ttl     time.Duration
+	target   *url.URL
+	assets   *Assets
+	account  Account
+	nickname *NicknameStore
+	proxy    http.Handler
+	log      func(string)
+	now      func() time.Time
+	ttl      time.Duration
 
 	srv *http.Server
 	ln  net.Listener
@@ -150,6 +155,7 @@ func Start(opts Options) (*Gateway, error) {
 		target:     opts.Target,
 		assets:     opts.Assets,
 		account:    opts.Account,
+		nickname:   opts.Nickname,
 		log:        logf,
 		now:        now,
 		ttl:        ttl,
@@ -274,8 +280,10 @@ func (g *Gateway) connState(conn net.Conn, state http.ConnState) {
 func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if r.URL.Path == "/local-account" || strings.HasPrefix(r.URL.Path, "/local-account/") {
-		// Credential endpoints are never cacheable, including their errors.
+	if r.URL.Path == "/local-account" || strings.HasPrefix(r.URL.Path, "/local-account/") ||
+		r.URL.Path == NicknamePath {
+		// Local credential/nickname endpoints are never cacheable, including
+		// their errors.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
 	}
@@ -285,6 +293,21 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == BootstrapPath {
 		g.handleBootstrap(w, r)
+		return
+	}
+	if r.URL.Path == NicknamePath {
+		// The shared nickname is handled here, never proxied. It still needs
+		// the same loopback Origin and private session as every other local
+		// endpoint; a remote room cannot read or change it.
+		if !g.originAllowed(r) {
+			writeJSONError(w, http.StatusForbidden, "请求来源不被允许")
+			return
+		}
+		if !g.hasSession(r) {
+			writeJSONError(w, http.StatusUnauthorized, "请从启动器重新打开本机页面")
+			return
+		}
+		g.handleNickname(w, r)
 		return
 	}
 	if r.URL.Path == "/__mp" || strings.HasPrefix(r.URL.Path, "/__mp/") {

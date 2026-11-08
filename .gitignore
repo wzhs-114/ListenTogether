@@ -70,3 +70,4 @@ build/
 # Personal listening account credentials stay on each member's own computer.
 **/personal_account.json*
 **/localweb_ports.json*
+**/player_nickname.json*

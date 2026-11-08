@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { STORAGE_KEYS } from '../constants/keys';
+import {
+    migrateRoomNicknameIfNeeded,
+    resolveRoomConnectNickname
+} from '../utils/preferredNickname.js';
 
 const generateToken = () => {
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
@@ -44,6 +48,29 @@ export const useUserStore = defineStore('user', () => {
     const onNameSetCallback = ref(null);
 
     const isGuest = ref(!storageName);
+
+    // 新房间连接前最多等待这么久获取本机共享首选昵称；失败/普通网页按游客继续。
+    const CONNECT_NICKNAME_TIMEOUT_MS = 1500;
+
+    /**
+     * 房间连接使用的昵称：
+     * - 本房间已有确认名（含服务器去重后缀）时原样沿用，绝不覆盖；
+     * - 新房间没有本地名时，才向本机整合版网关取共享首选名。
+     * 普通浏览器或网关不可用时返回空字符串，调用方仍以游客身份连接。
+     */
+    const resolveConnectName = () => resolveRoomConnectNickname({
+        storage: localStorage,
+        timeoutMs: CONNECT_NICKNAME_TIMEOUT_MS
+    });
+
+    // 旧版本用户首次进入已有名字的整合版房间时，把该名字迁移为共享首选名。
+    // 非阻塞、静默失败；只有共享槽为空且写入成功才生效。
+    if (typeof localStorage !== 'undefined') {
+        void migrateRoomNicknameIfNeeded({
+            storage: localStorage,
+            timeoutMs: CONNECT_NICKNAME_TIMEOUT_MS
+        });
+    }
 
     // 核心方法：将 SessionID 翻译成名字
     const resolveName = (id, fallbackName) => {
@@ -141,6 +168,7 @@ export const useUserStore = defineStore('user', () => {
         userToken,
         setPostNameAction,
         isAuthPassed,
-        resetAuthentication
+        resetAuthentication,
+        resolveConnectName
     };
 });

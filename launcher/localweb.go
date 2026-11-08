@@ -95,10 +95,11 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 	}
 	book := a.portBookLocked()
 	options := gateway.Options{
-		Target:  target,
-		Assets:  assets,
-		Account: account,
-		Log:     a.logToTerminal,
+		Target:   target,
+		Assets:   assets,
+		Account:  account,
+		Nickname: a.nicknameStoreLocked(),
+		Log:      a.logToTerminal,
 	}
 	// Free the previous room's port before binding the new one (the same room
 	// reuses its port). The port book is deliberately not cleared.
@@ -194,6 +195,21 @@ func (a *App) portBookLocked() *gateway.PortBook {
 	}
 	a.portBook = book
 	return book
+}
+
+// nicknameStoreLocked returns the one preferred nickname shared by every room.
+// It is loaded once per launcher run. A missing or unreadable file is logged
+// and treated as empty: it never blocks opening a room.
+// The caller must hold a.mu.
+func (a *App) nicknameStoreLocked() *gateway.NicknameStore {
+	if a.nicknameStore == nil {
+		store, err := gateway.OpenNicknameStore(a.nicknamePath)
+		if err != nil {
+			a.logToTerminal("[ERROR] " + err.Error() + "，本次不自动沿用旧昵称")
+		}
+		a.nicknameStore = store
+	}
+	return a.nicknameStore
 }
 
 // personalAPI hands the personal account store a loopback Netease client.

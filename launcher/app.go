@@ -48,7 +48,9 @@ type App struct {
 	playbackCookie  atomic.Pointer[string]
 	personalPath    string
 	portsPath       string
+	nicknamePath    string
 	portBook        *gateway.PortBook
+	nicknameStore   *gateway.NicknameStore
 	gateway         *gateway.Gateway
 	gatewayKey      string
 	gatewayGen      uint64
@@ -78,6 +80,9 @@ func NewApp() *App {
 	a.setPlaybackCookie(cfg.NeteaseCookie)
 	a.personalPath = filepath.Join(config.GetBaseDir(), "personal_account.json")
 	a.portsPath = filepath.Join(config.GetBaseDir(), "localweb_ports.json")
+	// One host-wide preferred nickname, independent from every room's own
+	// localStorage. Missing/invalid files are non-fatal and handled lazily.
+	a.nicknamePath = filepath.Join(config.GetBaseDir(), "player_nickname.json")
 	a.newGateway = gateway.Start
 	a.loadAssets = gateway.LoadJar
 	a.remote = tunnel.New(a.logToTerminal)

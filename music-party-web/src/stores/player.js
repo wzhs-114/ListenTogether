@@ -9,6 +9,13 @@ import { musicApi } from '../api/music';
 import { WS_DEST } from '../constants/api';
 import { STORAGE_KEYS } from '../constants/keys';
 import { createLatestRequest } from '../utils/latestRequest';
+import {
+    createRenameConfirmation,
+    queuePreferredNicknameWrite
+} from '../utils/preferredNickname.js';
+
+// 改名成功由服务端 /user/queue/me 确认；超时后丢弃，避免旧请求误写首选名。
+const RENAME_CONFIRM_TIMEOUT_MS = 20000;
 
 /** 兼容字符串/对象两种歌词响应，并容忍后端尚未下发 instrumental 字段。 */
 function normalizeLyricsPayload(data) {
@@ -106,6 +113,22 @@ export const usePlayerStore = defineStore('player', () => {
 
     const userStore = useUserStore();
     const LOCAL_COOLDOWN = 500; // 稍微调低一点冷却时间提升手感
+
+    // 用户主动发起的改名：只有服务端随后确认的正式名字才能更新共享首选名。
+    // 连接时被服务器加去重后缀、改名被拒绝或游客回退都不会匹配到这里。
+    const renameConfirmation = createRenameConfirmation(
+        (name) => { void queuePreferredNicknameWrite(name); },
+        { timeoutMs: RENAME_CONFIRM_TIMEOUT_MS }
+    );
+
+    const confirmRenameFromServer = (me) => {
+        renameConfirmation.confirmed(me?.name, me?.isGuest);
+    };
+
+    // RENAME_FAILED 会在 userStore.renameError 中留下原因，及时丢弃待确认请求。
+    watch(() => userStore.renameError, (message) => {
+        if (message) renameConfirmation.failed();
+    });
 
     // === 2. Logic ===
     const getCurrentProgress = () => {
@@ -216,9 +239,17 @@ export const usePlayerStore = defineStore('player', () => {
         }
     };
 
-    const connect = () => {
+    const connect = async () => {
+        // 本房间已有确认名时直接沿用；只有全新房间才在有限时间内读取共享首选名。
+        // 普通浏览器/网关异常返回空字符串，仍按原来的游客流程连接。
+        let connectName = '';
+        try {
+            connectName = await userStore.resolveConnectName();
+        } catch (e) {
+            connectName = '';
+        }
         const authHeaders = {
-            'user-name': localStorage.getItem(STORAGE_KEYS.USERNAME) || '游客',
+            'user-name': connectName || '游客',
             'user-token': userStore.userToken,
             'room-password': localStorage.getItem(STORAGE_KEYS.ROOM_PASSWORD) || ''
         };
@@ -226,17 +257,34 @@ export const usePlayerStore = defineStore('player', () => {
         // 使用抽离出的订阅配置
         const subscriptions = createSocketSubscriptions();
 
-        // 补充 UserMe 的特殊处理 (因为它需要用到 renameUser，如果放在 socketHandler 会导致循环依赖)
-        subscriptions[WS_DEST.USER_ME] = (me) => {
+        const applyUserIdentity = (me) => {
             // me: { token, sessionId, name, isGuest }
             userStore.initUser(me.sessionId, me.name, me.isGuest);
         };
 
+        // 初始 /app/user/me 响应只同步身份，不能当作改名成功。
+        subscriptions[WS_DEST.USER_ME] = applyUserIdentity;
+
+        // Java 只在改名成功后推送 /user/queue/me，用它核对首选名更新。
         subscriptions[WS_DEST.USER_ME_UPDATE] = (me) => {
-            userStore.initUser(me.sessionId, me.name, me.isGuest);
+            applyUserIdentity(me);
+            confirmRenameFromServer(me);
         };
 
         const callbacks = createSocketCallbacks();
+        // A pending rename belongs to one STOMP session. Drop it on disconnect
+        // and on every new connection so a late ack from an old session cannot
+        // update the shared name after a reconnect.
+        const originalOnConnect = callbacks.onConnect;
+        callbacks.onConnect = (...args) => {
+            renameConfirmation.failed();
+            if (originalOnConnect) originalOnConnect(...args);
+        };
+        const originalOnDisconnect = callbacks.onDisconnect;
+        callbacks.onDisconnect = (...args) => {
+            renameConfirmation.failed();
+            if (originalOnDisconnect) originalOnDisconnect(...args);
+        };
 
         socketService.connect(authHeaders, callbacks, subscriptions);
     };
@@ -270,6 +318,8 @@ export const usePlayerStore = defineStore('player', () => {
     };
 
     const renameUser = (newName) => {
+        // 记住这次主动改名，等 /user/queue/me 确认后再更新共享首选名。
+        renameConfirmation.requested(newName);
         socketService.send(WS_DEST.USER_RENAME, { newName });
         // userStore.saveName(newName) removed; relying on backend sync
     };
