@@ -32,10 +32,21 @@ func TestRuntimeSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.BeginNeteaseLogin(); err == nil {
-		t.Fatal("occupied API port silently reused")
-	}
+	_, err = a.BeginNeteaseLogin()
 	l.Close()
+	if err == nil || !strings.Contains(err.Error(), "18730") || !strings.Contains(err.Error(), "netease-api.exe") || !strings.Contains(err.Error(), "「高级」") || !strings.Contains(err.Error(), "「保存配置」") {
+		t.Fatalf("missing recovery steps for the login API: %v", err)
+	}
+	l, err = net.Listen("tcp", "127.0.0.1:18780")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.StartServices()
+	l.Close()
+	if err == nil || !strings.Contains(err.Error(), "18780") || !strings.Contains(err.Error(), "「基础」") || !strings.Contains(err.Error(), "「服务端口」") || !strings.Contains(err.Error(), "「保存配置」") {
+		t.Fatalf("missing recovery steps for the room server: %v", err)
+	}
+	t.Log("Occupied API and room ports returned service-specific recovery steps")
 	if err = a.StartServices(); err != nil {
 		t.Fatal(err)
 	}

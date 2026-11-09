@@ -191,7 +191,7 @@ func (a *App) waitAssets() error {
 func checkPort(host, port string) error {
 	l, err := net.Listen("tcp", net.JoinHostPort(host, port))
 	if err != nil {
-		return fmt.Errorf("端口 %s 无法使用，请关闭占用它的程序或修改端口", port)
+		return err
 	}
 	return l.Close()
 }
@@ -251,7 +251,9 @@ func (a *App) ensureAPI() error {
 		return nil
 	}
 	if err := checkPort("127.0.0.1", a.cfg.NeteaseAPIPort); err != nil {
-		return err
+		return fmt.Errorf("网易云服务无法启动，本机端口 %s 无法使用。\n"+
+			"① 先关闭其他 MusicParty 窗口后重试。如果只剩当前窗口，按 Ctrl+Shift+Esc 打开任务管理器，在「详细信息」中找到 netease-api.exe，右键打开文件所在的位置。确认是当前 MusicParty 的 bin 目录后，结束该任务再重试。也可以重启电脑来清理残留进程。\n"+
+			"② 仍然失败时，打开「高级」，修改「网易云接口端口」（例如 3001），点击「保存配置」后重试。", a.cfg.NeteaseAPIPort)
 	}
 	exe := filepath.Join(a.getBinDir(), "netease-api.exe")
 	if err := a.manager.StartProcess("NETEASE_API", exe, config.GetBaseDir(), []string{"HOST=127.0.0.1", "PORT=" + a.cfg.NeteaseAPIPort}); err != nil {
@@ -339,7 +341,9 @@ func (a *App) StartServices() error {
 		return err
 	}
 	if err := checkPort(a.cfg.ServerIP, a.cfg.ServerPort); err != nil {
-		return err
+		return fmt.Errorf("听歌服务无法启动，端口 %s 无法使用。\n"+
+			"① 先关闭其他 MusicParty 窗口后重试。\n"+
+			"② 仍然失败时，打开「基础」，修改「服务端口」（例如 8081），点击「保存配置」，再点「启动一起听」。", a.cfg.ServerPort)
 	}
 	binDir := a.getBinDir()
 	javaExe := filepath.Join(binDir, "jre", "bin", "java.exe")

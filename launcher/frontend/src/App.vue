@@ -161,7 +161,7 @@ async function logoutAccount(){
       </div>
     </div>
 
-    <div v-if="error" role="alert" class="p-3 bg-red-50 border border-red-200 text-red-700 text-sm">{{ error }}</div>
+    <div v-if="error" role="alert" class="p-3 bg-red-50 border border-red-200 text-red-700 text-sm whitespace-pre-line">{{ error }}</div>
     <div v-if="notice" role="status" class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{{ notice }}</div>
     <div v-if="restartRequired" class="flex justify-between items-center p-3 bg-amber-50 border border-amber-200 text-xs gap-4">
       <span>配置已保存，需要重启一起听服务后生效。正在听歌的朋友会暂时断开。</span>
@@ -427,7 +427,7 @@ async function logoutAccount(){
         <p class="text-xs text-medical-500">使用手机网易云音乐扫码，确认你要使用的账号。</p>
         <img v-if="qrImage" :src="qrImage" alt="网易云登录二维码" class="w-60 h-60 mx-auto" />
         <div v-else class="min-h-24 flex items-center justify-center text-medical-400">{{ qrExpired ? '二维码已失效，请刷新' : busy ? '正在准备…' : '正在获取二维码…' }}</div>
-        <p role="status" class="text-sm font-bold break-words">{{ qrMessage }}</p>
+        <p role="status" class="text-sm font-bold break-words whitespace-pre-line">{{ qrMessage }}</p>
         <p class="text-[11px] text-medical-500">扫码后若一直停在“等待扫码”，请先刷新二维码再扫；刷新会立即作废旧二维码，旧轮询不会再保存凭证。同一账号重新扫码也会明确提示。</p>
         <p class="text-xs text-medical-400">房主播放账号的登录凭证只保存到本机配置。会员歌曲及音质取决于该账号权益。</p>
         <div class="flex gap-3">
