@@ -61,6 +61,10 @@
 
 构建后运行 `scripts/package-integrated.ps1`，生成 `delivery/MusicParty-Integrated-Friends.zip`。打包脚本只选择 EXE、说明和许可证等允许的文件，不归档整个运行目录。朋友完整解压后，扫码自己的网易云账号、设置自己的密码即可开房。
 
+已有整合版的朋友可用对应的离线更新包。退出启动器和播放窗口，把更新包里的 `MusicParty-Update.exe` 解压到旧版 `MusicParty.exe` 所在目录，再双击运行。更新程序会先校验原版，保留旧程序备份，并更新启动器和已释放的后台。首次安装、旧版不匹配或配套运行组件有变化时使用完整包。
+
+制作后续更新包时保留旧版完整 ZIP，并准备 [Xdelta 3.2.2 的 Windows x86-64 ZIP](https://github.com/jmacd/xdelta/releases/tag/v3.2.2)。使用 `python scripts/package-update.py --base <旧版完整包> --target <新版完整包> --xdelta-archive <Xdelta ZIP> --output <更新包 ZIP>`，可重复传入 `--base` 支持多个已保存的版本。
+
 临时邀请地址用于网页一起听。高级功能 `//stream` 的固定域名拼接仍使用手动 Base URL，本次没有将临时地址写入该永久配置。
 
 ## 本地文件
