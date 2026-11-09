@@ -85,6 +85,7 @@ def build(options, scratch):
 
     env = {**os.environ, "XDELTA": "", "GOOS": "windows", "GOARCH": "amd64"}
     bases = {}
+    exe_sizes = {target.stat().st_size}
     old = scratch / "base.exe"
     for path in options.base:
         manifest = read_release(path, old)
@@ -98,16 +99,19 @@ def build(options, scratch):
         subprocess.run([encoder, "-D", "-e", "-S", "none", "-s", old, target, delta],
                        env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
         bases[base_hash] = manifest["backend"]
+        exe_sizes.add(old.stat().st_size)
         print(f"{manifest['backend']}: {delta.stat().st_size:,} bytes", flush=True)
 
     (payload / "release.json").write_text(json.dumps({
         "Version": release["backend"], "ExeHash": release["launcher_sha256"],
         "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": len(backend), "Bases": bases,
+        "ExeSizes": sorted(exe_sizes),
     }), encoding="utf-8")
-    source = scratch / "main_windows.go"
-    shutil.copyfile(ROOT / "scripts/update/main_windows.go", source)
+    sources = [scratch / name for name in ("main_windows.go", "discovery_windows.go")]
+    for source in sources:
+        shutil.copyfile(ROOT / "scripts/update" / source.name, source)
     updater = scratch / "MusicParty-Update.exe"
-    subprocess.run([options.go, "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", updater, source],
+    subprocess.run([options.go, "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", updater, *sources],
                    cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
     versions = "、".join(bases.values())
@@ -115,8 +119,8 @@ def build(options, scratch):
 
 支持的旧版：{versions}（按原发行文件校验）。
 1. 退出旧版启动器与播放窗口。
-2. 把 MusicParty-Update.exe 解压到旧 MusicParty.exe 所在目录，然后双击 MusicParty-Update.exe。
-3. 确认更新后，重新打开 MusicParty.exe。更新程序会保留旧版程序文件的备份。
+2. 将 MusicParty-Update.exe 解压到任意本机目录并双击。更新程序会通过快捷方式和常见位置寻找旧版。
+3. 确认找到的目录。找到多份或没找到时，按提示选旧版 MusicParty.exe。更新完成后重新打开原来的程序。
 
 如需回退，把备份目录的 MusicParty.exe 放回原处；如有 server.jar，把它放回 bin 目录。
 新装或旧版校验不符时，使用对应的完整包。若要在旧目录用完整包升级，先退出程序并备份原 MusicParty.exe 和 bin 目录，把旧 bin 移开，再解压新版，启动时会重新释放配套组件。

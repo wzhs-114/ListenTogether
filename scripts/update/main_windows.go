@@ -24,19 +24,23 @@ import (
 //go:embed payload/*
 var payload embed.FS
 
+var errChooseAnother = errors.New("choose another installation")
+
+const (
+	dialogYes = 6 // IDYES
+	dialogNo  = 7 // IDNO
+)
+
 type release struct {
 	Version, ExeHash, JarHash string
 	JarOffset, JarSize        int64
 	Bases                     map[string]string // old EXE SHA-256 -> version
+	ExeSizes                  []int64
 }
 
 func main() {
 	quiet := len(os.Args) == 2 && os.Args[1] == "--quiet"
-	path, err := os.Executable()
-	var message string
-	if err == nil {
-		message, err = update(filepath.Dir(path), quiet)
-	}
+	message, err := run(quiet)
 	if err != nil {
 		if quiet {
 			fmt.Fprintln(os.Stderr, err)
@@ -54,18 +58,7 @@ func main() {
 	}
 }
 
-func dialog(message string, flags uint32) int32 {
-	// Keep a useful message even if a file name contains a NUL.
-	text := windows.StringToUTF16Ptr(strings.ReplaceAll(message, "\x00", ""))
-	result, _ := windows.MessageBox(0, text, windows.StringToUTF16Ptr("MusicParty 更新"), flags)
-	return result
-}
-
-func update(root string, quiet bool) (string, error) {
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
+func run(quiet bool) (string, error) {
 	raw, err := payload.ReadFile("payload/release.json")
 	if err != nil {
 		return "", err
@@ -74,11 +67,45 @@ func update(root string, quiet bool) (string, error) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return "", err
 	}
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Dir(path)
+	if !quiet {
+		root, err = chooseInstall(root, manifest)
+		if err != nil || root == "" {
+			return "", err
+		}
+	}
+	for {
+		message, err := update(root, manifest, quiet)
+		if !errors.Is(err, errChooseAnother) {
+			return message, err
+		}
+		root, err = pickInstall(root)
+		if err != nil || root == "" {
+			return "", err
+		}
+	}
+}
 
+func dialog(message string, flags uint32) int32 {
+	// Keep a useful message even if a file name contains a NUL.
+	text := windows.StringToUTF16Ptr(strings.ReplaceAll(message, "\x00", ""))
+	result, _ := windows.MessageBox(0, text, windows.StringToUTF16Ptr("MusicParty 更新"), flags)
+	return result
+}
+
+func update(root string, manifest release, quiet bool) (string, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
 	exe := filepath.Join(root, "MusicParty.exe")
 	oldHash, err := fileHash(exe)
 	if err != nil {
-		return "", fmt.Errorf("请把更新程序放在旧版 MusicParty.exe 的同一目录：%w", err)
+		return "", fmt.Errorf("无法读取所选目录的 MusicParty.exe：%w", err)
 	}
 	oldVersion, supported := manifest.Bases[oldHash]
 	replaceExe := oldHash != manifest.ExeHash
@@ -101,9 +128,16 @@ func update(root string, quiet bool) (string, error) {
 	if !replaceExe {
 		oldVersion = "当前启动器"
 	}
-	if !quiet && dialog(fmt.Sprintf("从 %s 更新到 %s？请先退出一起听。\n\n目录：%s",
-		oldVersion, manifest.Version, root), windows.MB_OKCANCEL|windows.MB_ICONQUESTION) != 1 {
-		return "", nil
+	if !quiet {
+		message := fmt.Sprintf("从 %s 更新到 %s？请先退出一起听。\n\n目录：%s\n\n选“否”可以改选位置。",
+			oldVersion, manifest.Version, root)
+		switch dialog(message, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION) {
+		case dialogYes:
+		case dialogNo:
+			return "", errChooseAnother
+		default:
+			return "", nil
+		}
 	}
 
 	mutexKey := sha256.Sum256([]byte(strings.ToLower(root)))
@@ -268,6 +302,20 @@ func decodeLauncher(stage, baseHash, oldExe, output string) error {
 }
 
 func requireStopped(root string) error {
+	return visitProcesses(func(pid uint32, name string) error {
+		switch name {
+		case "musicparty.exe", "java.exe", "cloudflared.exe", "netease-api.exe":
+			path, err := processPath(pid)
+			if (name == "musicparty.exe" && errors.Is(err, windows.ERROR_ACCESS_DENIED)) ||
+				strings.HasPrefix(strings.ToLower(path), strings.ToLower(root)+string(filepath.Separator)) {
+				return errors.New("一起听还在运行，请退出启动器和播放窗口后再更新")
+			}
+		}
+		return nil
+	})
+}
+
+func visitProcesses(visit func(uint32, string) error) error {
 	handle, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return err
@@ -282,26 +330,22 @@ func requireStopped(root string) error {
 			return err
 		}
 		name := strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))
-		switch name {
-		case "musicparty.exe", "java.exe", "cloudflared.exe", "netease-api.exe":
-			if processInFolder(entry.ProcessID, root, name) {
-				return errors.New("一起听还在运行，请退出启动器和播放窗口后再更新")
-			}
+		if err := visit(entry.ProcessID, name); err != nil {
+			return err
 		}
 	}
 }
 
-func processInFolder(pid uint32, root, name string) bool {
+func processPath(pid uint32) (string, error) {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return name == "musicparty.exe" && errors.Is(err, windows.ERROR_ACCESS_DENIED)
+		return "", err
 	}
 	defer windows.CloseHandle(process)
 	var buf [32768]uint16
 	length := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(process, 0, &buf[0], &length); err != nil {
-		return name == "musicparty.exe" && errors.Is(err, windows.ERROR_ACCESS_DENIED)
+		return "", err
 	}
-	path := windows.UTF16ToString(buf[:length])
-	return strings.HasPrefix(strings.ToLower(path), strings.ToLower(root)+string(filepath.Separator))
+	return windows.UTF16ToString(buf[:length]), nil
 }
