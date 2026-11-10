@@ -76,20 +76,24 @@
           </button>
         </h2>
 
-        <p v-if="player.isErrorState && nowPlaying"
-           class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-red-600"
+        <p v-if="nowPlaying && (player.isBuffering || player.isErrorState)"
+           class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight"
+           :class="player.isErrorState ? 'text-red-600' : 'text-accent'"
         >
-          <span class="min-w-0 truncate">本机声音恢复失败</span>
+          <span role="status" class="min-w-0 truncate">
+            {{ player.isErrorState ? '本机声音恢复失败' : '缓冲中…' }}
+          </span>
           <button
               type="button"
-              class="shrink-0 underline underline-offset-2 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              class="shrink-0 underline underline-offset-2 hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="player.isPaused"
               :title="player.isPaused ? '房间已暂停，恢复播放后可重试' : '仅重试本机播放，不改变房间播放状态'"
               @click="retryAudio"
           >
-            重试播放
+            重试本机播放
           </button>
           <button
+              v-if="player.isErrorState"
               type="button"
               class="shrink-0 underline underline-offset-2 hover:text-red-700"
               title="复制本机脱敏播放诊断（不含完整 URL、账号或密码）"
@@ -138,7 +142,6 @@
 
       <div class="hidden xl:block font-mono text-xs flex-shrink-0 scene-muted">
          <span v-if="player.isLoading" class="text-accent animate-pulse">同步中…</span>
-         <span v-if="player.isBuffering" class="animate-pulse text-accent">缓冲中…</span>
          <span v-else>{{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}</span>
       </div>
     </div>

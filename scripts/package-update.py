@@ -121,7 +121,7 @@ def build(options, scratch):
     subprocess.run([options.go, "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", updater, *sources],
                    cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
-    versions = "、".join(bases.values())
+    versions = "、".join(dict.fromkeys(bases.values()))
     readme = f"""MusicParty 离线更新包 · {version}
 
 支持的旧版：{versions}（按原发行文件校验）。
