@@ -71,6 +71,9 @@ def build(options, scratch):
 
     target = scratch / "target.exe"
     release = read_release(options.target, target)
+    version = release["backend"]
+    if options.launcher_label:
+        version += f"（{options.launcher_label}）"
     backend = options.backend.read_bytes()
     backend_hash = hashlib.sha256(backend).hexdigest()
     if backend_hash != release["backend_sha256"]:
@@ -92,8 +95,12 @@ def build(options, scratch):
         base_hash = manifest["launcher_sha256"]
         if base_hash == release["launcher_sha256"] or base_hash in bases:
             raise ValueError(f"Base is the target or appears twice: {path.name}")
-        if release_number(manifest["backend"]) >= release_number(release["backend"]):
+        base_version = release_number(manifest["backend"])
+        target_version = release_number(release["backend"])
+        if base_version > target_version:
             raise ValueError(f"Base must be older than the target: {path.name}")
+        if base_version == target_version and (not options.launcher_label or manifest["backend_sha256"] != backend_hash):
+            raise ValueError(f"Same-version updates require a launcher label and identical backend: {path.name}")
         check_runtime_files(target, old, options.backend)
         delta = payload / f"{base_hash}.vcdiff"
         subprocess.run([encoder, "-D", "-e", "-S", "none", "-s", old, target, delta],
@@ -103,7 +110,7 @@ def build(options, scratch):
         print(f"{manifest['backend']}: {delta.stat().st_size:,} bytes", flush=True)
 
     (payload / "release.json").write_text(json.dumps({
-        "Version": release["backend"], "ExeHash": release["launcher_sha256"],
+        "Version": version, "ExeHash": release["launcher_sha256"],
         "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": len(backend), "Bases": bases,
         "ExeSizes": sorted(exe_sizes),
     }), encoding="utf-8")
@@ -115,7 +122,7 @@ def build(options, scratch):
                    cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
     versions = "、".join(bases.values())
-    readme = f"""MusicParty 离线更新包 · {release['backend']}
+    readme = f"""MusicParty 离线更新包 · {version}
 
 支持的旧版：{versions}（按原发行文件校验）。
 1. 退出旧版启动器与播放窗口。
@@ -151,6 +158,7 @@ if __name__ == "__main__":
     parser.add_argument("--backend", type=Path, default=ROOT / "launcher/bin/server.jar")
     parser.add_argument("--xdelta-archive", required=True, type=Path)
     parser.add_argument("--go", default="go")
+    parser.add_argument("--launcher-label", help="Display label for a launcher-only revision of the same backend")
     parser.add_argument("--output", required=True, type=Path)
     options = parser.parse_args()
     # Keep the compiler and decoder staging files private and disposable.
