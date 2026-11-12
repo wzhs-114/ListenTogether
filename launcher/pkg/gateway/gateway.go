@@ -74,8 +74,8 @@ type Options struct {
 	Port int
 }
 
-// ErrPortInUse means the room's saved stable port is occupied by another
-// program. The caller reports a clear error instead of changing origins.
+// ErrPortInUse means the requested port could not be bound. The launcher can
+// recover by allocating a new origin and reserving the previous one.
 var ErrPortInUse = errors.New("本机页面端口被占用")
 
 // Gateway is one loopback listener bound to one room target.
@@ -108,7 +108,7 @@ type Gateway struct {
 	stopped  bool
 }
 
-// Start binds the gateway to an ephemeral loopback port.
+// Start binds the gateway to the requested loopback port or a free one.
 func Start(opts Options) (*Gateway, error) {
 	if err := ValidateTarget(opts.Target); err != nil {
 		return nil, err

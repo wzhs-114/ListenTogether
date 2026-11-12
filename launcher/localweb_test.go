@@ -455,7 +455,7 @@ func TestInProcessReopenKeepsRoomPort(t *testing.T) {
 	}
 }
 
-func TestOccupiedSavedRoomPortReportsClearError(t *testing.T) {
+func TestOccupiedSavedRoomPortOpensWindowAndReservesOldOrigin(t *testing.T) {
 	portsPath := filepath.Join(t.TempDir(), "localweb_ports.json")
 	target, err := url.Parse("https://occupied.example")
 	if err != nil {
@@ -475,22 +475,32 @@ func TestOccupiedSavedRoomPortReportsClearError(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := localTestApp(t)
+	defer app.StopServices()
 	app.portsPath = portsPath
 	app.mu.Lock()
 	err = app.openLocalWebLocked(target, "remote")
 	app.mu.Unlock()
-	if err == nil || !strings.Contains(err.Error(), "已被其他程序占用") {
-		t.Fatalf("occupied port error = %v", err)
+	if err != nil {
+		t.Fatalf("opening with an occupied port failed: %v", err)
 	}
-	if app.gateway != nil {
-		t.Fatal("gateway started on an occupied saved port")
+	newPort := app.gateway.Port()
+	windowURL, err := url.Parse(windowHost(t, app).lastURL())
+	if err != nil || newPort == port || windowURL.Port() != strconv.Itoa(newPort) || windowURL.Query().Get("window") != "1" {
+		t.Fatal("independent window was not sent to the replacement port")
 	}
-	// The mapping is kept so the user can retry after freeing the port.
+	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal("the existing listener was disturbed:", err)
+	}
+	conn.Close()
 	reloaded, err := gateway.OpenPortBook(portsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved, ok := reloaded.Port(gateway.TargetKey(target)); !ok || saved != port {
-		t.Fatalf("occupied mapping was lost: %d %v", saved, ok)
+	if saved, ok := reloaded.Port(gateway.TargetKey(target)); !ok || saved != newPort {
+		t.Fatalf("replacement mapping was lost: %d %v", saved, ok)
+	}
+	if owner, ok := reloaded.PortOwner(port); !ok || owner == gateway.TargetKey(target) {
+		t.Fatal("old origin is no longer reserved across restarts")
 	}
 }

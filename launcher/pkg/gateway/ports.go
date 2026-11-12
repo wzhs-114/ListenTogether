@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 )
 
@@ -14,7 +15,8 @@ const portBookVersion = 1
 // origin stable per room is what isolates localStorage (room identity, room
 // password) and admin state between different rooms.
 //
-// The file contains no credentials: it is only a room URL -> port mapping.
+// The file contains no credentials. Retired ports use keys that cannot match
+// a room URL, so older launchers also treat those origins as reserved.
 type PortBook struct {
 	mu    sync.Mutex
 	path  string
@@ -71,7 +73,7 @@ func (b *PortBook) Port(key string) (int, bool) {
 	return port, ok
 }
 
-// PortOwner reports which room owns a saved port, if any.
+// PortOwner reports the saved room key or the reservation for a retired port.
 func (b *PortBook) PortOwner(port int) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -98,15 +100,16 @@ func (b *PortBook) Remember(key string, port int) error {
 	for savedKey, savedPort := range b.ports {
 		next[savedKey] = savedPort
 	}
+	if previous, ok := b.ports[key]; ok {
+		next["retired:"+strconv.Itoa(previous)] = previous
+	}
 	next[key] = port
-	// Keep this run stable even if the file cannot be written; the caller logs
-	// that a restart may change the port.
-	b.ports = next
 	if b.path != "" {
 		if err := writePortBook(b.path, next); err != nil {
 			return err
 		}
 	}
+	b.ports = next
 	return nil
 }
 

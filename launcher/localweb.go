@@ -65,10 +65,9 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 // startGatewayLocked creates the private gateway that serves the trusted JAR
 // UI and proxies exactly one room. The caller must hold a.mu.
 //
-// Each normalized room target owns a stable loopback port (persisted in
-// localweb_ports.json), so reopening the same room keeps its origin while a
-// different room gets its own origin and therefore cannot see the previous
-// room's localStorage (identity, password, admin state).
+// Each normalized room target keeps its loopback origin across visits unless
+// its port becomes unavailable. Previously used origins stay reserved so a
+// different room cannot see their localStorage (identity, password, admin state).
 func (a *App) startGatewayLocked(target *url.URL, key string) error {
 	assets, err := a.loadAssets(filepath.Join(a.getBinDir(), "server.jar"))
 	if err != nil {
@@ -101,23 +100,20 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 		Nickname: a.nicknameStoreLocked(),
 		Log:      a.logToTerminal,
 	}
-	// Free the previous room's port before binding the new one (the same room
-	// reuses its port). The port book is deliberately not cleared.
-	a.stopGatewayLocked()
+	saved, hasSaved := book.Port(key)
 	var instance *gateway.Gateway
-	if saved, ok := book.Port(key); ok {
+	if hasSaved {
 		options.Port = saved
 		instance, err = a.newGateway(options)
-		if err != nil {
+		if err != nil && !errors.Is(err, gateway.ErrPortInUse) {
 			closeStore()
-			if errors.Is(err, gateway.ErrPortInUse) {
-				return fmt.Errorf("本机页面端口 %d 已被其他程序占用，请关闭占用它的程序后重试", saved)
-			}
 			return fmt.Errorf("无法打开本机网页，请稍后重试")
 		}
-	} else {
-		// First visit: take an ephemeral port, but never one already reserved
-		// for a different room, then remember it for this room.
+	}
+	if instance == nil {
+		options.Port = 0
+		// The OS picks an available port. Skip ports reserved by another room
+		// or retired after a previous collision.
 		for attempt := 0; attempt < 5 && instance == nil; attempt++ {
 			candidate, startErr := a.newGateway(options)
 			if startErr != nil {
@@ -135,9 +131,16 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 			return fmt.Errorf("无法分配独立的本机页面端口，请稍后重试")
 		}
 		if err := book.Remember(key, instance.Port()); err != nil {
-			a.logToTerminal("[ERROR] 本机页面端口记录保存失败，重启后可能更换端口")
+			_ = instance.Stop()
+			closeStore()
+			return fmt.Errorf("无法保存本机播放窗口的端口，请检查 MusicParty 目录是否可写")
+		}
+		if hasSaved && instance.Port() != saved {
+			a.logToTerminal(fmt.Sprintf("[SYSTEM] 本机播放窗口端口 %d 无法使用，已切换到 %d", saved, instance.Port()))
 		}
 	}
+	// Keep the previous room running until its replacement is ready.
+	a.stopGatewayLocked()
 	a.gateway = instance
 	a.gatewayKey = key
 	a.gatewayGen++
