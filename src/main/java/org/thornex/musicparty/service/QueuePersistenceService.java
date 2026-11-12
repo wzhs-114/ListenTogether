@@ -53,7 +53,8 @@ public class QueuePersistenceService {
         try {
             File file = getPersistenceFile();
             PersistentData data = new PersistentData();
-            data.setQueue(musicQueueManager.getQueueSnapshot());
+            data.setQueue(appProperties.getQueue().isPersistPending()
+                    ? musicQueueManager.getQueueSnapshot() : List.of());
             data.setHistory(musicQueueManager.getHistorySnapshot());
             data.setChatHistory(chatService.getHistoryFull());
             data.setSettings(buildSettingsSnapshot());
@@ -75,8 +76,10 @@ public class QueuePersistenceService {
         try {
             PersistentData data = objectMapper.readValue(file, new TypeReference<PersistentData>() {});
             
+            List<MusicQueueItem> pending = appProperties.getQueue().isPersistPending() && data.getQueue() != null
+                    ? data.getQueue() : List.of();
             musicQueueManager.restore(
-                data.getQueue() != null ? data.getQueue() : Collections.emptyList(),
+                pending,
                 data.getHistory() != null ? data.getHistory() : Collections.emptyList()
             );
 
@@ -85,7 +88,7 @@ public class QueuePersistenceService {
             applySettings(data.getSettings());
 
             log.info("Restored {} queue items, {} music history items and {} chat messages from {}",
-                data.getQueue() != null ? data.getQueue().size() : 0, 
+                pending.size(),
                 data.getHistory() != null ? data.getHistory().size() : 0, 
                 data.getChatHistory() != null ? data.getChatHistory().size() : 0,
                 file.getAbsolutePath());

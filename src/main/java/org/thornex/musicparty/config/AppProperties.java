@@ -38,6 +38,7 @@ public class AppProperties {
         private int maxSize = 1000;
         private int historySize = 50;
         private int maxUserSongs = 100;
+        private boolean persistPending = true;
         private String persistenceFile = "data/queue-data.json";
         private long persistenceIntervalMs = 60000; // Default save every 1 minute
     }

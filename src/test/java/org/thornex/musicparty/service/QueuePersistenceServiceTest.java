@@ -4,13 +4,19 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.thornex.musicparty.config.AppProperties;
 import org.thornex.musicparty.controller.AuthController;
+import org.thornex.musicparty.dto.ChatMessage;
+import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.SettingsSnapshot;
+import org.thornex.musicparty.dto.UserSummary;
+import org.thornex.musicparty.enums.QueueItemStatus;
 import org.thornex.musicparty.service.stream.LiveStreamService;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -25,6 +31,44 @@ class QueuePersistenceServiceTest {
     private QueuePersistenceService build(MusicQueueManager qm, ChatService chat,
             AppProperties props, MusicPlayerService player, AuthController auth, LiveStreamService stream) {
         return new QueuePersistenceService(qm, chat, props, mapper, player, auth, stream);
+    }
+
+    @Test
+    void sessionQueueSkipsOldPendingSongsAndKeepsLiveQueueAndHistory(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("queue-data.json");
+        AppProperties props = new AppProperties();
+        props.getQueue().setPersistenceFile(file.toString());
+        Music song = new Music("song", "Test song", List.of("Artist"), 120000, "netease", null);
+        UserSummary user = new UserSummary("test-id", "test-session", "Listener", false);
+        ChatMessage message = new ChatMessage("message", user.token(), user.name(), "hello", 1L, null);
+        MusicQueueManager previous = new MusicQueueManager(props);
+        previous.add(song, user, QueueItemStatus.READY);
+        previous.addToHistory(song);
+        ChatService chat = mock(ChatService.class);
+        when(chat.getHistoryFull()).thenReturn(List.of(message));
+        MusicPlayerService player = mock(MusicPlayerService.class);
+        AuthController auth = mock(AuthController.class);
+        when(auth.getRawPassword()).thenReturn("test-room-password");
+        LiveStreamService stream = mock(LiveStreamService.class);
+        build(previous, chat, props, player, auth, stream).saveData();
+        assertEquals(1, mapper.readTree(file.toFile()).path("queue").size());
+
+        props.getQueue().setPersistPending(false);
+        MusicQueueManager current = new MusicQueueManager(props);
+        QueuePersistenceService persistence = build(current, chat, props, player, auth, stream);
+        persistence.loadData();
+        assertTrue(current.getQueueSnapshot().isEmpty());
+        assertEquals(List.of(song), current.getHistorySnapshot());
+        verify(chat).restore(List.of(message));
+        verify(auth).forceSetPassword("test-room-password");
+
+        current.add(song, user, QueueItemStatus.READY);
+        persistence.scheduledSave();
+        JsonNode saved = mapper.readTree(file.toFile());
+        assertEquals(1, current.getQueueSnapshot().size());
+        assertEquals(0, saved.path("queue").size());
+        assertEquals(1, saved.path("history").size());
+        assertEquals(1, saved.path("chatHistory").size());
     }
 
     @Test

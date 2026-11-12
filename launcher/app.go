@@ -369,6 +369,7 @@ func (a *App) StartServices() error {
 		fmt.Sprintf("--app.music-api.queue.max-size=%d", a.cfg.QueueMaxSize),
 		fmt.Sprintf("--app.music-api.queue.history-size=%d", a.cfg.QueueHistorySize),
 		fmt.Sprintf("--app.music-api.queue.max-user-songs=%d", a.cfg.QueueMaxUserSongs),
+		"--app.music-api.queue.persist-pending=false",
 		fmt.Sprintf("--app.music-api.player.max-playlist-import-size=%d", a.cfg.MaxPlaylistImportSize),
 		fmt.Sprintf("--app.music-api.chat.max-history-size=%d", a.cfg.ChatMaxHistorySize),
 		fmt.Sprintf("--app.music-api.chat.min-interval-ms=%d", a.cfg.ChatMinIntervalMs),
