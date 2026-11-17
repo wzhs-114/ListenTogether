@@ -1,6 +1,7 @@
 // src/stores/ui.js
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useDocumentVisibility } from '@vueuse/core';
 import { STORAGE_KEYS } from '../constants/keys';
 import client from '../api/client';
 import { useUserStore } from './user';
@@ -9,6 +10,9 @@ export const useUiStore = defineStore('ui', () => {
     const isLiteMode = ref(false);
     const volume = ref(parseFloat(localStorage.getItem(STORAGE_KEYS.VOLUME) || '0.5'));
     const autoLiteMode = ref(localStorage.getItem('mp_auto_lite_mode') !== 'false'); // 默认 true
+    const visibility = useDocumentVisibility();
+    // 后台只暂停画面，不改用户手动选择的显示模式。
+    const visualsSuspended = computed(() => autoLiteMode.value && visibility.value === 'hidden');
     const authorName = ref('ThorNex');
     const backWords = ref('THORNEX');
 
@@ -71,6 +75,7 @@ export const useUiStore = defineStore('ui', () => {
         volume,
         setVolume,
         autoLiteMode,
+        visualsSuspended,
         authorName,
         backWords,
         activeDrawer,

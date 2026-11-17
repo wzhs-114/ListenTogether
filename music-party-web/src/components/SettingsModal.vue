@@ -124,6 +124,22 @@
               </section>
 
               <section>
+                <h3 class="text-base font-semibold text-title">播放性能</h3>
+                <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
+                  <span class="min-w-0">
+                    <span class="block text-sm font-medium text-title">后台暂停画面更新</span>
+                    <span class="mt-1 block text-[13px] leading-relaxed text-muted">
+                      切回窗口时恢复原来的显示模式。音乐和房间同步继续。
+                    </span>
+                  </span>
+                  <input v-model="uiStore.autoLiteMode" type="checkbox"
+                         class="mt-0.5 h-4 w-4 flex-shrink-0 cursor-pointer"
+                         aria-label="后台暂停画面更新"
+                         style="accent-color: rgb(var(--mp-accent));" />
+                </label>
+              </section>
+
+              <section>
                 <h3 class="text-base font-semibold text-title">网易云账号</h3>
                 <div class="mt-3 space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
                   <p v-if="!personal.checked" class="text-[13px] text-muted">正在读取账号状态…</p>
@@ -326,6 +342,7 @@ import {
 import { useAdminStore } from '../stores/admin';
 import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
+import { useUiStore } from '../stores/ui';
 import { usePersonalAccountStore } from '../stores/personalAccount';
 import { adminApi } from '../api/admin';
 import { useToast } from '../composables/useToast';
@@ -335,6 +352,7 @@ import AdminDashboard from './AdminDashboard.vue';
 const adminStore = useAdminStore();
 const userStore = useUserStore();
 const settings = useSettingsStore();
+const uiStore = useUiStore();
 const personal = usePersonalAccountStore();
 const { success, error, info } = useToast();
 

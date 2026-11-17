@@ -10,12 +10,93 @@ function silentWav(){const frames=120*8000,b=Buffer.alloc(44+frames*2);b.write('
 async function openClient(name,colorScheme){
  const c=await browser.newContext({viewport:{width:1366,height:768},colorScheme});
  await c.addInitScript(({name,room})=>{localStorage.setItem('mp_username',name);localStorage.setItem('mp_room_password',room);localStorage.setItem('mp_tutorial_done_v1','true');localStorage.setItem('mp_auto_lite_mode','false');},{name,room:env.room});
+ await c.addInitScript(()=>{
+  window.WebSocket=new Proxy(window.WebSocket,{construct(target,args){
+   const socket=new target(...args);
+   if(new URL(args[0]).pathname==='/ws') window.qaRoomSocket=socket;
+   return socket;
+  }});
+ });
  const p=await c.newPage();p.on('pageerror',e=>{console.error('PAGE ERROR',e.message)});
  await p.route('https://qa-audio.example.invalid/**',route=>{const wav=silentWav();const range=route.request().headers()['range'];if(range){const m=/bytes=(\d+)-(\d*)/.exec(range);const start=Number(m[1]),end=m[2]?Math.min(Number(m[2]),wav.length-1):wav.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${wav.length}`},body:wav.subarray(start,end+1)})}return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:wav})});
  await p.route('https://p1.music.126.net/qa-cover-*.png',route=>route.fulfill({contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')}));
  await p.goto(entryUrl,{waitUntil:'networkidle'});
  await p.getByRole('button',{name:'CONNECT',exact:true}).click();await p.getByText('在线成员',{exact:true}).waitFor();return {context:c,page:p};
 }
+async function verifyBackgroundPlayback(normal, immersive, observer) {
+ for (const {page} of [normal, immersive]) {
+  await page.locator('button[title="设置"]:visible').click();
+  await page.getByRole('checkbox',{name:/后台暂停画面更新/}).check();
+  await page.getByRole('button',{name:'关闭设置',exact:true}).click();
+ }
+ const position = page => page.locator('audio').evaluate(el=>el.currentTime);
+ const progress = page => page.locator('[role="slider"][aria-label="播放进度"]').getAttribute('aria-valuenow');
+ async function setHidden(page, hidden) {
+  // Inject the visibility signal; keep Chrome running so the media clock is observable.
+  await page.evaluate(value=>{
+   Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});
+   Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>value?'hidden':'visible'});
+   document.dispatchEvent(new Event('visibilitychange'));
+  },hidden);
+ }
+
+ const b=immersive.page;
+ await waitFor(async()=>!(await b.locator('audio').evaluate(el=>el.paused)),'playing before background');
+ await b.evaluate(()=>{window.qaBackgroundAudio=document.querySelector('audio');});
+ const start=await position(b);
+ await setHidden(b,true);
+ await b.locator('.console-stage').waitFor({state:'detached'});
+ const frozen=await progress(b);
+ await waitFor(async()=>await position(b)>start+1,'background audio clock advancing');
+ assert.equal(await progress(b),frozen,'background display progress frozen');
+
+ const pausedAt=observer.states.length;
+ await env.api('/api/admin/player/action',{action:'PAUSE'});
+ const paused=await observer.state(s=>s.isPaused,pausedAt);
+ await waitFor(()=>b.locator('audio').evaluate(el=>el.paused),'background follows pause');
+ await env.api('/api/admin/player/action',{action:'SEEK',playbackId:paused.playbackId,positionMs:22500});
+ await waitFor(async()=>Math.abs(await position(b)-22.5)<0.15,'background follows paused seek');
+ await b.evaluate(()=>{window.qaPreviousSocket=window.qaRoomSocket;window.qaRoomSocket.close();});
+ await waitFor(()=>b.evaluate(()=>window.qaRoomSocket!==window.qaPreviousSocket&&window.qaRoomSocket?.readyState===WebSocket.OPEN),'background reconnects');
+
+ observer.send('/app/enqueue',{platform:'netease',musicId:'102'});
+ await sleep(1200);
+ const switchedAt=observer.states.length;
+ await env.api('/api/admin/player/action',{action:'SKIP'});
+ await observer.state(s=>s.nowPlaying?.music.id==='102'&&!s.isLoading,switchedAt);
+ await waitFor(()=>b.locator('audio').evaluate(el=>el.currentSrc.endsWith('/102.wav')),'background changes audio source');
+ assert.equal(await b.locator('audio').evaluate(el=>el===window.qaBackgroundAudio),true,'same media element throughout');
+ await setHidden(b,false);
+ await b.locator('.immersive-root .console-stage').waitFor();
+ await b.getByText('第一行',{exact:true}).waitFor();
+ assert.equal(await b.evaluate(()=>localStorage.getItem('mp_immersive')),'true');
+
+ const a=normal.page;
+ await setHidden(a,true);
+ await a.locator('.console-stage').waitFor({state:'detached'});
+ await setHidden(a,false);
+ await a.locator('.console-stage').waitFor();
+ assert.equal(await a.locator('.immersive-root').count(),0);
+ await a.getByRole('button',{name:'精简模式',exact:true}).click();
+ await a.getByRole('button',{name:'退出精简模式'}).waitFor();
+ assert.equal(await a.evaluate(()=>document.getAnimations().filter(a=>a.effect.getTiming().iterations===Infinity).length),0);
+ const litePreference=a.getByRole('checkbox',{name:'后台暂停画面更新'});
+ await litePreference.press('Space');
+ assert.equal(await litePreference.isChecked(),false);
+ await setHidden(a,true);
+ await a.getByRole('button',{name:'退出精简模式'}).waitFor();
+ await setHidden(a,false);
+ await litePreference.press('Space');
+ assert.equal(await litePreference.isChecked(),true);
+ await sleep(1100);
+ await a.screenshot({path:path.join(out,'static-lite.png'),fullPage:true,animations:'disabled'});
+ await setHidden(a,true);
+ await a.getByRole('button',{name:'退出精简模式'}).waitFor({state:'hidden'});
+ await setHidden(a,false);
+ await a.getByRole('button',{name:'退出精简模式'}).click();
+ console.log('PASS background follows pause/seek/reconnect/skip without replacing audio; restores display mode and respects opt-out');
+}
+
 async function main(){
  env=await launchRoom();entryUrl=env.baseUrl+'/';
  if(!process.env.MUSICPARTY_QA_PRODUCTION){process.chdir(path.join(root,'music-party-web'));const {createServer}=await import(pathToFileURL(path.join(root,'music-party-web/node_modules/vite/dist/node/index.js')));
@@ -46,6 +127,8 @@ async function main(){
  await a.page.screenshot({path:path.join(out,'real-room-light.png'),fullPage:true});await b.page.screenshot({path:path.join(out,'real-room-dark.png'),fullPage:true});
  assert.equal(await a.page.locator('html').getAttribute('data-theme'),'light');assert.equal(await b.page.locator('html').getAttribute('data-theme'),'dark');
  for(const [id,message] of [['103','纯音乐'],['104','暂无歌词'],['105','Original only']]){observer.send('/app/enqueue',{platform:'netease',musicId:id});await sleep(1200);const from=observer.states.length;await env.api('/api/admin/player/action',{action:'SKIP'});await observer.state(s=>s.nowPlaying?.music.id===id&&!s.isLoading,from);await a.page.getByText(message,{exact:false}).first().waitFor();await b.page.getByText(message,{exact:false}).first().waitFor();}console.log('PASS track switch, instrumental, empty lyrics and original-only lyrics in production browsers');
+ if(observer.states.at(-1).isPaused){const from=observer.states.length;await env.api('/api/admin/player/action',{action:'PAUSE'});await observer.state(s=>!s.isPaused,from);}
+ await verifyBackgroundPlayback(a,b,observer);
  console.log('REAL BROWSER INTEGRATION PASS');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();if(vite)await vite.close();if(env)await env.close();});

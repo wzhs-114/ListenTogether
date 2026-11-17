@@ -22,9 +22,9 @@
     </div>
 
     <!-- 3. 主界面 (当 hasStarted 为 true 时显示) -->
-    <MainLayout v-if="hasStarted" >
+    <MainLayout v-if="hasStarted" v-show="!uiStore.visualsSuspended">
       <!-- 中间插槽: 视觉控制台 -->
-      <CenterConsole />
+      <CenterConsole v-if="!uiStore.visualsSuspended" />
 
       <!-- 底部插槽: 播放器 -->
       <!-- 注意：这里不使用 v-if，而是 v-show，或者因为在 MainLayout 里是 slot，
@@ -49,7 +49,6 @@
 
 <script setup>
 import { ref, onMounted } from 'vue';
-import { useEventListener } from '@vueuse/core';
 import { usePlayerStore } from './stores/player';
 import { useUserStore } from './stores/user';
 import { useUiStore } from './stores/ui';
@@ -102,13 +101,6 @@ const maybeShowPwaHint = () => {
     info('想稳定后台播放？点浏览器菜单 → 添加到主屏幕');
   } catch (e) { /* localStorage 不可用时忽略 */ }
 };
-
-// 自动性能优化：切后台自动进入精简模式
-useEventListener(document, 'visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && hasStarted.value && !player.isPaused && uiStore.autoLiteMode && !settings.isImmersive) {
-    uiStore.isLiteMode = true;
-  }
-});
 
 const handleSearchClick = () => {
   uiStore.openSearch();

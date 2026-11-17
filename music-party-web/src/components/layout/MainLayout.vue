@@ -180,7 +180,7 @@ watch(() => settings.isImmersive, () => {
       <div class="relative z-10 w-full max-w-lg flex flex-col items-center gap-10">
         <!-- 头部状态 (文案简化) -->
         <div class="flex items-center gap-3 text-[10px] text-medical-400 tracking-[0.2em] uppercase font-sans">
-          <Activity class="w-3 h-3 text-accent animate-pulse" />
+          <Activity class="w-3 h-3 text-accent" />
           <span>精简模式</span>
         </div>
 
@@ -199,7 +199,7 @@ watch(() => settings.isImmersive, () => {
                   <CoverImage :src="playerStore.nowPlaying?.music.coverUrl" :fallback-src="getCoverProxyUrl(playerStore.nowPlaying?.music)" class="w-full h-full object-cover" />
                </div>
                <!-- 状态环 -->
-               <div v-if="!playerStore.isPaused" class="absolute -inset-2 border border-accent/20 animate-[spin_8s_linear_infinite] rounded-full border-dashed"></div>
+               <div v-if="playerStore.nowPlaying && !playerStore.isPaused" class="absolute -inset-2 border border-accent/20 rounded-full border-dashed"></div>
             </div>
 
             <!-- 歌曲信息区 -->
@@ -217,7 +217,7 @@ watch(() => settings.isImmersive, () => {
         </div>
 
         <!-- 音量控制 -->
-        <div class="w-full max-w-[320px] bg-surface/80 backdrop-blur-sm border border-medical-200 p-4 flex flex-col gap-3 shadow-sm">
+        <div class="w-full max-w-[320px] bg-surface border border-medical-200 p-4 flex flex-col gap-3 shadow-sm">
            <div class="flex justify-between items-center text-[10px] font-mono text-medical-400 uppercase tracking-wider">
               <span>音量</span>
               <span class="text-medical-900 font-bold">{{ Math.round(uiStore.volume * 100) }}%</span>
@@ -234,16 +234,16 @@ watch(() => settings.isImmersive, () => {
            </div>
         </div>
         
-        <!-- 后台自动精简开关 (变色优化) -->
+        <!-- 与个人设置共用同一个后台画面开关 -->
         <label class="flex items-center gap-2 cursor-pointer group select-none">
-           <div class="relative w-8 h-4 rounded-full transition-colors duration-300" 
+           <input type="checkbox" v-model="uiStore.autoLiteMode" class="peer sr-only" />
+           <div class="relative w-8 h-4 rounded-full transition-colors duration-300 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-accent"
                 :class="uiStore.autoLiteMode ? 'bg-accent' : 'bg-medical-200'">
-              <input type="checkbox" v-model="uiStore.autoLiteMode" class="hidden" />
               <div class="absolute left-0.5 top-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300" 
                    :style="{ transform: uiStore.autoLiteMode ? 'translateX(16px)' : 'translateX(0)' }"></div>
            </div>
-           <span class="text-[10px] font-mono text-medical-400 group-hover:text-medical-600 transition-colors">
-              后台播放时自动进入精简模式
+           <span class="text-xs text-medical-600 group-hover:text-medical-900">
+              后台暂停画面更新
            </span>
         </label>
 

@@ -29,7 +29,6 @@ const ui = useUiStore();
 const audioRef = ref(null);
 
 const {
-  localProgress,
   isBuffering,
   isErrorState,
   handleError,
@@ -42,7 +41,7 @@ const {
   onSeeking,
   onSuspended,
   onPlaying
-} = useAudio(audioRef, player);
+} = useAudio(audioRef, player, () => ui.visualsSuspended);
 
 // 记住最后一首有效 URL：服务器拉取下一首（nowPlaying=null）的间隙不硬断
 const lastGoodUrl = ref('');
@@ -60,9 +59,6 @@ const audioSrc = computed(() => {
 });
 
 // 同步状态到 playerStore
-watch(localProgress, (val) => {
-  player.localProgress = val;
-});
 watch(isBuffering, (val) => {
   player.isBuffering = val;
 });

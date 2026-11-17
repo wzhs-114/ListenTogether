@@ -25,8 +25,7 @@ const RECOVERY_CONFIG = {
     successAdvanceMs: 500,
 };
 
-export function useAudio(audioRef, playerStore) {
-    const localProgress = ref(0);
+export function useAudio(audioRef, playerStore, visualsSuspended) {
     const isBuffering = ref(false);
     const retryCount = ref(0);
     const isErrorState = ref(false);
@@ -58,6 +57,10 @@ export function useAudio(audioRef, playerStore) {
     let pendingSeekTarget = null; // { playbackId, revision, targetMs }
 
     const getAudio = () => audioRef.value;
+    const readPlaybackProgress = (audio = getAudio(), targetMs = playerStore.getCurrentProgress()) => {
+        if (!playerStore.nowPlaying && !playerStore.isLoading) return 0;
+        return audio && !audio.paused ? audio.currentTime * 1000 : targetMs;
+    };
 
     const getTargetMs = () => {
         try {
@@ -265,7 +268,7 @@ export function useAudio(audioRef, playerStore) {
         bridge.updateMedia(JSON.stringify({
             title: music.name,
             artist: music.artists.join(' / '),
-            position: Math.round(playerStore.localProgress / 1000),
+            position: Math.round(readPlaybackProgress() / 1000),
             duration: Math.round((music.duration || 0) / 1000),
             paused: playerStore.isPaused,
             coverUrl: music.coverUrl || '',
@@ -607,14 +610,13 @@ export function useAudio(audioRef, playerStore) {
     };
 
     // 页面可见性变化监听
-    const handleVisibilityChange = async () => {
+    const handleVisibilityChange = () => {
         if (document.visibilityState === 'visible') {
-            if (!playerStore.isPaused) {
-                await requestWakeLock();
-            }
+            playerStore.localProgress = readPlaybackProgress();
             playerStore.tryReconnect();
             // 回到前台无条件重同步，立即对齐服务器进度
             socketService.send(WS_DEST.RESYNC);
+            if (!playerStore.isPaused) requestWakeLock();
         }
     };
 
@@ -669,11 +671,7 @@ export function useAudio(audioRef, playerStore) {
             if (!playerStore.nowPlaying) {
                 // 服务器短暂 null 但 isLoading：AudioEngine 仍保留 lastGoodUrl，
                 // 进度继续跟随实际音频，不要显示成 0 并打断下一首。
-                if (playerStore.isLoading && audio && !audio.paused) {
-                    localProgress.value = audio.currentTime * 1000;
-                } else {
-                    localProgress.value = 0;
-                }
+                if (!visualsSuspended()) playerStore.localProgress = readPlaybackProgress(audio, 0);
                 return;
             }
 
@@ -683,12 +681,8 @@ export function useAudio(audioRef, playerStore) {
             // 1. 获取理论上的正确进度
             const targetTime = playerStore.getCurrentProgress();
 
-            // 2. 更新 UI 绑定值 (localProgress)
-            if (audio && !audio.paused) {
-                localProgress.value = audio.currentTime * 1000;
-            } else {
-                localProgress.value = targetTime;
-            }
+            // 2. 后台不持续发布 UI 进度，音频和系统媒体控件仍用实际播放位置。
+            if (!visualsSuspended()) playerStore.localProgress = readPlaybackProgress(audio, targetTime);
 
             // 3. 强行同步逻辑 (纠偏)：恢复尝试/验证/对齐期间不抢媒体控制权。
             if (audio && !isBuffering.value && !isErrorState.value
@@ -735,7 +729,7 @@ export function useAudio(audioRef, playerStore) {
                     navigator.mediaSession.setPositionState({
                         duration: playerStore.nowPlaying.music.duration / 1000,
                         playbackRate: playerStore.isPaused ? 0 : 1,
-                        position: playerStore.localProgress / 1000,
+                        position: readPlaybackProgress(audio, targetTime) / 1000,
                     });
                 } catch (e) {
                     // 某些状态（如无有效时长）会抛异常，忽略
@@ -765,7 +759,6 @@ export function useAudio(audioRef, playerStore) {
     });
 
     return {
-        localProgress,
         isBuffering,
         isErrorState,
         retryCount,
