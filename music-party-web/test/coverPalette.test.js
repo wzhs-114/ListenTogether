@@ -341,6 +341,25 @@ test('useCoverPalette: 切歌撤销旧自动恢复，迟到失败不覆盖新歌
     }
 });
 
+test('useCoverPalette: 转场可留旧封面，但不能把旧曲配色交给桌面歌词', async () => {
+    const restore = installBrowserMocks();
+    try {
+        const first = uniqueUrl('old-tint');
+        const next = uniqueUrl('new-tint');
+        behavior = () => 'ok';
+        const { scope, primary, state } = mountPalette(first, '');
+        assert.ok(await waitFor(() => state.status.value === 'ok'));
+        const oldScene = state.scene.value;
+        primary.value = next;
+        assert.equal(state.scene.value, oldScene, '页面可继续使用上一张作过渡');
+        assert.equal(state.currentScene.value, null, '桌面歌词立即放弃旧曲颜色');
+        assert.ok(await waitFor(() => state.currentScene.value && state.src.value === next));
+        scope.stop();
+    } finally {
+        restore();
+    }
+});
+
 test('useCoverPalette: 无曲/无图时不可刷新且保持 idle', async () => {
     const restore = installBrowserMocks();
     try {

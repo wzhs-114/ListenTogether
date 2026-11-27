@@ -34,13 +34,14 @@ func TestWailsDesktopLyricsProductionBridge(t *testing.T) {
 		t.Skip("opt in to a separate, hidden WebView2 window")
 	}
 	const line = "原生桥接合成歌词"
+	const tint = 0x527ed7
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><script>addEventListener('mp:desktop-lyrics-ready',()=>MusicPartyDesktopLyrics({visible:true,text:'`+line+`'}));</script>`)
+		fmt.Fprintf(w, `<!doctype html><script>addEventListener('mp:desktop-lyrics-ready',()=>MusicPartyDesktopLyrics({visible:true,text:%q,tint:%d}));</script>`, line, tint)
 	}))
 	defer server.Close()
 	received := make(bridgeTestSink, 1)
-	result := make(chan string, 1)
+	result := make(chan desktopLyricsFrame, 1)
 	relay := desktopLyricsRelay{overlay: received}
 	relay.navigate(server.URL)
 	opts := buildPlayerWindowOptions(t.TempDir())
@@ -51,9 +52,9 @@ func TestWailsDesktopLyricsProductionBridge(t *testing.T) {
 		go func() {
 			select {
 			case frame := <-received:
-				result <- frame.Text
+				result <- frame
 			case <-time.After(12 * time.Second):
-				result <- ""
+				result <- desktopLyricsFrame{}
 			}
 			wailsRuntime.Quit(ctx)
 		}()
@@ -70,8 +71,8 @@ func TestWailsDesktopLyricsProductionBridge(t *testing.T) {
 	}
 	select {
 	case got := <-result:
-		if got != line {
-			t.Fatalf("official WebView2 did not dispatch the lyric frame: %q", got)
+		if got.Text != line || got.Tint != tint {
+			t.Fatalf("WebView2 did not dispatch the expected lyric frame: %+v", got)
 		}
 	default:
 		t.Fatal("WebView2 window exited before completing the hidden test")

@@ -12,6 +12,13 @@ function audioFixture() {
   { windowsHide: true, maxBuffer: 2 << 20 });
 }
 
+function solidCover(rgb) {
+ return execFileSync(path.join(__dirname, '../launcher/bin/ffmpeg.exe'),
+  ['-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=0x${rgb}:s=120x120`,
+   '-frames:v', '1', '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'],
+  { windowsHide: true });
+}
+
 async function main() {
  const room = await launchRoom();
  let browser;
@@ -21,6 +28,7 @@ async function main() {
    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   });
   const audio = audioFixture();
+  const warmCover = solidCover('dc754a'), coolCover = solidCover('527ed7');
   let lyricAttempts = 0;
   const pages = [];
   for (const native of [true, false]) {
@@ -46,7 +54,11 @@ async function main() {
      headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${audio.length}` },
      body: audio.subarray(start, end + 1) });
    });
-   await page.route('https://p1.music.126.net/**', route => route.abort());
+   await page.route('https://p1.music.126.net/**', route => route.fulfill({
+    contentType: 'image/png',
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    body: route.request().url().includes('105.png') ? coolCover : warmCover,
+   }));
    if (native) await page.route('**/api/music/lyrics/netease/101', route => {
     if (++lyricAttempts === 1) return route.fulfill({ status: 502, body: '{}' });
     return route.continue();
@@ -73,6 +85,7 @@ async function main() {
   await a.locator('button[title="设置"]:visible').click();
   await a.getByRole('checkbox', { name: '在桌面置顶显示', exact: true }).check();
   await waitFor(() => a.evaluate(() => window.qaDesktopFrames.some(f => f.visible && f.text === 'First line' && f.translation === '第一行')), 'translated desktop frame');
+  await waitFor(() => a.evaluate(() => window.qaDesktopFrames.some(f => f.tint && (f.tint >> 16) > (f.tint & 255))), 'warm cover reaches desktop lyrics');
   await a.getByRole('checkbox', { name: /锁定并让鼠标穿透/ }).check();
   await waitFor(() => a.evaluate(() => window.qaDesktopFrames.at(-1)?.locked), 'desktop click-through frame');
   await a.screenshot({path: path.join(__dirname, '../.tools/desktop-lyrics-settings.png'), animations: 'disabled'});
@@ -121,7 +134,25 @@ async function main() {
    failed++;
    return route.fulfill({ status: 502, body: '{}' });
   });
+  await a.locator('button[title="设置"]:visible').click();
+  await a.getByRole('checkbox', { name: '在桌面置顶显示', exact: true }).check();
+  await a.getByRole('checkbox', { name: '后台暂停画面更新', exact: true }).check();
+  await a.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await a.evaluate(() => {
+   Object.defineProperty(document, 'visibilityState', {configurable:true,get:()=>'hidden'});
+   Object.defineProperty(document, 'hidden', {configurable:true,get:()=>true});
+   window.qaNewCoverFrame = window.qaDesktopFrames.length;
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await a.locator('.console-stage').waitFor({state:'detached'});
   await play('105');
+  await waitFor(() => a.evaluate(() => window.qaDesktopFrames.slice(window.qaNewCoverFrame)
+   .some(f => f.visible && f.tint && (f.tint & 255) > (f.tint >> 16))), 'cool cover after switching tracks with stage suspended');
+  await a.evaluate(() => {
+   delete document.visibilityState;
+   delete document.hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
   const retry = a.getByRole('button', { name: /重试歌词/ });
   await retry.waitFor();
   assert.equal(failed, 3);
@@ -129,7 +160,7 @@ async function main() {
   await retry.click();
   await a.getByText('Original only', { exact: true }).waitFor();
   for (const { pageErrors } of pages) assert.deepEqual(pageErrors, []);
-  console.log('PASS lyric retry, desktop frame + lock/hide, local buffer hold/live catch-up and bounded automatic seeks');
+  console.log('PASS lyric retry, native frames with two cover colors including suspended stage, lock/hide, local buffer and bounded seeks');
  } finally {
   if (browser) await browser.close();
   await room.close();

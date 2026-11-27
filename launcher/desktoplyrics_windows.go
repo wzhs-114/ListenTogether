@@ -70,9 +70,9 @@ type nativeLyrics struct {
 	done                       chan struct{}
 	offscreen                  bool // opt-in native smoke test, never activates or appears on the desktop
 	// Only on the window's message thread:
-	display                                       desktopLyricsFrame
-	width, height, scale                          int32
-	keyBrush, paperBrush, primaryFont, secondFont uintptr
+	display                           desktopLyricsFrame
+	width, height, scale              int32
+	keyBrush, primaryFont, secondFont uintptr
 }
 
 func newDesktopLyricsOverlay() desktopLyricsOverlay { return &nativeLyrics{} }
@@ -144,11 +144,10 @@ func (w *nativeLyrics) run(done chan struct{}) {
 	defer lyricUnreg.Call(uintptr(unsafe.Pointer(class)), uintptr(module))
 
 	w.keyBrush, _, _ = lyricBrush.Call(lyricChroma)
-	w.paperBrush, _, _ = lyricBrush.Call(0x00201916)
-	w.primaryFont = newLyricFont(w.px(29), 650)
-	w.secondFont = newLyricFont(w.px(18), 500)
+	w.primaryFont = newLyricFont(w.px(28), 600)
+	w.secondFont = newLyricFont(w.px(16), 400)
 	defer func() {
-		for _, object := range []uintptr{w.keyBrush, w.paperBrush, w.primaryFont, w.secondFont} {
+		for _, object := range []uintptr{w.keyBrush, w.primaryFont, w.secondFont} {
 			if object != 0 {
 				lyricDelete.Call(object)
 			}
@@ -261,34 +260,76 @@ func (w *nativeLyrics) draw(dc uintptr) {
 		return
 	}
 
-	// White lyrics on a restrained dark chip, with transparent corners.
+	// Fit the caption to the current text, but keep the native window itself
+	// stationary. Transparent sides never swallow clicks.
+	longest := max(measureLyricLine(dc, w.display.Text, w.primaryFont),
+		measureLyricLine(dc, w.display.Translation, w.secondFont))
+	width := min(w.width-w.px(4), max(w.px(152), longest+2*w.px(23)))
+	left := (w.width - width) / 2
+	bottom := w.height - w.px(5)
+	height := w.px(47)
+	if w.display.Translation != "" {
+		height = w.px(70)
+	}
+	top := bottom - height
+	board := lyricRect{left, top, left + width, bottom}
+	ink := desktopLyricInk(w.display.Tint)
 	nullPen, _, _ := lyricStock.Call(8)
 	oldPen, _, _ := lyricSelect.Call(dc, nullPen)
-	oldBrush, _, _ := lyricSelect.Call(dc, w.paperBrush)
-	radius := uintptr(w.px(32))
-	lyricRound.Call(dc, 0, 0, uintptr(w.width), uintptr(w.height), radius, radius)
+	radius := w.px(25)
+	drawLyricRound(dc, board, radius, ink.rim)
+	inset := max(int32(1), w.px(1))
+	drawLyricRound(dc, lyricRect{board.left + inset, board.top + inset, board.right - inset, board.bottom - inset},
+		radius-2*inset, ink.paper)
 	lyricSelect.Call(dc, oldPen)
-	lyricSelect.Call(dc, oldBrush)
 	lyricBkMode.Call(dc, 1) // TRANSPARENT
-	row := lyricRect{left: w.px(25), right: w.width - w.px(25), bottom: w.height}
+	row := lyricRect{left: board.left + w.px(17), right: board.right - w.px(17), top: top, bottom: bottom}
 	if w.display.Translation != "" {
-		row.top, row.bottom = w.px(8), w.px(55)
+		row.top, row.bottom = top+w.px(6), top+w.px(43)
 	}
-	drawLyricLine(dc, &row, w.display.Text, w.primaryFont, 0x00ffffff)
+	drawLyricLine(dc, &row, w.display.Text, w.primaryFont, ink.primary)
 	if w.display.Translation != "" {
-		row.top, row.bottom = w.px(52), w.height-w.px(8)
-		drawLyricLine(dc, &row, w.display.Translation, w.secondFont, 0x00c4dcfa)
+		row.top, row.bottom = top+w.px(43), bottom-w.px(8)
+		drawLyricLine(dc, &row, w.display.Translation, w.secondFont, ink.secondary)
 	}
 }
 
-func drawLyricLine(dc uintptr, rect *lyricRect, text string, font, color uintptr) {
+func lyricColorRef(rgb uint32) uintptr {
+	return uintptr((rgb&255)<<16 | rgb&0xff00 | (rgb>>16)&255)
+}
+
+func drawLyricRound(dc uintptr, rect lyricRect, radius int32, color uint32) {
+	brush, _, _ := lyricBrush.Call(lyricColorRef(color))
+	if brush == 0 {
+		return
+	}
+	old, _, _ := lyricSelect.Call(dc, brush)
+	lyricRound.Call(dc, uintptr(rect.left), uintptr(rect.top), uintptr(rect.right), uintptr(rect.bottom),
+		uintptr(radius), uintptr(radius))
+	lyricSelect.Call(dc, old)
+	lyricDelete.Call(brush)
+}
+
+func measureLyricLine(dc uintptr, text string, font uintptr) int32 {
+	rect := lyricRect{}
+	paintLyricText(dc, &rect, text, font, 0x0C20) // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX
+	return rect.right - rect.left
+}
+
+func drawLyricLine(dc uintptr, rect *lyricRect, text string, font uintptr, color uint32) {
+	lyricTextColor.Call(dc, lyricColorRef(color))
+	paintLyricText(dc, rect, text, font, 0x8825) // DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS
+}
+
+func paintLyricText(dc uintptr, rect *lyricRect, text string, font, flags uintptr) {
+	if text == "" {
+		return
+	}
 	line, err := windows.UTF16PtrFromString(text)
 	if err != nil {
 		return
 	}
 	old, _, _ := lyricSelect.Call(dc, font)
 	defer lyricSelect.Call(dc, old)
-	lyricTextColor.Call(dc, color)
-	lyricText.Call(dc, uintptr(unsafe.Pointer(line)), ^uintptr(0), uintptr(unsafe.Pointer(rect)),
-		0x8825) // DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS
+	lyricText.Call(dc, uintptr(unsafe.Pointer(line)), ^uintptr(0), uintptr(unsafe.Pointer(rect)), flags)
 }

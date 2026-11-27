@@ -150,6 +150,7 @@ function getSceneTask(cacheKey, requestUrl, options = {}) {
  * @returns {{
  *   palette: import('vue').Ref<{r:number,g:number,b:number}|null>, // 兼容旧调用方：右底色
  *   scene: import('vue').Ref<object|null>,   // { left,right,title,muted,base,source,neutral,contrast,... }
+ *   currentScene: import('vue').ComputedRef<object|null>, // never retains the outgoing track's scene
  *   src: import('vue').Ref<string>,          // 已 decode、可展示的封面地址（失败/缺图为 ''）
  *   status: import('vue').Ref<'idle'|'loading'|'ok'|'failed'>,
  *   ready: import('vue').ComputedRef<boolean>, // 当前 scene/src 是否已对应当前曲目
@@ -169,6 +170,7 @@ export function useCoverPalette(primarySource, fallbackSource, options = {}) {
 
     const palette = ref(null);
     const scene = ref(null);
+    const resolvedPair = ref(null); // may differ from the display scene during crossfade
     const src = ref('');
     const status = ref('idle');
     const refreshing = ref(false);
@@ -184,6 +186,10 @@ export function useCoverPalette(primarySource, fallbackSource, options = {}) {
     const ready = computed(() => status.value !== 'loading');
     const tokenVars = computed(() => (scene.value ? sceneToCssVars(scene.value) : {}));
     const isNeutral = computed(() => !!scene.value?.neutral);
+    const currentScene = computed(() => status.value === 'ok'
+        && resolvedPair.value?.primary === normalizeSource(primarySource.value)
+        && resolvedPair.value?.fallback === normalizeSource(fallbackSource.value)
+        ? scene.value : null);
     const hasSource = computed(() => !!(
         normalizeSource(primarySource.value) || normalizeSource(fallbackSource.value)
     ));
@@ -318,6 +324,7 @@ export function useCoverPalette(primarySource, fallbackSource, options = {}) {
             if (colors) officialKey = canonical;
             else officialKey = null;
             const deliveredScene = colors ? { ...result.scene, officialColors: colors } : result.scene;
+            resolvedPair.value = { primary, fallback };
             scene.value = deliveredScene;
             src.value = result.src;
             palette.value = deliveredScene.right;
@@ -425,6 +432,7 @@ export function useCoverPalette(primarySource, fallbackSource, options = {}) {
     return {
         palette,
         scene,
+        currentScene,
         src,
         status,
         ready,

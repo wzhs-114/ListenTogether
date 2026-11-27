@@ -180,16 +180,15 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useElementSize, useWindowSize } from '@vueuse/core';
 import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
-import { getCoverProxyUrl } from '../utils/cover';
 import { createImmersiveScene, contrastRatio, mixRgb } from '../utils/scenePalette';
 import { composeCoverScene, coverBlendMask, coverShadeGradient } from '../utils/coverComposition';
-import { useCoverPalette } from '../composables/useCoverPalette';
+import { roomCoverKey } from '../composables/useRoomCover';
 import { useSceneTransition } from '../composables/useSceneTransition';
 import { ImageOff, Loader2, Pause, Play, RefreshCw } from 'lucide-vue-next';
 
@@ -271,13 +270,11 @@ function clamp(value, min, max) {
 }
 
 // === 封面场景：加载/取色 + 交叉淡入 + 根变量 700ms 过渡 ===
-const coverUrl = computed(() => player.nowPlaying?.music?.coverUrl || '');
-const proxyCoverUrl = computed(() => getCoverProxyUrl(player.nowPlaying?.music));
 const {
   scene: coverScene, src, status,
   refreshing: coverRefreshing, refreshError: coverRefreshError, canRefresh: coverCanRefresh,
-  refresh: refreshCover, notifyDisplayFailure
-} = useCoverPalette(coverUrl, proxyCoverUrl);
+  refresh: refreshCover, notifyDisplayFailure, hasCoverSource
+} = inject(roomCoverKey);
 // 普通模式保持原 baseScene；仅沉浸派生融合场景，切模式仍走 useSceneTransition 的 700ms 变量过渡
 const scene = computed(() => !isImmersive.value ? coverScene.value
   : isCompact.value ? createImmersiveScene(coverScene.value) : composeCoverScene(coverScene.value));
@@ -313,7 +310,6 @@ const placeholderLabel = computed(() => {
 });
 
 // 手动刷新入口：有封面源（直链或同源代理）才可用；刷新中禁用防连点。
-const hasCoverSource = computed(() => !!(coverUrl.value || proxyCoverUrl.value));
 const coverRefreshLabel = computed(() => {
   if (coverRefreshing.value) return '刷新中…';
   if (status.value === 'failed') return '重试封面';

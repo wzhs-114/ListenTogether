@@ -16,6 +16,7 @@ type desktopLyricsFrame struct {
 	Locked      bool   `json:"locked"`
 	Text        string `json:"text"`
 	Translation string `json:"translation"`
+	Tint        uint32 `json:"tint,omitempty"` // RGB picked once by the shared cover renderer
 }
 
 type desktopLyricsOverlay interface {
@@ -85,6 +86,10 @@ func (r *desktopLyricsRelay) receive(args ...any) {
 	if len(text) > 1200 || len(translation) > 1200 {
 		return
 	}
+	var tint uint32
+	if color, ok := frame["tint"].(float64); ok && color > 0 && color <= 0xffffff && color == math.Trunc(color) {
+		tint = uint32(color)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(r.token)) != 1 || seq <= r.sequence {
@@ -96,8 +101,31 @@ func (r *desktopLyricsRelay) receive(args ...any) {
 		return
 	}
 	r.overlay.Update(desktopLyricsFrame{
-		Visible: true, Locked: locked, Text: singleLyricLine(text), Translation: singleLyricLine(translation),
+		Visible: true, Locked: locked, Text: singleLyricLine(text), Translation: singleLyricLine(translation), Tint: tint,
 	})
+}
+
+type lyricInk struct{ paper, rim, primary, secondary uint32 }
+
+func desktopLyricInk(tint uint32) lyricInk {
+	if tint == 0 {
+		tint = 0x8ba3c0
+	}
+	paper := mixLyricRGB(0x10151f, tint, 17)
+	primary := mixLyricRGB(0xf6f8fc, tint, 47)
+	return lyricInk{
+		paper: paper, rim: mixLyricRGB(paper, primary, 23),
+		primary: primary, secondary: mixLyricRGB(0xc9d0da, tint, 22),
+	}
+}
+
+func mixLyricRGB(base, color uint32, weight uint32) uint32 {
+	var result uint32
+	for _, shift := range [...]uint{0, 8, 16} {
+		a, b := (base>>shift)&255, (color>>shift)&255
+		result |= ((a*(100-weight) + b*weight + 50) / 100) << shift
+	}
+	return result
 }
 
 func singleLyricLine(text string) string {

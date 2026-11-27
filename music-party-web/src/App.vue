@@ -48,13 +48,14 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, onMounted, provide, ref } from 'vue';
 import { usePlayerStore } from './stores/player';
 import { useUserStore } from './stores/user';
 import { useUiStore } from './stores/ui';
 import { useAdminStore } from './stores/admin';
 import { useSettingsStore } from './stores/settings';
 import { useToast } from './composables/useToast';
+import { roomCoverKey, useRoomCover } from './composables/useRoomCover';
 
 // Components
 import MainLayout from './components/layout/MainLayout.vue';
@@ -82,6 +83,9 @@ const settings = useSettingsStore();
 const devPreview = isDevPreviewRequested();
 if (devPreview) userStore.isAuthPassed = true;
 const hasStarted = ref(devPreview);
+const coverActive = computed(() => (hasStarted.value && !uiStore.visualsSuspended)
+    || (settings.desktopLyricsAvailable && settings.desktopLyricsEnabled));
+provide(roomCoverKey, useRoomCover(player, coverActive));
 
 const toastInstance = ref(null);
 const { register, info } = useToast();

@@ -1,6 +1,7 @@
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, inject, onMounted, onUnmounted, watch } from 'vue';
 import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
+import { roomCoverKey } from './useRoomCover';
 
 export function lyricAt(lines, timeMs) {
     let left = 0, right = lines.length;
@@ -14,6 +15,7 @@ export function lyricAt(lines, timeMs) {
 
 export function useDesktopLyrics(player, audioRef) {
     const settings = useSettingsStore();
+    const { lyricTint } = inject(roomCoverKey);
     const lines = computed(() => buildLyricLines(player.lyricText, player.translatedLyricText));
     let last = null;
     let wasVisible = false;
@@ -33,11 +35,13 @@ export function useDesktopLyrics(player, audioRef) {
         const frame = {
             visible: true,
             locked: settings.desktopLyricsLocked,
+            tint: lyricTint.value,
             text: String(line?.text || music.name || '正在播放').slice(0, 200),
             translation: String(line ? (settings.showTranslation ? line.translation : '') :
                 { empty: '暂无歌词', instrumental: '纯音乐', error: '歌词加载失败', loading: '歌词加载中…' }[player.lyricStatus] || '').slice(0, 200)
         };
-        if (last?.text === frame.text && last.translation === frame.translation && last.locked === frame.locked) return;
+        if (last?.text === frame.text && last.translation === frame.translation
+            && last.locked === frame.locked && last.tint === frame.tint) return;
         if (deliver(frame)) {
             last = frame;
             wasVisible = true;
@@ -50,7 +54,7 @@ export function useDesktopLyrics(player, audioRef) {
         publish();
     }
     watch(
-        [() => settings.desktopLyricsEnabled, () => settings.desktopLyricsLocked, () => settings.showTranslation, () => player.lyricStatus, () => player.playbackId],
+        [() => settings.desktopLyricsEnabled, () => settings.desktopLyricsLocked, () => settings.showTranslation, () => player.lyricStatus, () => player.playbackId, lyricTint],
         publish
     );
     onMounted(() => {
