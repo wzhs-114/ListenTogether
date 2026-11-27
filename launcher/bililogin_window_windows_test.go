@@ -1,0 +1,146 @@
+//go:build windows
+
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/wailsapp/go-webview2/pkg/combridge"
+	"github.com/wailsapp/go-webview2/pkg/edge"
+	"golang.org/x/sys/windows"
+
+	"launcher/pkg/bililogin"
+)
+
+func TestBiliLoginNavigationAllowlist(t *testing.T) {
+	for _, good := range []string{bililogin.LoginURL, "https://www.bilibili.com/"} {
+		if !allowedBiliLoginURL(good) {
+			t.Fatalf("expected official origin to be allowed: %s", good)
+		}
+	}
+	for _, bad := range []string{
+		"http://passport.bilibili.com/login", "https://passport.bilibili.com:444/login",
+		"https://passport.bilibili.com@elsewhere.invalid", "https://elsewhere.invalid@passport.bilibili.com",
+		"https://passport.bilibili.com.elsewhere.invalid", "file:///tmp/dir", "about:blank",
+	} {
+		if allowedBiliLoginURL(bad) {
+			t.Fatalf("unexpected URL allowed: %s", bad)
+		}
+	}
+}
+
+// The opt-in tests below open only hidden WebView2 test windows with new data
+// folders. They neither reuse nor query the user's browser or app profiles.
+func TestBiliNativeWebViewReadsHttpOnlyFixture(t *testing.T) {
+	requireBiliNativeQA(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "SESSDATA", Value: "native-test-session", Path: "/", HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: "buvid3", Value: "native-device", Path: "/"})
+		http.SetCookie(w, &http.Cookie{Name: "unrelated", Value: "excluded", Path: "/"})
+		fmt.Fprint(w, "<!doctype html><title>Isolated WebView2 fixture</title>")
+	}))
+	defer server.Close()
+	page := biliWindowPage{loginURL: server.URL + "/", cookieURL: server.URL + "/nav",
+		allowed: func(s string) bool { return s == server.URL+"/" }}
+	var gotReady bool
+	var credential string
+	pipeIn, pipeOut := io.Pipe()
+	if err := runBiliNativeSmoke(t, page, pipeIn, pipeOut, func(event biliWindowEvent) {
+		gotReady = gotReady || event.Ready
+		if event.Cookie != "" {
+			credential = event.Cookie
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !gotReady || credential != "SESSDATA=native-test-session; buvid3=native-device" {
+		t.Fatal("native WebView2 did not deliver the allowlisted HttpOnly fixture")
+	}
+}
+
+func TestBiliNativeOfficialPageOpensAndCanCancel(t *testing.T) {
+	requireBiliNativeQA(t)
+	var gotReady, qrDrawn bool
+	pipeIn, pipeOut := io.Pipe()
+	defer pipeIn.Close()
+	defer pipeOut.Close()
+	script, _ := windows.UTF16PtrFromString(`[...document.querySelectorAll('canvas')].some(c=>{
+		const ctx=c.getContext('2d'); if(!ctx)return false;
+		const p=ctx.getImageData(0,0,c.width,c.height).data; let dark=0;
+		for(let i=0;i<p.length;i+=4){if(p[i]<80&&p[i+3]===255&&++dark>=200)return true;}
+		return false;
+	})`)
+	handler := combridge.New[biliScriptCallback](biliScriptCallback(func(hr uintptr, result *uint16) uintptr {
+		if int32(hr) >= 0 && result != nil && windows.UTF16PtrToString(result) == "true" {
+			qrDrawn = true
+			_ = pipeOut.Close()
+		}
+		return 0
+	}))
+	defer handler.Close()
+	page := biliWindowPage{loginURL: bililogin.LoginURL, cookieURL: bililogin.NavURL, allowed: allowedBiliLoginURL}
+	page.inspect = func(core *edge.ICoreWebView2) {
+		const coreExecuteScript = 29
+		_ = biliCOMCall(unsafe.Pointer(core), coreExecuteScript, uintptr(unsafe.Pointer(script)), handler.Ref())
+	}
+	if err := runBiliNativeSmoke(t, page, pipeIn, pipeOut, func(event biliWindowEvent) {
+		gotReady = gotReady || event.Ready
+		if event.Cookie != "" {
+			t.Error("official page returned a credential without a scan")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !gotReady || !qrDrawn {
+		t.Fatal("official page did not draw a QR code before the timeout")
+	}
+}
+
+type biliScriptCallback func(uintptr, *uint16) uintptr
+
+func init() {
+	combridge.RegisterVTable[combridge.IUnknown, biliScriptCallback]("{49511172-cc67-4bca-9923-137112f4c4cc}",
+		func(this, hr uintptr, value *uint16) uintptr {
+			return combridge.Resolve[biliScriptCallback](this)(hr, value)
+		})
+}
+
+func requireBiliNativeQA(t *testing.T) {
+	t.Helper()
+	if os.Getenv("MUSICPARTY_BILI_NATIVE_QA") != "1" {
+		t.Skip("set MUSICPARTY_BILI_NATIVE_QA=1 for the hidden WebView2 smoke tests")
+	}
+}
+
+func runBiliNativeSmoke(t *testing.T, page biliWindowPage, pipeIn *io.PipeReader, pipeOut *io.PipeWriter, observe func(biliWindowEvent)) error {
+	t.Helper()
+	defer pipeIn.Close()
+	defer pipeOut.Close()
+	kill := time.AfterFunc(25*time.Second, func() { _ = pipeOut.Close() })
+	defer kill.Stop()
+	profile, err := os.MkdirTemp("", biliProfilePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		removeBiliProfile(profile)
+		if _, err := os.Stat(profile); !os.IsNotExist(err) {
+			t.Error("temporary WebView2 profile was not removed")
+		}
+	})
+	return showBiliWindow(profile, pipeIn, func(event any) error {
+		observe(event.(biliWindowEvent))
+		return nil
+	}, page)
+}

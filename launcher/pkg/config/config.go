@@ -232,6 +232,9 @@ func (c *AppConfig) SaveTo(path string) error {
 		return fmt.Errorf("无法写入临时配置")
 	}
 	if err = os.Rename(path+".tmp", path); err != nil {
+		// A failed save must not leave a new playback credential behind in a
+		// staging file. The previous config and its backup remain recoverable.
+		_ = os.Remove(path + ".tmp")
 		return fmt.Errorf("无法替换配置文件")
 	}
 	return nil

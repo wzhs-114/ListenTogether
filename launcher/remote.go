@@ -8,6 +8,9 @@ import (
 )
 
 func (a *App) StartRemoteRoom() error {
+	if biliLoginQA {
+		return fmt.Errorf("扫码验收版只允许本机房间")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.manager == nil || !a.manager.GetStatuses()["JAVA_SERVER"] || !a.javaReady {

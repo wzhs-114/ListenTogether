@@ -68,6 +68,9 @@ type App struct {
 	// qrGen invalidates a login poll that was already in flight when the user
 	// cancelled, restarted or finished another QR flow.
 	qrGen uint64
+
+	biliLogin   *biliLoginSession
+	biliRuntime *biliRoomCredential
 }
 
 func NewApp() *App {
@@ -102,9 +105,12 @@ func (a *App) LoadConfig() (*config.AppConfig, error) {
 		return nil, a.configErr
 	}
 	c := *a.cfg
+	// B station login material is not needed by the launcher page. The
+	// manual editor accepts a replacement, not a copy of the saved value.
+	c.BiliCookie = ""
 	return &c, nil
 }
-func (a *App) SaveConfig(c config.AppConfig) error {
+func (a *App) SaveConfig(c config.AppConfig, replaceBiliCookie bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.configErr != nil {
@@ -113,8 +119,15 @@ func (a *App) SaveConfig(c config.AppConfig) error {
 	if a.manager != nil && a.manager.GetStatuses()["NETEASE_API"] && c.NeteaseAPIPort != a.cfg.NeteaseAPIPort {
 		return fmt.Errorf("请先停止服务，再修改接口端口")
 	}
+	if !replaceBiliCookie {
+		c.BiliCookie = a.cfg.BiliCookie
+	}
 	if err := c.SaveTo(a.configPath); err != nil {
 		return err
+	}
+	if a.cfg.BiliCookie != c.BiliCookie {
+		a.cancelBiliLoginLocked()
+		a.biliLogin = nil
 	}
 	a.cfg = &c
 	a.setSecrets()
@@ -207,6 +220,7 @@ func (a *App) ensureManager() {
 				defer a.mu.Unlock()
 				if a.manager == m && !m.GetStatuses()["JAVA_SERVER"] {
 					a.javaReady = false
+					a.biliRuntime = nil
 					a.playerURL = ""
 					a.remote.Stop()
 				}
@@ -337,6 +351,9 @@ func (a *App) StartServices() error {
 	if strings.TrimSpace(a.cfg.AdminPassword) == "" {
 		return fmt.Errorf("请先设置管理员密码，再启动一起听")
 	}
+	if biliLoginQA && !net.ParseIP(a.cfg.ServerIP).IsLoopback() {
+		return fmt.Errorf("扫码验收版只能在 127.0.0.1 或 ::1 启动房间")
+	}
 	if err := a.ensureAPI(); err != nil {
 		return err
 	}
@@ -391,6 +408,10 @@ func (a *App) StartServices() error {
 	}
 	a.javaReady = true
 	a.playerURL = a.localURL()
+	a.biliRuntime = &biliRoomCredential{
+		url: a.playerURL, password: a.cfg.AdminPassword,
+		enabled: a.cfg.BilibiliEnabled, cookie: a.cfg.BiliCookie,
+	}
 	a.logToTerminal("[SYSTEM] 听歌页面已就绪")
 	if a.cfg.OpenOnStart && a.ctx != nil {
 		// Open the trusted loopback page, never the raw Java page: only the
@@ -453,12 +474,17 @@ func (a *App) stopLocked() {
 	}
 	a.apiReady = false
 	a.javaReady = false
+	a.biliRuntime = nil
 	a.playerURL = ""
 	a.qrKey = ""
 	a.qrGen++
 }
-func (a *App) StopServices()                        { a.mu.Lock(); defer a.mu.Unlock(); a.stopLocked() }
-func (a *App) beforeClose(ctx context.Context) bool { a.StopServices(); return false }
+func (a *App) StopServices() { a.mu.Lock(); defer a.mu.Unlock(); a.stopLocked() }
+func (a *App) beforeClose(context.Context) bool {
+	a.CancelBilibiliLogin()
+	a.StopServices()
+	return false
+}
 
 // staleLoginMessage is returned when an already-running poll belongs to a QR
 // that was cancelled or replaced. It is a normal 800-style result, not an

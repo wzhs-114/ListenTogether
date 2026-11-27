@@ -1,6 +1,6 @@
 <script setup>
-import { ref, onMounted, onUnmounted, reactive, computed } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom } from './wailsjs/go/main/App';
+import { ref, onMounted, onUnmounted, reactive, computed, nextTick } from 'vue';
+import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin } from './wailsjs/go/main/App';
 import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
 
 const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
@@ -13,6 +13,10 @@ const isApiReady=computed(()=>serviceStatuses.API_READY);
 const busy=ref(''), notice=ref(''), error=ref(''), fatal=ref(false), shareAddresses=ref([]);
 const account=ref(null), restartRequired=ref(false), showCookie=ref(false), logoutConfirm=ref(false);
 const qrVisible=ref(false), qrImage=ref(''), qrMessage=ref(''), qrExpired=ref(false), qrPreparing=ref(false);
+const bili=reactive({phase:'idle',message:'',configured:false,restartRequired:false});
+const biliPending=computed(()=>['opening','waiting','verifying'].includes(bili.phase));
+const showBiliCookie=ref(false), biliDraft=ref(''), clearBiliCookie=ref(false);
+const biliCard=ref(null);
 const joinUrl=ref('');
 let statusTimer, qrTimer, qrGeneration=0, disposeLogs, mounted=true, pollingStatus=false;
 const systemUrl=computed(()=>`http://${config.serverIp==='0.0.0.0'||config.serverIp==='::'?'127.0.0.1':config.serverIp.includes(':')?`[${config.serverIp}]`:config.serverIp}:${config.serverPort}`);
@@ -24,9 +28,18 @@ const canLogout=computed(()=>!!(config.neteaseCookie||account.value?.loggedIn));
 const QUALITY_LABELS={standard:'标准',higher:'较高',exhigh:'极高',lossless:'无损',hires:'高解析度'};
 const qualityLabel=computed(()=>QUALITY_LABELS[config.neteaseQuality]||config.neteaseQuality||'未设置');
 function report(e){ error.value=String(e?.message||e||'操作失败，请重试'); }
+function setBiliState(next){
+ if(next.phase==='success'&&bili.phase!=='success'){
+  biliDraft.value='';clearBiliCookie.value=false;showBiliCookie.value=false;
+ }
+ Object.assign(bili,next);
+}
 async function refreshStatus(){
  if(pollingStatus)return;pollingStatus=true;
- try{Object.assign(serviceStatuses,await GetServiceStatuses());Object.assign(remote,await GetRemoteRoomState());}catch(e){report(e);}finally{pollingStatus=false;}
+ try{
+  const [services,room,login]=await Promise.all([GetServiceStatuses(),GetRemoteRoomState(),GetBilibiliLoginState()]);
+  Object.assign(serviceStatuses,services);Object.assign(remote,room);setBiliState(login);
+ }catch(e){report(e);}finally{pollingStatus=false;}
 }
 async function refreshAddresses(){shareAddresses.value=await GetShareAddresses();}
 async function run(label,fn){if(busy.value||fatal.value)return;busy.value=label;error.value='';notice.value='';try{await fn();}catch(e){report(e);}finally{busy.value='';await refreshStatus();}}
@@ -40,7 +53,12 @@ onMounted(async()=>{
  statusTimer=setInterval(()=>{if(!busy.value)refreshStatus();},2000);
 });
 onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();});
-async function save(){await SaveConfig(JSON.parse(JSON.stringify(config)));await refreshAddresses();}
+async function save(){
+ const draft=biliDraft.value.trim(), replace=clearBiliCookie.value||!!draft;
+ await SaveConfig({...JSON.parse(JSON.stringify(config)),biliCookie:clearBiliCookie.value?'':draft},replace);
+ if(replace){biliDraft.value='';clearBiliCookie.value=false;}
+ await refreshAddresses();
+}
 const saveOnly=()=>run('保存配置',async()=>{await save();notice.value='配置已保存，上一份配置已自动备份。';if(isRunning.value)restartRequired.value=true;});
 const toggleServices=()=>run(isRunning.value?'正在停止':'正在启动',async()=>{
  if(isRunning.value){await StopServices();restartRequired.value=false;}
@@ -62,6 +80,15 @@ const joinRemote=()=>run('正在打开朋友的房间',async()=>{
   notice.value='已在本机独立播放窗口打开朋友的房间页面，请填写房间密码进入。';
 });
 const checkAccount=()=>run('正在检查登录',async()=>{await save();account.value=await CheckNeteaseAccount();notice.value=account.value.loggedIn?'房主播放账号有效。':'尚未登录或凭证已失效，请扫码登录。';});
+function beginBiliLogin(){
+ if(activeTab.value!=='api'){
+  activeTab.value='api';
+  nextTick(()=>biliCard.value?.scrollIntoView({block:'nearest'}));
+ }
+ if(biliPending.value)return;
+ return run('打开 B 站登录',async()=>setBiliState(await BeginBilibiliLogin()));
+}
+const cancelBiliLogin=()=>run('取消 B 站登录',async()=>setBiliState(await CancelBilibiliLogin()));
 async function beginLogin(){
  if(busy.value||fatal.value)return;
  logoutConfirm.value=false;
@@ -163,8 +190,8 @@ async function logoutAccount(){
 
     <div v-if="error" role="alert" class="p-3 bg-red-50 border border-red-200 text-red-700 text-sm whitespace-pre-line">{{ error }}</div>
     <div v-if="notice" role="status" class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{{ notice }}</div>
-    <div v-if="restartRequired" class="flex justify-between items-center p-3 bg-amber-50 border border-amber-200 text-xs gap-4">
-      <span>配置已保存，需要重启一起听服务后生效。正在听歌的朋友会暂时断开。</span>
+    <div v-if="restartRequired || bili.restartRequired" class="flex justify-between items-center p-3 bg-amber-50 border border-amber-200 text-xs gap-4">
+      <span>{{ restartRequired ? '配置已保存，需要重启一起听服务后生效。正在听歌的朋友会暂时断开。' : 'B 站凭证已保存。当前房间可以继续播放；方便时再重启以应用新凭证。' }}</span>
       <button :disabled="!!busy" @click="applyRestart" class="px-4 py-2 bg-medical-900 text-white font-bold shrink-0">应用并重启</button>
     </div>
     <!-- 主体内容 -->
@@ -204,6 +231,13 @@ async function logoutAccount(){
               </div>
               <p class="text-[11px] text-medical-400">扫码确认后自动保存，无需打开开发者工具或复制 Cookie。</p>
               <p class="text-[11px] text-medical-400">房主播放账号只用于后端播放与房主歌单；听歌页面里的本机个人收藏账号单独登录，互不覆盖。若个人收藏仍继承自房主账号，退出时会一并退出且不会自动重新继承。</p>
+            </div>
+            <div class="bg-white p-4 border border-medical-200 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-xs font-black">哔哩哔哩 · 房主播放账号</div>
+                <p class="mt-1 text-xs text-medical-500">{{ bili.configured ? '已保存登录凭证' : '尚未登录 B 站' }}</p>
+              </div>
+              <button @click="beginBiliLogin" class="shrink-0 px-3 py-2 border border-medical-300 text-xs font-bold">{{ biliPending ? '查看登录进度' : 'B 站扫码登录' }}</button>
             </div>
             <div class="bg-white p-4 border border-medical-200 space-y-3">
               <div class="flex items-center justify-between">
@@ -300,14 +334,25 @@ async function logoutAccount(){
                 </div>
               </div>
             </div>
-            <div class="bg-white p-4 border border-medical-200 shadow-sm space-y-4">
+            <div ref="biliCard" class="bg-white p-4 border border-medical-200 shadow-sm space-y-3">
               <div class="flex items-center justify-between border-b border-medical-100 pb-2 mb-2">
-                <h3 class="text-[10px] font-black uppercase">Bilibili</h3>
-                <input type="checkbox" v-model="config.bilibiliEnabled" class="w-4 h-4 accent-medical-900" />
+                <h3 class="text-xs font-black">哔哩哔哩 · 房主播放账号</h3>
+                <label class="flex items-center gap-2 text-xs text-medical-700">启用音源
+                  <input type="checkbox" v-model="config.bilibiliEnabled" class="w-4 h-4 accent-medical-900" />
+                </label>
               </div>
-              <div class="space-y-1" :class="!config.bilibiliEnabled ? 'opacity-40 grayscale pointer-events-none' : ''">
-                <label class="text-[10px] font-bold text-medical-500 uppercase">Cookie</label>
-                <input v-model="config.biliCookie" type="password" placeholder="浏览器完整Cookie串(含SESSDATA)" class="w-full bg-medical-50 border border-medical-200 px-2 py-1.5 text-[10px] font-mono outline-none focus:border-medical-900" />
+              <p role="status" :class="bili.phase==='failed' ? 'text-red-700' : 'text-medical-700'" class="text-xs leading-relaxed">
+                {{ bili.message || (bili.configured ? '已保存登录凭证，可重新扫码换账号。' : '在 B 站官方窗口扫码确认，仅为本机房间保存凭证。') }}
+              </p>
+              <button v-if="!biliPending" @click="beginBiliLogin" class="w-full min-h-11 py-2 bg-accent text-white font-bold text-sm">{{ bili.configured ? '重新扫码 / 换账号' : 'B 站扫码登录' }}</button>
+              <button v-else @click="cancelBiliLogin" class="w-full min-h-11 py-2 border border-medical-300 text-sm font-bold">取消登录</button>
+              <p v-if="!config.bilibiliEnabled" class="text-xs text-medical-500">当前未启用 B 站音源；启用并保存设置后才能在房间使用。</p>
+              <button type="button" @click="showBiliCookie=!showBiliCookie" :aria-expanded="showBiliCookie" aria-controls="bili-cookie-manual" class="text-xs font-bold text-medical-700 underline underline-offset-2">手动填写 Cookie</button>
+              <div v-if="showBiliCookie" id="bili-cookie-manual" class="space-y-2">
+                <label for="bili-cookie" class="block text-xs font-bold text-medical-700">新的 B 站 Cookie</label>
+                <input id="bili-cookie" v-model="biliDraft" :disabled="biliPending || clearBiliCookie" type="password" autocomplete="off" placeholder="完整 Cookie 串（含 SESSDATA）" class="w-full bg-medical-50 border border-medical-200 px-2 py-2 text-xs font-mono focus:border-medical-900" />
+                <label v-if="bili.configured" class="flex items-center gap-2 text-xs"><input v-model="clearBiliCookie" :disabled="biliPending" type="checkbox" />保存时清除已有 B 站 Cookie</label>
+                <p class="text-xs text-medical-500">填好后点“保存配置”。留空保留原有登录。</p>
               </div>
             </div>
           </div>

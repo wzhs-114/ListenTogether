@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"launcher/pkg/config"
 )
 
 const (
@@ -76,6 +78,9 @@ func parseLaunchMode(args []string, getenv func(string) string) (launchMode, pla
 // separate from the launcher UI. Room identity and admin state live in this
 // profile per loopback origin; the launcher shell never shares it.
 func defaultPlayerWebviewUserDataPath() string {
+	if biliLoginQA {
+		return filepath.Join(config.GetBaseDir(), "qa-player-profile")
+	}
 	base := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
 	if base == "" {
 		if dir, err := os.UserCacheDir(); err == nil {

@@ -4,17 +4,29 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	winoptions "github.com/wailsapp/wails/v2/pkg/options/windows"
 	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"launcher/pkg/config"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	// The dedicated login child runs before Wails, with no launcher bindings
+	// or room/config access. It reports only through inherited anonymous pipes.
+	if len(os.Args) == 2 && os.Args[1] == biliLoginWindowFlag {
+		if err := runBiliLoginChild(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := dispatch(os.Args[1:], os.Getenv); err != nil {
 		println("Error:", err.Error())
 	}
@@ -47,7 +59,7 @@ func runLauncherWindow() error {
 	app := NewApp()
 
 	// Create application with options
-	err := wails.Run(&options.App{
+	opts := &options.App{
 		Title:     "MusicParty 一起听整合版",
 		Width:     1120,
 		MinWidth:  980,
@@ -71,7 +83,13 @@ func runLauncherWindow() error {
 		Bind: []interface{}{
 			app,
 		},
-	})
+	}
+	if biliLoginQA {
+		opts.Title += " · B 站扫码验收"
+		opts.SingleInstanceLock.UniqueId = "a129317f-9921-4740-8f5d-b7a7f4ab0578"
+		opts.Windows = &winoptions.Options{WebviewUserDataPath: filepath.Join(config.GetBaseDir(), "qa-launcher-profile")}
+	}
+	err := wails.Run(opts)
 	if err != nil {
 		return fmt.Errorf("启动器窗口启动失败：%w", err)
 	}
