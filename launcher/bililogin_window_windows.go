@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -44,7 +45,7 @@ func openBiliLogin(ctx context.Context, ready func()) (string, error) {
 	defer removeBiliProfile(profile)
 
 	cmd := exec.CommandContext(ctx, exe, biliLoginWindowFlag)
-	preparePlayerProcess(cmd)
+	prepareBiliLoginProcess(cmd)
 	cmd.Env = append(os.Environ(), biliProfileEnv+"="+profile)
 	// EOF also dismisses the native window if its launcher goes away.
 	stdin, err := cmd.StdinPipe()
@@ -77,6 +78,12 @@ func openBiliLogin(ctx context.Context, ready func()) (string, error) {
 		return "", errBiliWindow
 	}
 	return cookie, nil
+}
+
+func prepareBiliLoginProcess(cmd *exec.Cmd) {
+	// Suppress a console without setting STARTUPINFO.wShowWindow to SW_HIDE.
+	// The latter overrides the first ShowWindow of a Windows GUI process.
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
 func removeBiliProfile(path string) {
@@ -131,6 +138,7 @@ var (
 	biliDestroyWindow   = biliUser32.NewProc("DestroyWindow")
 	biliDefWindowProc   = biliUser32.NewProc("DefWindowProcW")
 	biliShowWindow      = biliUser32.NewProc("ShowWindow")
+	biliIsWindowVisible = biliUser32.NewProc("IsWindowVisible")
 	biliLoadCursor      = biliUser32.NewProc("LoadCursorW")
 	biliPostMessage     = biliUser32.NewProc("PostMessageW")
 	biliGetMessage      = biliUser32.NewProc("GetMessageW")
@@ -353,7 +361,9 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 		return errBiliWindow
 	}
 	if page.visible {
-		biliShowWindow.Call(hwnd, 5) // SW_SHOW
+		if err := showBiliLoginHWND(hwnd); err != nil {
+			return err
+		}
 	}
 	timer, _, _ := biliSetTimer.Call(hwnd, biliTimerID, 900, 0)
 	if timer == 0 {
@@ -374,6 +384,15 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 	}
 	if w.result != "" {
 		return output(biliWindowEvent{Cookie: w.result})
+	}
+	return nil
+}
+
+func showBiliLoginHWND(hwnd uintptr) error {
+	biliShowWindow.Call(hwnd, 5) // SW_SHOW
+	shown, _, _ := biliIsWindowVisible.Call(hwnd)
+	if shown == 0 {
+		return errBiliWindow
 	}
 	return nil
 }

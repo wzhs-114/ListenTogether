@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 	"unsafe"
@@ -33,6 +34,37 @@ func TestBiliLoginNavigationAllowlist(t *testing.T) {
 		if allowedBiliLoginURL(bad) {
 			t.Fatalf("unexpected URL allowed: %s", bad)
 		}
+	}
+}
+
+func TestBiliLoginChildCanShowItsFirstWindow(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestBiliLoginShowWindowHelper$")
+	cmd.Env = append(os.Environ(), "MUSICPARTY_BILI_SHOW_WINDOW_HELPER=1")
+	prepareBiliLoginProcess(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("login child could not show its window: %v\n%s", err, out)
+	}
+}
+
+func TestBiliLoginShowWindowHelper(t *testing.T) {
+	if os.Getenv("MUSICPARTY_BILI_SHOW_WINDOW_HELPER") != "1" {
+		return
+	}
+	// Same first ShowWindow call as the real child, but not foreground,
+	// on screen, or in the taskbar.
+	class, _ := windows.UTF16PtrFromString("STATIC")
+	hwnd, _, _ := biliCreateWindow.Call(0x08000080, uintptr(unsafe.Pointer(class)), 0,
+		0x00CF0000, 30000, 30000, 400, 300, 0, 0, 0, 0) // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW
+	if hwnd == 0 {
+		t.Fatal("could not create the offscreen regression window")
+	}
+	defer biliDestroyWindow.Call(hwnd)
+	if showBiliLoginHWND(hwnd) != nil {
+		t.Fatal("the first ShowWindow request was overridden by startup flags")
 	}
 }
 
