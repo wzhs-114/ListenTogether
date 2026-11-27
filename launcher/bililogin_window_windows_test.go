@@ -101,7 +101,7 @@ func TestBiliNativeWebViewReadsHttpOnlyFixture(t *testing.T) {
 	}
 }
 
-func TestBiliNativeOfficialPageOpensAndCanCancel(t *testing.T) {
+func TestBiliNativeOfficialPageRendersInVisibleHostAndCanCancel(t *testing.T) {
 	requireBiliNativeQA(t)
 	var gotReady, qrDrawn bool
 	pipeIn, pipeOut := io.Pipe()
@@ -121,8 +121,18 @@ func TestBiliNativeOfficialPageOpensAndCanCancel(t *testing.T) {
 		return 0
 	}))
 	defer handler.Close()
-	page := biliWindowPage{loginURL: bililogin.LoginURL, cookieURL: bililogin.NavURL, allowed: allowedBiliLoginURL}
-	page.inspect = func(core *edge.ICoreWebView2) {
+	page := biliWindowPage{loginURL: bililogin.LoginURL, cookieURL: bililogin.NavURL, allowed: allowedBiliLoginURL,
+		visible: true, offscreen: true}
+	widgetClass, _ := windows.UTF16PtrFromString("Chrome_WidgetWin_0")
+	findChild := biliUser32.NewProc("FindWindowExW")
+	page.inspect = func(core *edge.ICoreWebView2, hwnd uintptr) {
+		widget, _, _ := findChild.Call(hwnd, 0, uintptr(unsafe.Pointer(widgetClass)), 0)
+		widgetVisible, _, _ := biliIsWindowVisible.Call(widget)
+		if widget == 0 || widgetVisible == 0 {
+			t.Error("login window is open, but its WebView child is hidden")
+			_ = pipeOut.Close()
+			return
+		}
 		const coreExecuteScript = 29
 		_ = biliCOMCall(unsafe.Pointer(core), coreExecuteScript, uintptr(unsafe.Pointer(script)), handler.Ref())
 	}
@@ -151,7 +161,7 @@ func init() {
 func requireBiliNativeQA(t *testing.T) {
 	t.Helper()
 	if os.Getenv("MUSICPARTY_BILI_NATIVE_QA") != "1" {
-		t.Skip("set MUSICPARTY_BILI_NATIVE_QA=1 for the hidden WebView2 smoke tests")
+		t.Skip("set MUSICPARTY_BILI_NATIVE_QA=1 for the offscreen WebView2 smoke tests")
 	}
 }
 

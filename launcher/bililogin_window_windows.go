@@ -222,7 +222,8 @@ type biliWindowPage struct {
 	loginURL, cookieURL string
 	allowed             func(string) bool
 	visible             bool
-	inspect             func(*edge.ICoreWebView2)
+	offscreen           bool // Used only by the visible-window regression test.
+	inspect             func(*edge.ICoreWebView2, uintptr)
 }
 
 func showBiliWindow(profile string, parent io.Reader, output func(any) error, page biliWindowPage) error {
@@ -278,8 +279,12 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 	}
 	defer biliUnregisterClass.Call(uintptr(unsafe.Pointer(class)), uintptr(module))
 	const useDefault = 0x80000000
-	hwnd, _, _ := biliCreateWindow.Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)),
-		0x00CF0000, useDefault, useDefault, 1120, 740, 0, 0, uintptr(module), 0) // WS_OVERLAPPEDWINDOW
+	exStyle, pos := uintptr(0), uintptr(useDefault)
+	if page.offscreen {
+		exStyle, pos = 0x08000080, 30000 // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+	}
+	hwnd, _, _ := biliCreateWindow.Call(exStyle, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)),
+		0x00CF0000, pos, pos, 1120, 740, 0, 0, uintptr(module), 0) // WS_OVERLAPPEDWINDOW
 	if hwnd == 0 {
 		return errBiliWindow
 	}
@@ -352,7 +357,7 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 	uri, _ := windows.UTF16PtrFromString(page.cookieURL)
 	w.read = func() error {
 		if page.inspect != nil {
-			page.inspect(core)
+			page.inspect(core, hwnd)
 		}
 		return biliCOMCall(unsafe.Pointer(cookieManager), cookieManagerGetCookies, uintptr(unsafe.Pointer(uri)), completed.Ref())
 	}
@@ -363,6 +368,11 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 	if page.visible {
 		if err := showBiliLoginHWND(hwnd); err != nil {
 			return err
+		}
+		// Embedding in a hidden parent leaves the WebView controller hidden
+		// even after ShowWindow makes the native frame visible.
+		if err := w.chromium.Show(); err != nil {
+			return errBiliWindow
 		}
 	}
 	timer, _, _ := biliSetTimer.Call(hwnd, biliTimerID, 900, 0)
