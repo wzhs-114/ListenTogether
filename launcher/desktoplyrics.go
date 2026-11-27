@@ -105,17 +105,16 @@ func (r *desktopLyricsRelay) receive(args ...any) {
 	})
 }
 
-type lyricInk struct{ paper, rim, primary, secondary uint32 }
+type lyricInk struct{ outline, primary, secondary uint32 }
 
 func desktopLyricInk(tint uint32) lyricInk {
 	if tint == 0 {
 		tint = 0x8ba3c0
 	}
-	paper := mixLyricRGB(0x10151f, tint, 17)
-	primary := mixLyricRGB(0xf6f8fc, tint, 47)
 	return lyricInk{
-		paper: paper, rim: mixLyricRGB(paper, primary, 23),
-		primary: primary, secondary: mixLyricRGB(0xc9d0da, tint, 22),
+		outline:   0x141722,
+		primary:   mixLyricRGB(0xf6f8fc, tint, 40),
+		secondary: mixLyricRGB(0xe0e5ee, tint, 22),
 	}
 }
 

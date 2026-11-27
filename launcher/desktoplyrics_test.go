@@ -20,7 +20,7 @@ func TestDesktopLyricsInkMaintainsReadingContrast(t *testing.T) {
 	for _, tint := range []uint32{0, 1, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xe97668, 0x5b8bdb} {
 		p := desktopLyricInk(tint)
 		for _, foreground := range []uint32{p.primary, p.secondary} {
-			if ratio := (luminance(foreground) + .05) / (luminance(p.paper) + .05); ratio < 4.5 {
+			if ratio := (luminance(foreground) + .05) / (luminance(p.outline) + .05); ratio < 4.5 {
 				t.Errorf("tint %06x resulted in %.2f:1 contrast", tint, ratio)
 			}
 		}
