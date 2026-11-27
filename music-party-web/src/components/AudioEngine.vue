@@ -3,6 +3,7 @@
     <audio
         ref="audioRef"
         :src="audioSrc"
+        preload="auto"
         @error="handleError"
         @waiting="onWaiting"
         @stalled="onStalled"
@@ -23,10 +24,12 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useUiStore } from '../stores/ui';
 import { useAudio } from '../composables/useAudio';
+import { useDesktopLyrics } from '../composables/useDesktopLyrics';
 
 const player = usePlayerStore();
 const ui = useUiStore();
 const audioRef = ref(null);
+const publishDesktopLyrics = useDesktopLyrics(player, audioRef);
 
 const {
   isBuffering,
@@ -41,7 +44,7 @@ const {
   onSeeking,
   onSuspended,
   onPlaying
-} = useAudio(audioRef, player, () => ui.visualsSuspended);
+} = useAudio(audioRef, player, () => ui.visualsSuspended, publishDesktopLyrics);
 
 // 记住最后一首有效 URL：服务器拉取下一首（nowPlaying=null）的间隙不硬断
 const lastGoodUrl = ref('');

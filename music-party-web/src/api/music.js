@@ -5,7 +5,7 @@ export const musicApi = {
     search: (platform, keyword) => client.get(`/api/search/${platform}/${keyword}`),
 
     // 新版结构化歌词：{ original, translated, instrumental? }
-    getLyrics: (platform, musicId) => client.get(`/api/music/lyrics/${platform}/${musicId}`),
+    getLyrics: (platform, musicId, signal) => client.get(`/api/music/lyrics/${platform}/${musicId}`, { signal }),
 
     // 旧接口：保持字符串返回，兼容历史调用
     getLyric: (platform, songId) => client.get(`/api/music/lyric/${platform}/${songId}`),

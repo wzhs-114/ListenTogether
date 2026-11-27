@@ -76,14 +76,21 @@
           </button>
         </h2>
 
-        <p v-if="nowPlaying && (player.isBuffering || player.isErrorState)"
+        <p v-if="nowPlaying && (player.localBufferHold || player.isBuffering || player.isErrorState)"
            class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight"
            :class="player.isErrorState ? 'text-red-600' : 'text-accent'"
         >
           <span role="status" class="min-w-0 truncate">
-            {{ player.isErrorState ? '本机声音恢复失败' : '缓冲中…' }}
+            {{ player.localBufferHold ? '本机等缓冲' : player.isErrorState ? '本机声音恢复失败' : '缓冲中…' }}
           </span>
+          <button v-if="player.localBufferHold || !player.isErrorState"
+                  type="button" class="shrink-0 underline underline-offset-2 hover:opacity-80"
+                  :aria-pressed="player.localBufferHold"
+                  @click="player.localBufferHold = !player.localBufferHold">
+            {{ player.localBufferHold ? '追上房间' : '等缓冲' }}
+          </button>
           <button
+              v-if="!player.localBufferHold"
               type="button"
               class="shrink-0 underline underline-offset-2 hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="player.isPaused"
@@ -357,7 +364,7 @@ import { performPersonalLikeFlow } from '../utils/personalLikeFlow';
 import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, SkipBack, Play, Pause, Volume2, Volume1, VolumeX, Lock, ThumbsUp, Heart, Users, ListMusic, Search, Settings as SettingsIcon, Minimize2 } from 'lucide-vue-next';
 import { useLikedSongs } from '../composables/useLikedSongs';
 import { useToast } from '../composables/useToast';
-import { audioDiagnostics } from '../utils/audioDiagnostics';
+import { copyPlaybackDiagnostics } from '../utils/audioDiagnostics';
 
 const player = usePlayerStore();
 const ui = useUiStore();
@@ -377,38 +384,8 @@ const retryAudio = () => {
 };
 
 const copyAudioDiagnostics = async () => {
-  const text = audioDiagnostics.formatForClipboard();
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      info('播放诊断已复制');
-      return;
-    }
-  } catch (e) {
-    // 继续尝试旧版复制路径。
-  }
-
-  let textarea = null;
-  try {
-    textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    textarea.style.pointerEvents = 'none';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const copied = document.execCommand('copy');
-    if (copied) {
-      info('播放诊断已复制');
-      return;
-    }
-  } catch (e) {
-    // 统一走下面的友好提示。
-  } finally {
-    textarea?.remove();
-  }
-  error('复制失败，请检查剪贴板权限后重试');
+  if (await copyPlaybackDiagnostics()) info('播放诊断已复制');
+  else error('复制失败，请检查剪贴板权限后重试');
 };
 
 const nowPlaying = computed(() => player.nowPlaying);

@@ -111,7 +111,10 @@
               <span class="font-mono text-[11px] tracking-[0.18em] text-muted">歌词加载中…</span>
             </div>
             <div v-else-if="lyricView === 'error'" class="flex h-full items-center">
-              <span class="font-mono text-[11px] tracking-[0.18em] text-muted">歌词加载失败</span>
+              <button type="button" @click="player.retryLyrics()"
+                      class="rounded px-2 py-2 text-sm font-medium underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-accent">
+                歌词加载失败 · 重试歌词
+              </button>
             </div>
             <div v-else-if="lyricView === 'instrumental'" class="flex h-full items-center">
               <span class="font-mono text-[11px] tracking-[0.18em] text-muted">纯音乐，请欣赏</span>

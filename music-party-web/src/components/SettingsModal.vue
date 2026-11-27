@@ -137,6 +137,38 @@
                          aria-label="后台暂停画面更新"
                          style="accent-color: rgb(var(--mp-accent));" />
                 </label>
+                <div class="mt-3 space-y-2 rounded-xl border border-line p-3">
+                  <p class="text-sm font-medium text-title">本机声音</p>
+                  <p class="text-[13px] leading-relaxed text-muted">等缓冲不影响房间；本机准备好后会追上当前进度。</p>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" :disabled="!player.nowPlaying"
+                            :aria-pressed="player.localBufferHold"
+                            @click="player.localBufferHold = !player.localBufferHold"
+                            class="rounded-lg border border-line px-3 py-2 text-sm font-medium disabled:opacity-50">
+                      {{ player.localBufferHold ? '立即追上房间' : '本机等缓冲' }}
+                    </button>
+                    <button type="button" @click="copyDiagnostics" class="rounded-lg border border-line px-3 py-2 text-sm">
+                      复制播放诊断
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section v-if="settings.desktopLyricsAvailable">
+                <h3 class="text-base font-semibold text-title">桌面歌词</h3>
+                <div class="mt-3 space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
+                  <label class="flex items-center justify-between gap-3">
+                    <span class="text-sm font-medium text-title">在桌面置顶显示</span>
+                    <input type="checkbox" v-model="settings.desktopLyricsEnabled" class="h-4 w-4 accent-accent" />
+                  </label>
+                  <label v-if="settings.desktopLyricsEnabled" class="flex items-center justify-between gap-3">
+                    <span class="min-w-0">
+                      <span class="block text-sm font-medium text-title">锁定并让鼠标穿透</span>
+                      <span class="mt-1 block text-[13px] text-muted">未锁定时可拖动位置。在这里解锁或关闭。</span>
+                    </span>
+                    <input type="checkbox" v-model="settings.desktopLyricsLocked" class="h-4 w-4 accent-accent" />
+                  </label>
+                </div>
               </section>
 
               <section>
@@ -344,8 +376,10 @@ import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
 import { useUiStore } from '../stores/ui';
 import { usePersonalAccountStore } from '../stores/personalAccount';
+import { usePlayerStore } from '../stores/player';
 import { adminApi } from '../api/admin';
 import { useToast } from '../composables/useToast';
+import { copyPlaybackDiagnostics } from '../utils/audioDiagnostics';
 import { APP_VERSION } from '../constants/version';
 import AdminDashboard from './AdminDashboard.vue';
 
@@ -354,7 +388,12 @@ const userStore = useUserStore();
 const settings = useSettingsStore();
 const uiStore = useUiStore();
 const personal = usePersonalAccountStore();
+const player = usePlayerStore();
 const { success, error, info } = useToast();
+const copyDiagnostics = async () => {
+  if (await copyPlaybackDiagnostics()) success('播放诊断已复制');
+  else error('复制失败，请检查剪贴板权限后重试');
+};
 
 const appVersion = APP_VERSION || 'dev';
 

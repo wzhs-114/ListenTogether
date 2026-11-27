@@ -36,6 +36,13 @@ func runPlayerWindow(spec playerWindowSpec) error {
 		newRuntime: newWailsPlayerWindowRuntime,
 	}
 	opts := buildPlayerWindowOptions(dataPath)
+	if overlay := newDesktopLyricsOverlay(); overlay != nil {
+		defer overlay.Close()
+		app.lyrics = &desktopLyricsRelay{overlay: overlay}
+		opts.OnStartup = func(ctx context.Context) {
+			wails_runtime.EventsOn(ctx, desktopLyricsEvent, app.lyrics.receive)
+		}
+	}
 	opts.OnDomReady = app.onDomReady
 	opts.OnBeforeClose = func(context.Context) bool { return false }
 	opts.OnShutdown = app.stop
@@ -138,6 +145,7 @@ type playerWindowApp struct {
 	runtime  playerWindowRuntime
 	started  bool
 	stopped  bool
+	lyrics   *desktopLyricsRelay
 	cancel   context.CancelFunc
 	loopDone chan struct{}
 }
@@ -174,6 +182,11 @@ func (p *playerWindowApp) onDomReady(ctx context.Context) {
 	// Every navigation produces a fresh document, so the chrome is installed
 	// once per document. The script itself is idempotent within a document.
 	runtime.ExecJS(playerChromeScript)
+	if p.lyrics != nil {
+		if script := p.lyrics.script(); script != "" {
+			runtime.ExecJS(script)
+		}
+	}
 
 	if startLoop {
 		go func() {
@@ -277,6 +290,10 @@ func (p *playerWindowApp) loop(ctx context.Context) {
 			runtime := p.windowRuntime()
 			if runtime == nil {
 				return
+			}
+			if p.lyrics != nil {
+				page, _ := url.Parse(command.URL) // validated above
+				p.lyrics.navigate(page.Scheme + "://" + page.Host)
 			}
 			runtime.ExecJS("window.location.replace(" + string(quoted) + ");")
 			runtime.SetTitle("MusicParty 一起听 · 播放窗口")

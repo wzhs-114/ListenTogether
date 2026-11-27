@@ -8,7 +8,7 @@ import { createSocketSubscriptions, createSocketCallbacks } from '../services/so
 import { musicApi } from '../api/music';
 import { WS_DEST } from '../constants/api';
 import { STORAGE_KEYS } from '../constants/keys';
-import { createLatestRequest } from '../utils/latestRequest';
+import { loadLyrics } from '../utils/lyricsRetry';
 import {
     createRenameConfirmation,
     queuePreferredNicknameWrite
@@ -57,7 +57,7 @@ export const usePlayerStore = defineStore('player', () => {
     const translatedLyricText = ref('');
     const lyricStatus = ref('idle'); // idle | loading | ready | empty | error | instrumental
     const lyricError = ref('');
-    const lyricsRequest = createLatestRequest();
+    const lyricsRetryNonce = ref(0);
 
     // seek 交互：
     //   seekPreviewMs —— 拖动中的纯预览，不发请求、不动 audio
@@ -77,6 +77,7 @@ export const usePlayerStore = defineStore('player', () => {
     const isErrorState = ref(false);
     // 本机声音恢复：按钮只递增这个令牌，由 useAudio 消费；不发送任何房间控制。
     const audioRetryNonce = ref(0);
+    const localBufferHold = ref(false);
 
     // 投票切歌相关
     const isVoteSkipEnabled = ref(false);
@@ -360,13 +361,14 @@ export const usePlayerStore = defineStore('player', () => {
     };
 
     // 歌词监听：切歌/换源后旧请求的响应必须丢弃
-    watch(
+    watch([
         () => {
             const music = nowPlaying.value?.music;
             return music ? `${music.platform || ''}\u0000${music.id || ''}` : '';
-        },
-        async () => {
-            const token = lyricsRequest.begin();
+        }, lyricsRetryNonce],
+        async (_, __, onCleanup) => {
+            const request = new AbortController();
+            onCleanup(() => request.abort());
             lyricText.value = '';
             translatedLyricText.value = '';
             lyricError.value = '';
@@ -380,8 +382,8 @@ export const usePlayerStore = defineStore('player', () => {
             lyricStatus.value = 'loading';
             const platform = music.platform;
             try {
-                const data = await musicApi.getLyrics(platform, music.id);
-                if (!lyricsRequest.isCurrent(token)) return;
+                const data = await loadLyrics(signal => musicApi.getLyrics(platform, music.id, signal), request.signal);
+                if (request.signal.aborted) return;
                 const normalized = normalizeLyricsPayload(data);
                 lyricText.value = normalized.original;
                 translatedLyricText.value = normalized.translated;
@@ -393,7 +395,7 @@ export const usePlayerStore = defineStore('player', () => {
                     lyricStatus.value = 'ready';
                 }
             } catch (e) {
-                if (!lyricsRequest.isCurrent(token)) return;
+                if (request.signal.aborted) return;
                 lyricStatus.value = 'error';
                 lyricError.value = e?.response?.data?.message || '歌词加载失败';
             }
@@ -406,11 +408,11 @@ export const usePlayerStore = defineStore('player', () => {
         isPauseLocked, isSkipLocked, isPlayModeLocked, isSeekLocked, playbackId, seekRevision,
         connected, isLoading, lyricText, translatedLyricText, lyricStatus, lyricError,
         seekPreviewMs, seekPending,
-        localProgress, isBuffering, isErrorState, audioRetryNonce, streamListenerCount, streamActive,
+        localProgress, isBuffering, isErrorState, audioRetryNonce, localBufferHold, streamListenerCount, streamActive,
         isVoteSkipEnabled, voteSkipThreshold, voteSkipWaitTime, currentVotes, eligibleUsers,
         canPrevious, previousVotes, navigationVoteDirection,
         connect, tryReconnect, getCurrentProgress, getDisplayProgress, syncState, // 导出 syncState
-        requestAudioRetry,
+        requestAudioRetry, retryLyrics: () => { lyricsRetryNonce.value++; },
         playNext, playPrevious, togglePause, cyclePlayMode,
         enqueue, enqueuePlaylist, topSong, removeSong,
         bindAccount, renameUser, sendChatMessage, sendLike,

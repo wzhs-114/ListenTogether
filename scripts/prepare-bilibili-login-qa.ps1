@@ -1,9 +1,12 @@
-param([string] $ServerJar)
+param([string] $ServerJar, [switch] $Playback)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $root 'launcher'
-if (-not $ServerJar) { $ServerJar = Join-Path $launcher 'bin/server.jar' }
+if (-not $ServerJar) {
+    if ($Playback) { throw 'Pass the candidate server.jar with the new Web UI using -ServerJar.' }
+    $ServerJar = Join-Path $launcher 'bin/server.jar'
+}
 $jar = (Resolve-Path -LiteralPath $ServerJar).Path
 foreach ($dir in '.tools/go/bin', '.tools/compatible/go/bin', '.tools/bin') {
     $localTools = Join-Path $root $dir
@@ -16,16 +19,17 @@ foreach ($file in 'bin/netease-api.exe', 'bin/ffmpeg.exe', 'bin/jre/bin/java.exe
     }
 }
 
-$exe = 'MusicParty-Bilibili-QA.exe'
+$exe = if ($Playback) { 'MusicParty-Playback-QA.exe' } else { 'MusicParty-Bilibili-QA.exe' }
 Push-Location $launcher
 try {
     wails build -platform windows/amd64 -tags bililogin_qa -o $exe -nocolour
-    if ($LASTEXITCODE -ne 0) { throw 'Could not build the Bilibili QR QA launcher.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build the local QA launcher.' }
 } finally {
     Pop-Location
 }
 
-$destination = Join-Path $root ('.tools/bili-login-qa-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$prefix = if ($Playback) { '.tools/playback-qa-' } else { '.tools/bili-login-qa-' }
+$destination = Join-Path $root ($prefix + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $runtime = Join-Path $destination 'bin'
 New-Item -ItemType Directory -Path $runtime -ErrorAction Stop | Out-Null
 Copy-Item -LiteralPath (Join-Path $launcher "build/bin/$exe") -Destination $destination
@@ -49,7 +53,7 @@ $cfg = @{
     baseUrl = "http://127.0.0.1:$roomPort"
     neteaseApiPort = $apiPort
     adminPassword = [guid]::NewGuid().ToString('N')
-    neteaseEnabled = $false
+    neteaseEnabled = [bool] $Playback
     bilibiliEnabled = $true
     autoStart = $false
     openOnStart = $false

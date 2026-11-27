@@ -86,6 +86,10 @@ export function normalizeDiagnosticEntry(entry, fallbackNow = Date.now()) {
         paused,
         actualMs: actualMs === null ? null : Math.max(0, Math.round(actualMs)),
         targetMs: targetMs === null ? null : Math.max(0, Math.round(targetMs)),
+        hidden: typeof entry.hidden === 'boolean' ? entry.hidden : null,
+        bufferedAheadMs: clampInt(entry.bufferedAheadMs, 0, 86400000),
+        rateMilli: clampInt(entry.rateMilli, -16000, 16000),
+        tickGapMs: clampInt(entry.tickGapMs, 0, 86400000),
         error: sanitizePlaybackError(entry.error),
         attempt: attempt === null ? 0 : attempt
     };
@@ -176,3 +180,26 @@ export function createAudioDiagnostics(options = {}) {
 
 // 浏览器里多个组件/多次挂载共享同一个持久化环；Node 测试可注入独立实例。
 export const audioDiagnostics = createAudioDiagnostics();
+
+export async function copyPlaybackDiagnostics() {
+    const text = audioDiagnostics.formatForClipboard();
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch { /* 隔离的本地 WebView 可以继续尝试旧路径。 */ }
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+    try {
+        document.body.appendChild(field);
+        field.select();
+        return document.execCommand('copy');
+    } catch {
+        return false;
+    } finally {
+        field.remove();
+    }
+}

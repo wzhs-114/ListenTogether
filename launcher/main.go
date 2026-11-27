@@ -85,7 +85,7 @@ func runLauncherWindow() error {
 		},
 	}
 	if biliLoginQA {
-		opts.Title += " · B 站扫码验收"
+		opts.Title += " · 本机验收"
 		opts.SingleInstanceLock.UniqueId = "a129317f-9921-4740-8f5d-b7a7f4ab0578"
 		opts.Windows = &winoptions.Options{WebviewUserDataPath: filepath.Join(config.GetBaseDir(), "qa-launcher-profile")}
 	}

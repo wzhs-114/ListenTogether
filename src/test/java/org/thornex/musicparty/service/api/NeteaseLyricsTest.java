@@ -9,6 +9,7 @@ import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.thornex.musicparty.config.AppProperties;
 import org.thornex.musicparty.dto.LyricsResponse;
+import org.thornex.musicparty.exception.ApiRequestException;
 import org.thornex.musicparty.service.LocalCacheService;
 import reactor.core.publisher.Mono;
 
@@ -121,6 +122,21 @@ class NeteaseLyricsTest {
         assertEquals("", parsed.original());
         assertEquals("", parsed.translated());
         assertFalse(parsed.instrumental());
+    }
+
+    @Test
+    void temporaryProviderFailureIsNotAnEmptySuccessForTheNewEndpoint() {
+        AtomicInteger requests = new AtomicInteger();
+        NeteaseMusicApiService service = serviceWithBody("{\"code\":503}", requests);
+        assertThrows(ApiRequestException.class, () -> service.getLyrics("123").block());
+        assertEquals("", service.getLyric("123").block(), "old endpoint preserves its empty-string fallback");
+        assertEquals(2, requests.get());
+    }
+
+    @Test
+    void successfulEmptyLyricsRemainEmpty() {
+        NeteaseMusicApiService service = serviceWithBody("{\"code\":200}", new AtomicInteger());
+        assertEquals(LyricsResponse.EMPTY, service.getLyrics("123").block());
     }
 
     @Test

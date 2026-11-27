@@ -349,14 +349,16 @@ public class NeteaseMusicApiService implements IMusicApiService {
                 .uri(baseUrl + "/lyric?id={id}", musicId)
                 .retrieve()
                 .bodyToMono(JsonNode.class)
+                .filter(json -> json.isObject() && (!json.has("code") || json.path("code").asInt() == 200))
+                .switchIfEmpty(Mono.error(new ApiRequestException("网易云歌词服务暂不可用")))
                 .map(NeteaseMusicApiService::parseLyrics)
-                .onErrorReturn(LyricsResponse.EMPTY);
+                .onErrorMap(error -> new ApiRequestException("网易云歌词服务暂不可用"));
     }
 
     /** 兼容旧接口：GET /api/music/lyric/... 仍然只返回原文字符串。 */
     @Override
     public Mono<String> getLyric(String musicId) {
-        return getLyrics(musicId).map(LyricsResponse::original);
+        return getLyrics(musicId).map(LyricsResponse::original).onErrorReturn("");
     }
 
     /** 解析 /lyric 响应；缺失/为 null 的轨道返回空字符串。 */

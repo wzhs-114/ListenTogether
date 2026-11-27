@@ -46,6 +46,11 @@ export const useSettingsStore = defineStore('settings', () => {
     const resolvedTheme = ref('light');          // 实际生效：light | dark
     const showTranslation = ref(readShowTranslation());
     const isImmersive = ref(readImmersive());    // 沉浸播放（铺满网页），独立本机记忆
+    const desktopLyricsAvailable = ref(false);
+    // Only available in the trusted Windows player window. Start closed
+    // whenever that window changes room or is reopened.
+    const desktopLyricsEnabled = ref(false);
+    const desktopLyricsLocked = ref(false);
 
     // === 设置面板 ===
     const isOpen = ref(false);
@@ -134,6 +139,9 @@ export const useSettingsStore = defineStore('settings', () => {
         resolvedTheme,
         showTranslation,
         isImmersive,
+        desktopLyricsAvailable,
+        desktopLyricsEnabled,
+        desktopLyricsLocked,
         isOpen,
         activeTab,
         initTheme,

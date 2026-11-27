@@ -34,6 +34,10 @@ const ALLOWED_KEYS = [
     'paused',
     'actualMs',
     'targetMs',
+    'hidden',
+    'bufferedAheadMs',
+    'rateMilli',
+    'tickGapMs',
     'error',
     'attempt'
 ].sort();

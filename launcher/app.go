@@ -352,7 +352,7 @@ func (a *App) StartServices() error {
 		return fmt.Errorf("请先设置管理员密码，再启动一起听")
 	}
 	if biliLoginQA && !net.ParseIP(a.cfg.ServerIP).IsLoopback() {
-		return fmt.Errorf("扫码验收版只能在 127.0.0.1 或 ::1 启动房间")
+		return fmt.Errorf("验收版只能在 127.0.0.1 或 ::1 启动房间")
 	}
 	if err := a.ensureAPI(); err != nil {
 		return err
