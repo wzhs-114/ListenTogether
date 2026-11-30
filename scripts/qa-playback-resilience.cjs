@@ -47,7 +47,7 @@ async function main() {
    page.on('pageerror', e => pageErrors.push(e.message));
    pages.push({ page, pageErrors });
    await page.route('https://qa-audio.example.invalid/**', route => {
-    const request = /bytes=(d+)-(d*)/.exec(route.request().headers().range || '');
+    const request = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || '');
     if (!request) return route.fulfill({ contentType: 'audio/mpeg', headers: { 'Accept-Ranges': 'bytes' }, body: audio });
     const start = +request[1], end = request[2] ? Math.min(+request[2], audio.length - 1) : audio.length - 1;
     return route.fulfill({ status: 206, contentType: 'audio/mpeg',
