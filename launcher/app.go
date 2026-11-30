@@ -28,8 +28,11 @@ type App struct {
 	configErr      error
 	manager        *process.ServiceManager
 	remote         *tunnel.Controller
+	lifecycleMu    sync.Mutex
+	lifecyclePath  string
 	assetsReady    chan struct{}
 	assetErr       error
+	lazyProvider   *lazyAPI
 	apiReady       bool
 	javaReady      bool
 	qrKey          string
@@ -147,6 +150,7 @@ func (a *App) setSecrets() {
 }
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.lifecyclePath = filepath.Join(config.GetBaseDir(), "service-lifecycle.log")
 	go func() {
 		a.prepareAssets()
 		if a.configErr != nil {
@@ -209,12 +213,14 @@ func (a *App) ensureManager() {
 		return
 	}
 	m := process.NewServiceManager()
+	m.OnLifecycle = a.recordLifecycle
 	m.OnExit = func(name string) {
 		if name == "JAVA_SERVER" {
 			go func() {
 				a.mu.Lock()
 				defer a.mu.Unlock()
 				if a.manager == m && !m.GetStatuses()["JAVA_SERVER"] {
+					a.closeLazyProviderLocked()
 					a.javaReady = false
 					a.biliRuntime = nil
 					a.playerURL = ""
@@ -266,11 +272,14 @@ func (a *App) ensureAPI() error {
 			"② 仍然失败时，打开「高级」，修改「网易云接口端口」（例如 3001），点击「保存配置」后重试。", a.cfg.NeteaseAPIPort)
 	}
 	exe := filepath.Join(a.getBinDir(), "netease-api.exe")
-	if err := a.manager.StartProcess("NETEASE_API", exe, config.GetBaseDir(), []string{"HOST=127.0.0.1", "PORT=" + a.cfg.NeteaseAPIPort}); err != nil {
+	if err := a.manager.StartProcess("NETEASE_API", exe, config.GetBaseDir(), []string{"HOST=127.0.0.1", "PORT=" + a.cfg.NeteaseAPIPort, "NPM_CONFIG_OFFLINE=true"}); err != nil {
 		return err
 	}
 	if err := waitHTTP(a.manager, "NETEASE_API", "http://127.0.0.1:"+a.cfg.NeteaseAPIPort+"/", 35*time.Second); err != nil {
-		a.stopLocked()
+		a.recordLifecycle("仅停止网易云：接口就绪检查失败")
+		a.logToTerminal("[SYSTEM] 网易云接口未就绪，仅停止本次接口进程")
+		a.manager.StopProcess("NETEASE_API")
+		a.apiReady = false
 		return err
 	}
 	a.apiReady = true
@@ -312,7 +321,10 @@ func (a *App) StartServices() error {
 	if biliLoginQA && !net.ParseIP(a.cfg.ServerIP).IsLoopback() {
 		return fmt.Errorf("验收版只能在 127.0.0.1 或 ::1 启动房间")
 	}
-	if err := a.ensureAPI(); err != nil {
+	if err := a.waitAssets(); err != nil {
+		return err
+	}
+	if err := a.cfg.Validate(); err != nil {
 		return err
 	}
 	if err := checkPort(a.cfg.ServerIP, a.cfg.ServerPort); err != nil {
@@ -328,6 +340,22 @@ func (a *App) StartServices() error {
 			return fmt.Errorf("配套组件不完整，请重新解压整合包")
 		}
 	}
+	lazy := !a.cfg.NeteaseEnabled
+	if !lazy {
+		if err := a.ensureAPI(); err != nil {
+			if !a.cfg.BilibiliEnabled {
+				return err
+			}
+			a.logToTerminal("[WARN] 网易云接口未就绪，继续启动 B 站房间：" + err.Error())
+			lazy = true
+		}
+	}
+	a.ensureManager()
+	a.closeLazyProviderLocked()
+	providerURL, err := a.roomAPIBaseLocked(lazy)
+	if err != nil {
+		return err
+	}
 	env := []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"), "NETEASE_COOKIE=" + a.cfg.NeteaseCookie, "BILIBILI_COOKIE=" + a.cfg.BiliCookie, "ADMIN_PASSWORD=" + a.cfg.AdminPassword}
 
 	args := []string{
@@ -337,7 +365,7 @@ func (a *App) StartServices() error {
 		fmt.Sprintf("--app.music-api.base-url=%s", a.cfg.BaseURL),
 		fmt.Sprintf("--app.music-api.author-name=%s", a.cfg.AuthorName),
 		fmt.Sprintf("--app.music-api.back-words=%s", a.cfg.BackWords),
-		fmt.Sprintf("--app.music-api.netease.base-url=http://127.0.0.1:%s", a.cfg.NeteaseAPIPort),
+		"--app.music-api.netease.base-url=" + providerURL,
 		fmt.Sprintf("--app.music-api.netease.quality=%s", a.cfg.NeteaseQuality),
 		fmt.Sprintf("--app.music-api.netease.enabled=%v", a.cfg.NeteaseEnabled),
 		fmt.Sprintf("--app.music-api.bilibili.enabled=%v", a.cfg.BilibiliEnabled),
@@ -358,10 +386,11 @@ func (a *App) StartServices() error {
 		"--logging.level.org.thornex.musicparty=INFO",
 	}
 	if err := a.manager.StartProcess("JAVA_SERVER", javaExe, config.GetBaseDir(), env, args...); err != nil {
+		a.closeLazyProviderLocked()
 		return err
 	}
 	if err := waitHTTP(a.manager, "JAVA_SERVER", a.localURL(), 50*time.Second); err != nil {
-		a.stopLocked()
+		a.stopLocked("Java 房间就绪检查失败")
 		return err
 	}
 	a.javaReady = true
@@ -417,7 +446,10 @@ func (a *App) OpenPlayer() error {
 	}
 	return a.openLocalWebLocked(a.localRoomTarget(), "local")
 }
-func (a *App) stopLocked() {
+func (a *App) stopLocked(reason string) {
+	a.recordLifecycle("停止全部：" + reason)
+	a.logToTerminal("[SYSTEM] 正在停止服务：" + reason)
+	a.closeLazyProviderLocked()
 	// Closing the services also closes the player window; closing the window
 	// by itself never reaches this function.
 	if a.windowHost != nil {
@@ -437,10 +469,22 @@ func (a *App) stopLocked() {
 	a.qrKey = ""
 	a.qrGen++
 }
-func (a *App) StopServices() { a.mu.Lock(); defer a.mu.Unlock(); a.stopLocked() }
+func (a *App) StopServices() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopLocked("点击停止")
+}
+func (a *App) RestartServices() error {
+	a.mu.Lock()
+	a.stopLocked("应用配置并重启")
+	a.mu.Unlock()
+	return a.StartServices()
+}
 func (a *App) beforeClose(context.Context) bool {
 	a.CancelBilibiliLogin()
-	a.StopServices()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopLocked("主启动器关闭")
 	return false
 }
 

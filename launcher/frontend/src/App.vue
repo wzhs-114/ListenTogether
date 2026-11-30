@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed, nextTick } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin } from './wailsjs/go/main/App';
+import { LoadConfig, SaveConfig, StartServices, StopServices, RestartServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin } from './wailsjs/go/main/App';
 import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
 
 const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
@@ -62,10 +62,10 @@ async function save(){
 const saveOnly=()=>run('保存配置',async()=>{await save();notice.value='配置已保存，上一份配置已自动备份。';if(isRunning.value)restartRequired.value=true;});
 const toggleServices=()=>run(isRunning.value?'正在停止':'正在启动',async()=>{
  if(isRunning.value){await StopServices();restartRequired.value=false;}
- else{await save();await StartServices();restartRequired.value=false;notice.value='一起听已就绪，可以打开播放窗口。';}
+ else{await save();await StartServices();restartRequired.value=false;await refreshStatus();notice.value=config.neteaseEnabled&&!isApiReady.value?'房间已开启；网易云暂不可用，B 站仍可点播。':'一起听已就绪，可以打开播放窗口。';}
 });
 const stopAll=()=>run('正在停止',async()=>{await StopServices();restartRequired.value=false;notice.value='后台服务已停止。';});
-const applyRestart=()=>run('正在应用并重启',async()=>{const reopen=remote.running;await save();await StopServices();await StartServices();restartRequired.value=false;if(reopen)await StartRemoteRoom();notice.value=reopen?'新配置已应用，远程邀请链接正在重新生成。':'新配置已应用。';});
+const applyRestart=()=>run('正在应用并重启',async()=>{const reopen=remote.running;await save();await RestartServices();restartRequired.value=false;if(reopen)await StartRemoteRoom();notice.value=reopen?'新配置已应用，远程邀请链接正在重新生成。':'新配置已应用。';});
 const openWeb=()=>run('打开播放窗口',()=>OpenPlayer());
 const copyLogs=()=>run('复制日志',async()=>{await ClipboardSetText(logs.value.map(l=>`[${l.time}] ${l.text}`).join('\n'));notice.value='日志已复制（登录凭证已隐藏）。';});
 const copyAddress=(address)=>run('复制地址',async()=>{await ClipboardSetText(address);notice.value='地址已复制；对方还需要房间密码。';});

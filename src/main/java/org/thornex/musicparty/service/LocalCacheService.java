@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class LocalCacheService {
 
     private final WebClient webClient;
+    private static final Duration DOWNLOAD_IDLE_LIMIT = Duration.ofSeconds(20);
     private static final long DOWNLOAD_COOLDOWN_SECONDS = 3;
 
     // 内存中维护缓存文件的元数据
@@ -172,6 +173,8 @@ public class LocalCacheService {
         log.info("Processing download: {}", musicId);
 
         return task.source()
+                .timeout(DOWNLOAD_IDLE_LIMIT)
+                .switchIfEmpty(Mono.error(new IllegalStateException("下载源为空")))
                 .flatMap(src -> {
                     entry.setOriginalUrl(src.url());
                     String fileName = musicId + src.extension();
@@ -183,8 +186,11 @@ public class LocalCacheService {
                             .headers(httpHeaders -> task.headers().forEach(httpHeaders::add))
                             .retrieve()
                             .bodyToFlux(DataBuffer.class)
+                            .timeout(DOWNLOAD_IDLE_LIMIT)
+                            .switchIfEmpty(Mono.error(new IllegalStateException("下载内容为空")))
                             .collectList()
                             .publishOn(Schedulers.boundedElastic())
+                            .doOnDiscard(DataBuffer.class, DataBufferUtils::release)
                             .doOnSuccess(dataBuffers -> {
                                 try {
                                     try (var os = Files.newOutputStream(destPath, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {

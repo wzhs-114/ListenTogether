@@ -58,6 +58,10 @@ export function PollNeteaseLogin() {
   return window['go']['main']['App']['PollNeteaseLogin']();
 }
 
+export function RestartServices() {
+  return window['go']['main']['App']['RestartServices']();
+}
+
 export function SaveConfig(arg1, arg2) {
   return window['go']['main']['App']['SaveConfig'](arg1, arg2);
 }

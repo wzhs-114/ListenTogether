@@ -296,30 +296,25 @@ public class MusicPlayerService {
 
         try {
             IMusicApiService service = getApiService(nextItem.music().platform());
-            service.getPlayableMusic(nextItem.music().id())
-                    .timeout(Duration.ofSeconds(10))
-                    .subscribe(
-                            playableMusic -> {
-                                // 检查版本号是否匹配
-                                // 如果在请求期间执行了 skip/stop，版本号会变，这里就应该丢弃结果
-                                if (playHeadVersion.get() == currentVersion) {
-                                    applyNewSong(playableMusic, nextItem);
-                                } else {
-                                    log.info("Discarded stale play result for {}", nextItem.music().name());
-                                }
-                            },
-                            error -> {
-                        log.error("Play failed for {}: {}", nextItem.music().name(), error.getMessage());
-                        eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR, PlayerAction.ERROR_LOAD, "SYSTEM", nextItem.music().name()));
-                        isLoading.set(false);
-                        broadcastFullPlayerState();
-                        playNextInQueue();
-                    });
+            requirePlayable(service.getPlayableMusic(nextItem.music().id()))
+                    .subscribe(song -> applyNewSong(song, nextItem, null, currentVersion),
+                            error -> failQueueLoad(currentVersion, nextItem, error));
         } catch (Exception e) {
-            log.error("Unexpected error in playNextInQueue", e);
-            isLoading.set(false);
-            broadcastFullPlayerState();
+            failQueueLoad(currentVersion, nextItem, e);
         }
+    }
+
+    private Mono<PlayableMusic> requirePlayable(Mono<PlayableMusic> source) {
+        return source.switchIfEmpty(Mono.error(new IllegalStateException("音源返回了空结果")))
+                .timeout(Duration.ofSeconds(10), Mono.error(new IllegalStateException("获取音源超时，请稍后重试")));
+    }
+
+    private void failQueueLoad(long version, MusicQueueItem item, Throwable error) {
+        if (!clearLoadingIfCurrent(version)) return;
+        log.warn("Play failed for {}: {}", item.music().name(), error.getClass().getSimpleName());
+        eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR, PlayerAction.ERROR_LOAD, "SYSTEM", item.music().name()));
+        broadcastFullPlayerState();
+        playNextInQueue();
     }
 
     /** 播放源决策：托管 > (队列有有效歌曲则队列) > 填充空白 */
@@ -341,7 +336,8 @@ public class MusicPlayerService {
             isLoading.set(true);
         }
         broadcastFullPlayerState();
-        privateDjService.nextSegment()
+        Mono.defer(privateDjService::nextSegment)
+                .switchIfEmpty(Mono.error(new IllegalStateException("私人电台返回了空结果")))
                 .timeout(Duration.ofSeconds(15))
                 .subscribe(
                         segment -> {
@@ -361,7 +357,8 @@ public class MusicPlayerService {
             isLoading.set(true);
         }
         broadcastFullPlayerState();
-        privateDjService.nextFmSegment()
+        Mono.defer(privateDjService::nextFmSegment)
+                .switchIfEmpty(Mono.error(new IllegalStateException("私人电台返回了空结果")))
                 .timeout(Duration.ofSeconds(15))
                 .subscribe(
                         segment -> {
@@ -435,7 +432,7 @@ public class MusicPlayerService {
             handleFmDjError(version, new IllegalStateException("Unknown segment"));
             return;
         }
-        playableMono.timeout(Duration.ofSeconds(10)).subscribe(
+        requirePlayable(playableMono).subscribe(
                 pm -> {
                     if (playHeadVersion.get() != version) return;
                     applyFmDjSegment(pm, segment, forceFm);
@@ -996,7 +993,7 @@ public class MusicPlayerService {
         }
 
         IMusicApiService service = getApiService(request.platform());
-        service.getPlayableMusic(request.musicId())
+        requirePlayable(Mono.defer(() -> service.getPlayableMusic(request.musicId())))
                 .subscribe(playableMusic -> {
                             Music music = new Music(playableMusic.id(), playableMusic.name(), playableMusic.artists(), playableMusic.duration(), playableMusic.platform(), playableMusic.coverUrl());
 
@@ -1015,7 +1012,7 @@ public class MusicPlayerService {
                         },
                         error -> {
                             log.error("Enqueue failed for musicId: {}", request.musicId(), error);
-                            String msg = error.getMessage().contains("Could not get Bilibili video info") ? "无效资源或API受限" : error.getMessage();
+                            String msg = String.valueOf(error.getMessage()).contains("Could not get Bilibili video info") ? "无效资源或API受限" : error.getMessage();
                             eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR, PlayerAction.SYSTEM_MESSAGE, enqueuer.getToken(), "添加失败: " + msg));
                         });
     }
@@ -1087,7 +1084,8 @@ public class MusicPlayerService {
         int importLimit = Math.min(appProperties.getPlayer().getMaxPlaylistImportSize(), remainingQuota);
 
         IMusicApiService service = getApiService(request.platform());
-        service.getPlaylistMusics(request.playlistId(), 0, importLimit)
+        Mono.defer(() -> service.getPlaylistMusics(request.playlistId(), 0, importLimit))
+                .timeout(Duration.ofSeconds(15))
                 .subscribe(musics -> {
                     int count = 0;
                     QueueItemStatus initialStatus = "bilibili".equals(request.platform()) ? QueueItemStatus.PENDING : QueueItemStatus.READY;
@@ -1281,7 +1279,7 @@ public class MusicPlayerService {
             return;
         }
 
-        playableMono.timeout(Duration.ofSeconds(10)).subscribe(
+        requirePlayable(playableMono).subscribe(
                 playable -> {
                     MusicQueueItem item = new MusicQueueItem(
                             UUID.randomUUID().toString(),
@@ -1291,7 +1289,7 @@ public class MusicPlayerService {
                     // 版本校验 + 状态应用 + 游标提交在 applyNewSong 的同一把锁内完成
                     if (!applyNewSong(playable, item, entry, version)) {
                         // 过期结果或目标已被截断：只有版本仍属于本次导航时才清理 loading
-                        if (clearNavigationLoadingIfCurrent(version)) {
+                        if (clearLoadingIfCurrent(version)) {
                             broadcastFullPlayerState();
                         }
                     }
@@ -1300,7 +1298,7 @@ public class MusicPlayerService {
     }
 
     /** 仅当 playHeadVersion 仍等于本次导航版本时才清 loading，避免旧错误清掉新操作的 loading。 */
-    private boolean clearNavigationLoadingIfCurrent(long version) {
+    private boolean clearLoadingIfCurrent(long version) {
         synchronized (playbackLock) {
             if (playHeadVersion.get() != version) return false;
             isLoading.set(false);

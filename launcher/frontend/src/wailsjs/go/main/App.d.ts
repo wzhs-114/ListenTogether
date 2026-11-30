@@ -33,6 +33,8 @@ export function OpenPlayer():Promise<void>;
 
 export function PollNeteaseLogin():Promise<login.Check>;
 
+export function RestartServices():Promise<void>;
+
 export function SaveConfig(arg1:config.AppConfig,arg2:boolean):Promise<void>;
 
 export function StartRemoteRoom():Promise<void>;

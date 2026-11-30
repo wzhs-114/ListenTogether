@@ -7,6 +7,7 @@ import (
 	"launcher/pkg/config"
 	"launcher/pkg/login"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -32,11 +33,45 @@ func TestRuntimeSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep the disabled provider port occupied throughout a real B-only startup.
+	a.cfg.NeteaseEnabled = false
+	if err = a.StartServices(); err != nil {
+		l.Close()
+		t.Fatal(err)
+	}
+	if st := a.GetServiceStatuses(); !st["JAVA_READY"] || st["NETEASE_API"] {
+		l.Close()
+		t.Fatalf("B-only: %v", st)
+	}
+	a.StopServices()
+	a.cfg.NeteaseEnabled = true
+	if err = a.StartServices(); err != nil {
+		l.Close()
+		t.Fatal(err)
+	}
+	if st := a.GetServiceStatuses(); !st["JAVA_READY"] || st["NETEASE_API"] {
+		l.Close()
+		t.Fatalf("dual-source degraded startup: %v", st)
+	}
+	t.Log("Dual-source room remained available with unavailable provider")
+	t.Log("B-only room ready with occupied unused provider port")
 	_, err = a.BeginNeteaseLogin()
 	l.Close()
 	if err == nil || !strings.Contains(err.Error(), "18730") || !strings.Contains(err.Error(), "netease-api.exe") || !strings.Contains(err.Error(), "「高级」") || !strings.Contains(err.Error(), "「保存配置」") {
 		t.Fatalf("missing recovery steps for the login API: %v", err)
 	}
+	// After releasing the port, the running room recovers on its first provider call.
+	client := http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	r, err := client.Get(a.lazyProvider.base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != 200 || !a.GetServiceStatuses()["API_READY"] || !a.GetServiceStatuses()["JAVA_READY"] {
+		t.Fatalf("degraded room did not recover: %d", r.StatusCode)
+	}
+	a.StopServices()
+	t.Log("Degraded room reacquired its own API without restarting Java")
 	l, err = net.Listen("tcp", "127.0.0.1:18780")
 	if err != nil {
 		t.Fatal(err)

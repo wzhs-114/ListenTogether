@@ -12,7 +12,7 @@ const admin='qa-admin-local-only', room='qa-room-local-only';
 const runDir=fs.mkdtempSync(path.join(root,'.tools','qa-room-'));
 const javaHome=(process.env.JAVA_HOME||fs.readFileSync(path.join(root,'.tools/java-home.txt'),'utf8')).trim();
 const jar=path.resolve(process.env.MUSICPARTY_QA_JAR||path.join(root,'launcher/bin/server.jar'));
-let child;const peers=[];let appPort;let provider;
+let child;const peers=[];let appPort;let provider;let mockBili=false;
 async function waitFor(fn,label,ms=15000){const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await sleep(70);}throw Error('Timed out: '+label);}
 async function api(endpoint,body,pwd=admin){
  const response=await fetch(`http://127.0.0.1:${appPort}${endpoint}`,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Admin-Password':pwd},body:body===undefined?undefined:JSON.stringify(body)});
@@ -37,13 +37,14 @@ class Peer{
 }
 async function freePort(){const s=http.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p;}
 async function start(){
- child=spawn(path.join(javaHome,'bin/java.exe'),['-jar',jar,'--server.address=127.0.0.1',`--server.port=${appPort}`,'--logging.level.root=WARN','--logging.level.org.thornex.musicparty=INFO','--app.music-api.private-dj.mode=OFF',`--app.music-api.queue.persistence-file=${path.join(runDir,'queue.json')}`,'--app.music-api.queue.persistence-interval-ms=500'],{cwd:runDir,windowsHide:true,env:{...process.env,ADMIN_PASSWORD:admin,NETEASE_COOKIE:'MUSIC_U=synthetic-qa-only',NETEASE_API_URL:`http://127.0.0.1:${provider.address().port}`,BILIBILI_ENABLED:'false'}});
+ child=spawn(path.join(javaHome,'bin/java.exe'),['-jar',jar,'--server.address=127.0.0.1',`--server.port=${appPort}`,'--logging.level.root=WARN',...(mockBili?['--app.music-api.bilibili.base-url=http://127.0.0.1:'+provider.address().port]:[]),'--logging.level.org.thornex.musicparty=INFO','--app.music-api.private-dj.mode=OFF',`--app.music-api.queue.persistence-file=${path.join(runDir,'queue.json')}`,'--app.music-api.queue.persistence-interval-ms=500'],{cwd:runDir,windowsHide:true,env:{...process.env,ADMIN_PASSWORD:admin,NETEASE_COOKIE:'MUSIC_U=synthetic-qa-only',NETEASE_API_URL:`http://127.0.0.1:${provider.address().port}`,BILIBILI_ENABLED:String(mockBili),BILIBILI_COOKIE:mockBili?'buvid3=fixture;bili_ticket=fixture':''}});
  const out=fs.createWriteStream(path.join(runDir,'server.log'),{flags:'a'});child.stdout.pipe(out);child.stderr.pipe(out);
  await waitFor(async()=>{if(child.exitCode!==null)throw Error('Java exited: '+child.exitCode);try{return(await api('/api/auth/status')).status===200}catch{return false}},'backend HTTP',45000);
 }
 async function stop(){for(const p of peers)p.close();peers.length=0;if(child&&child.exitCode===null){spawnSync('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});await waitFor(()=>child.exitCode!==null,'Java stop',8000);}child=undefined;}
-async function launchRoom(){
- provider=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');const id=u.searchParams.get('ids')||u.searchParams.get('id')||'101';let data;
+async function launchRoom({fixture,bilibili=false}={}){
+ mockBili=bilibili;
+ provider=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');if(fixture?.(u,res,provider.address().port))return;const id=u.searchParams.get('ids')||u.searchParams.get('id')||'101';let data;
  if(u.pathname==='/song/detail')data={songs:[{id:Number(id),name:'Synthetic '+id,ar:[{name:'QA Artist'}],dt:120000,al:{picUrl:'https://p1.music.126.net/qa-cover-'+id+'.png'}}]};
  else if(u.pathname.startsWith('/song/url'))data={data:[{id:Number(id),url:'https://qa-audio.example.invalid/'+id+'.wav'}]};
  else if(u.pathname==='/lyric'&&id==='103')data={nolyric:true};
@@ -52,12 +53,13 @@ async function launchRoom(){
  else if(u.pathname==='/lyric')data={lrc:{lyric:'[00:00.00]First line\n[00:10.00]Second line'},tlyric:{lyric:'[00:00.00]第一行\n[00:10.00]第二行'}};
  else if(u.pathname==='/user/account')data={profile:{nickname:'Synthetic QA'}};else data={code:200,result:{songs:[]}};
  res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));});
- await new Promise(r=>provider.listen(0,'127.0.0.1',r));appPort=await freePort();await start();await api('/api/auth/setup',{password:room});
+ await new Promise(r=>provider.listen(0,'127.0.0.1',r));appPort=await freePort();try {await start();await api('/api/auth/setup',{password:room});} catch(e){await closeRoom();throw e;}
  return {baseUrl:`http://127.0.0.1:${appPort}`,admin,room,runDir,api,
   newPeer:async(name,token)=>{const p=await new Peer(name,token).connect();peers.push(p);return p;},
-  close:async()=>{await stop();if(provider)await new Promise(r=>provider.close(r));provider=undefined;}
+  close:closeRoom
  };
 }
+async function closeRoom(){await stop();if(provider)await new Promise(r=>{provider.close(r);provider.closeAllConnections()});provider=undefined;}
 async function main(){
  await launchRoom();
  const a=await new Peer('QA-A','qa-token-a').connect(),b=await new Peer('QA-B','qa-token-b').connect(),guest=await new Peer('游客','qa-token-guest').connect();peers.push(a,b,guest);

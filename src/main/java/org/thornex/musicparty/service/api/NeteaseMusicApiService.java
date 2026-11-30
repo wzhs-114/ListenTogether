@@ -16,6 +16,8 @@ import org.thornex.musicparty.exception.ApiRequestException;
 import reactor.core.publisher.Mono;
 import com.fasterxml.jackson.databind.JsonNode;
 
+import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.StreamSupport;
@@ -201,34 +203,26 @@ public class NeteaseMusicApiService implements IMusicApiService {
      * 部署环境的 api-enhanced 若 xeapi 公钥未就绪，/song/url/v1 会一律 404，这里自动降级不影响播放。
      */
     private Mono<String> resolveSongUrl(String musicId) {
-        return xeapiSongUrl(musicId)
-                .flatMap(url -> StringUtils.hasText(url)
-                        ? Mono.just(url)
-                        : Mono.error(new ApiRequestException("xeapi song url empty, falling back to eapi")))
-                .onErrorResume(e -> {
-                    log.debug("xeapi /song/url/v1 failed ({}), falling back to eapi /song/url", e.getMessage());
-                    return eapiSongUrl(musicId);
-                });
+        return songUrl("/song/url/v1?id={id}&level={quality}&cookie={cookie}", musicId, quality)
+                .timeout(Duration.ofSeconds(5))
+                .onErrorResume(e -> songUrl("/song/url?id={id}&br={quality}&cookie={cookie}", musicId, resolveBr(quality)));
     }
 
-    private Mono<String> xeapiSongUrl(String musicId) {
+    private Mono<String> songUrl(String endpoint, String id, Object level) {
         ensureConfigured();
         return webClient.get()
-                .uri(baseUrl + "/song/url/v1?id={musicId}&level={quality}&cookie={cookie}", musicId, quality, getCookie())
+                .uri(baseUrl + endpoint, id, level, getCookie())
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, response -> handleApiError("get song URL", response))
                 .bodyToMono(JsonNode.class)
-                .map(jsonNode -> jsonNode.path("data").get(0).path("url").asText());
-    }
-
-    private Mono<String> eapiSongUrl(String musicId) {
-        ensureConfigured();
-        return webClient.get()
-                .uri(baseUrl + "/song/url?id={musicId}&br={br}&cookie={cookie}", musicId, resolveBr(quality), getCookie())
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, response -> handleApiError("get song URL (eapi fallback)", response))
-                .bodyToMono(JsonNode.class)
-                .map(jsonNode -> jsonNode.path("data").get(0).path("url").asText());
+                .map(json -> json.path("data").path(0).path("url").asText("").trim())
+                .filter(url -> {
+                    try {
+                        var uri = URI.create(url);
+                        return uri.getHost() != null && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()));
+                    } catch (IllegalArgumentException ignored) { return false; }
+                })
+                .switchIfEmpty(Mono.error(new ApiRequestException("未取得可播放的网易云音频地址")));
     }
 
     /** 将 level 音质档位映射为 eapi /song/url 的 br 码率（exhigh≈320k 高音质） */

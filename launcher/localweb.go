@@ -22,8 +22,8 @@ func (a *App) localRoomTarget() *url.URL {
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", a.cfg.ServerPort)}
 }
 
-// JoinRemoteRoom validates the friend's invite link, ensures the local QR/like
-// API is running, and opens the trusted local page in remote-room mode.
+// Joining only needs the trusted companion page. Personal QR/likes start
+// the local API on demand; the friend's room owns playback.
 // The remote room never receives the personal credential.
 func (a *App) JoinRemoteRoom(invite string) error {
 	target, err := gateway.ParseRoomBase(invite)
@@ -32,8 +32,8 @@ func (a *App) JoinRemoteRoom(invite string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.ensureAPI(); err != nil {
-		return fmt.Errorf("网易云接口未能启动：%w", err)
+	if err := a.waitAssets(); err != nil {
+		return err
 	}
 	return a.openLocalWebLocked(target, "remote")
 }
@@ -222,6 +222,9 @@ func (a *App) personalAPI() (personal.API, error) {
 	defer a.mu.Unlock()
 	if a.cfg == nil {
 		return nil, fmt.Errorf("配置不可用")
+	}
+	if err := a.ensureAPI(); err != nil {
+		return nil, err
 	}
 	return a.newLoginClient(a.cfg.NeteaseAPIPort), nil
 }

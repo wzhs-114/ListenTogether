@@ -65,9 +65,13 @@ public class ApiController {
         return service;
     }
 
+    private static <T> Mono<T> boundedSearch(Mono<T> search) {
+        return search.timeout(Duration.ofSeconds(8), Mono.error(new ApiRequestException("搜索音源超时，请稍后重试")));
+    }
+
     @GetMapping("/search/{platform}/{keyword}")
     public Mono<List<Music>> searchMusic(@PathVariable String platform, @PathVariable String keyword) {
-        return getService(platform).searchMusic(keyword);
+        return boundedSearch(getService(platform).searchMusic(keyword));
     }
 
     @GetMapping("/user/playlists/{platform}/{userId}")
@@ -85,7 +89,7 @@ public class ApiController {
 
     @GetMapping("/user/search/{platform}/{keyword}")
     public Mono<List<UserSearchResult>> searchUsers(@PathVariable String platform, @PathVariable String keyword) {
-        return getService(platform).searchUsers(keyword);
+        return boundedSearch(getService(platform).searchUsers(keyword));
     }
 
     /** 新接口：双轨歌词 JSON {"original":"...","translated":"..."}。 */

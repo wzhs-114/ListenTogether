@@ -40,3 +40,18 @@ func TestStopOwnProcessAndCloseLogChannel(t *testing.T) {
 	for range m.LogChannel {
 	}
 }
+func TestStopOneProcessKeepsOtherComponent(t *testing.T) {
+	m := NewServiceManager()
+	defer m.StopAll()
+	exe, _ := os.Executable()
+	for _, name := range []string{"JAVA_SERVER", "NETEASE_API"} {
+		if err := m.StartProcess(name, exe, t.TempDir(), []string{"MUSICPARTY_TEST_HELPER=1"}, "-test.run=^TestProcessHelper$"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.StopProcess("NETEASE_API")
+	s := m.GetStatuses()
+	if s["NETEASE_API"] || !s["JAVA_SERVER"] {
+		t.Fatalf("wrong rollback: %v", s)
+	}
+}
