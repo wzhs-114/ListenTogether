@@ -51,7 +51,7 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 		return fmt.Errorf("房间地址无效")
 	}
 	if a.gateway == nil || a.gatewayKey != key {
-		if err := a.startGatewayLocked(target, key); err != nil {
+		if err := a.startGatewayLocked(target, key, mode); err != nil {
 			return err
 		}
 	}
@@ -68,9 +68,10 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 // Each normalized room target keeps its loopback origin across visits unless
 // its port becomes unavailable. Previously used origins stay reserved so a
 // different room cannot see their localStorage (identity, password, admin state).
-func (a *App) startGatewayLocked(target *url.URL, key string) error {
+func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
 	assets, err := a.loadAssets(filepath.Join(a.getBinDir(), "server.jar"))
 	if err != nil {
+		a.recordLifecycle("播放页面启动：本机网页组件不完整")
 		return fmt.Errorf("本机网页组件不完整，请重新解压整合包")
 	}
 	var account gateway.Account
@@ -83,6 +84,7 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 	})
 	if storeErr != nil {
 		// The room still opens; only personal likes/QR are unavailable.
+		a.recordLifecycle("播放页面：本机个人账号存储不可用")
 		a.logToTerminal("[ERROR] 个人账号暂不可用：" + storeErr.Error())
 	} else {
 		account = store
@@ -93,12 +95,19 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 		}
 	}
 	book := a.portBookLocked()
+	source := "本机房间"
+	if mode == "remote" {
+		source = "朋友房间"
+	}
 	options := gateway.Options{
 		Target:   target,
 		Assets:   assets,
 		Account:  account,
 		Nickname: a.nicknameStoreLocked(),
-		Log:      a.logToTerminal,
+		Log: func(summary string) {
+			a.recordLifecycle(source + "：" + summary)
+			a.logToTerminal(source + "：" + summary)
+		},
 	}
 	saved, hasSaved := book.Port(key)
 	var instance *gateway.Gateway
@@ -107,6 +116,7 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 		instance, err = a.newGateway(options)
 		if err != nil && !errors.Is(err, gateway.ErrPortInUse) {
 			closeStore()
+			a.recordLifecycle("播放页面：无法绑定本机端口")
 			return fmt.Errorf("无法打开本机网页，请稍后重试")
 		}
 	}
@@ -118,6 +128,7 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 			candidate, startErr := a.newGateway(options)
 			if startErr != nil {
 				closeStore()
+				a.recordLifecycle("播放页面：无法绑定本机端口")
 				return fmt.Errorf("无法打开本机网页，请稍后重试")
 			}
 			if owner, taken := book.PortOwner(candidate.Port()); taken && owner != key {
@@ -128,11 +139,13 @@ func (a *App) startGatewayLocked(target *url.URL, key string) error {
 		}
 		if instance == nil {
 			closeStore()
+			a.recordLifecycle("播放页面：不能分配独立端口")
 			return fmt.Errorf("无法分配独立的本机页面端口，请稍后重试")
 		}
 		if err := book.Remember(key, instance.Port()); err != nil {
 			_ = instance.Stop()
 			closeStore()
+			a.recordLifecycle("播放页面：端口记录写入失败")
 			return fmt.Errorf("无法保存本机播放窗口的端口，请检查 MusicParty 目录是否可写")
 		}
 		if hasSaved && instance.Port() != saved {
@@ -160,6 +173,7 @@ func (a *App) presentLocalWebLocked(key string) error {
 		if a.windowHost == nil {
 			host, err := a.newWindowHost()
 			if err != nil {
+				a.recordLifecycle("播放页面：无法创建独立播放窗口")
 				a.logToTerminal("[ERROR] 无法创建独立播放窗口：" + err.Error())
 			} else {
 				a.windowHost = host
@@ -171,6 +185,7 @@ func (a *App) presentLocalWebLocked(key string) error {
 				a.logToTerminal("[SYSTEM] 已在独立播放窗口打开本机听歌页面")
 				return nil
 			} else {
+				a.recordLifecycle("播放页面：独立播放窗口未能打开")
 				a.logToTerminal("[ERROR] 独立播放窗口未能打开：" + err.Error())
 			}
 		}
@@ -193,6 +208,7 @@ func (a *App) portBookLocked() *gateway.PortBook {
 	}
 	book, err := gateway.OpenPortBook(a.portsPath)
 	if err != nil {
+		a.recordLifecycle("播放页面：端口记录读取失败，使用临时端口")
 		a.logToTerminal("[ERROR] 本机页面端口记录无法读取，本次使用临时端口")
 		book = gateway.NewPortBook("")
 	}

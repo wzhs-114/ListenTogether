@@ -184,6 +184,7 @@ func TestPollNetworkFailureKeepsPendingAndAccount(t *testing.T) {
 	a := loginServerApp(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "synthetic outage", http.StatusBadGateway)
 	}, "MUSIC_U=previous-test")
+	a.lifecyclePath = filepath.Join(t.TempDir(), "service-lifecycle.log")
 	if _, err := a.PollNeteaseLogin(); err == nil || !strings.Contains(err.Error(), "网络") {
 		t.Fatalf("network error = %v", err)
 	}
@@ -193,6 +194,11 @@ func TestPollNetworkFailureKeepsPendingAndAccount(t *testing.T) {
 	if strings.Contains(a.redactLog("MUSIC_U=previous-test"), "previous-test") {
 		t.Fatal("credential reachable through logs")
 	}
+	b, err := os.ReadFile(a.lifecyclePath)
+	if err != nil || !strings.Contains(string(b), "扫码状态查询失败") || strings.Contains(string(b), "previous-test") || strings.Contains(string(b), "synthetic outage") {
+		t.Fatal("missing or unsafe scan diagnosis")
+	}
+
 }
 
 func TestPollRejectsCredentialWithoutMusicU(t *testing.T) {

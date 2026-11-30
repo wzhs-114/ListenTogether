@@ -158,6 +158,7 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		a.prepareAssets()
 		if a.configErr != nil {
+			a.recordLifecycle("启动器配置无法读取")
 			a.logToTerminal("[ERROR] " + a.configErr.Error())
 			return
 		}
@@ -271,12 +272,14 @@ func (a *App) ensureAPI() error {
 		return nil
 	}
 	if err := checkPort("127.0.0.1", a.cfg.NeteaseAPIPort); err != nil {
+		a.recordLifecycle("网易云启动：接口端口不可用")
 		return fmt.Errorf("网易云服务无法启动，本机端口 %s 无法使用。\n"+
 			"① 先关闭其他 MusicParty 窗口后重试。如果只剩当前窗口，按 Ctrl+Shift+Esc 打开任务管理器，在「详细信息」中找到 netease-api.exe，右键打开文件所在的位置。确认是当前 MusicParty 的 bin 目录后，结束该任务再重试。也可以重启电脑来清理残留进程。\n"+
 			"② 仍然失败时，打开「高级」，修改「网易云接口端口」（例如 3001），点击「保存配置」后重试。", a.cfg.NeteaseAPIPort)
 	}
 	exe := filepath.Join(a.getBinDir(), "netease-api.exe")
 	if err := a.manager.StartProcess("NETEASE_API", exe, config.GetBaseDir(), []string{"HOST=127.0.0.1", "PORT=" + a.cfg.NeteaseAPIPort, "NPM_CONFIG_OFFLINE=true"}); err != nil {
+		a.recordLifecycle("网易云启动：接口进程无法启动")
 		return err
 	}
 	if err := waitHTTP(a.manager, "NETEASE_API", "http://127.0.0.1:"+a.cfg.NeteaseAPIPort+"/", 35*time.Second); err != nil {
@@ -304,6 +307,7 @@ func (a *App) getBinDir() string { return filepath.Join(config.GetBaseDir(), "bi
 func (a *App) prepareAssets() {
 	defer close(a.assetsReady)
 	if err := prepareRuntime(a.getBinDir(), a.logToTerminal); err != nil {
+		a.recordLifecycle("启动器：配套组件准备失败")
 		a.assetErr = err
 		a.logToTerminal("[ERROR] " + err.Error())
 	} else {
@@ -332,6 +336,7 @@ func (a *App) StartServices() error {
 		return err
 	}
 	if err := checkPort(a.cfg.ServerIP, a.cfg.ServerPort); err != nil {
+		a.recordLifecycle("房间启动：服务端口不可用")
 		return fmt.Errorf("听歌服务无法启动，端口 %s 无法使用。\n"+
 			"① 先关闭其他 MusicParty 窗口后重试。\n"+
 			"② 仍然失败时，打开「基础」，修改「服务端口」（例如 8081），点击「保存配置」，再点「启动一起听」。", a.cfg.ServerPort)
@@ -341,6 +346,7 @@ func (a *App) StartServices() error {
 	jarPath := filepath.Join(binDir, "server.jar")
 	for _, p := range []string{javaExe, jarPath, filepath.Join(binDir, "ffmpeg.exe")} {
 		if _, err := os.Stat(p); err != nil {
+			a.recordLifecycle("房间启动：配套组件不可访问")
 			return fmt.Errorf("配套组件不完整，请重新解压整合包")
 		}
 	}
@@ -350,6 +356,7 @@ func (a *App) StartServices() error {
 			if !a.cfg.BilibiliEnabled {
 				return err
 			}
+			a.recordLifecycle("房间启动：网易云未就绪，继续使用 B 站音源")
 			a.logToTerminal("[WARN] 网易云接口未就绪，继续启动 B 站房间：" + err.Error())
 			lazy = true
 		}
@@ -390,6 +397,7 @@ func (a *App) StartServices() error {
 		"--logging.level.org.thornex.musicparty=INFO",
 	}
 	if err := a.manager.StartProcess("JAVA_SERVER", javaExe, config.GetBaseDir(), env, args...); err != nil {
+		a.recordLifecycle("房间启动：Java 进程无法启动")
 		a.closeLazyProviderLocked()
 		return err
 	}
@@ -517,6 +525,7 @@ func (a *App) BeginNeteaseLogin() (login.QR, error) {
 
 	qr, err := api.Create(context.Background())
 	if err != nil {
+		a.recordLifecycle("网易云扫码：二维码获取失败")
 		return login.QR{}, err
 	}
 	a.mu.Lock()
@@ -569,6 +578,7 @@ func (a *App) PollNeteaseLogin() (login.Check, error) {
 
 	r, err := api.Check(context.Background(), key)
 	if err != nil {
+		a.recordLifecycle("网易云扫码：扫码状态查询失败")
 		return r, err
 	}
 	a.mu.Lock()
@@ -587,10 +597,12 @@ func (a *App) PollNeteaseLogin() (login.Check, error) {
 		account, verifyErr := api.Account(verifyCtx, r.Cookie)
 		verifyCancel()
 		if verifyErr != nil {
+			a.recordLifecycle("网易云扫码：账号核验请求失败")
 			a.clearPendingQR(key, generation)
 			return login.Check{}, fmt.Errorf("已扫码授权，但暂时无法核验账号（网络或接口异常），未保存登录凭证，原账号保持不变；请检查网络后重新扫码")
 		}
 		if !account.LoggedIn || account.UserID == 0 {
+			a.recordLifecycle("网易云扫码：未核验到有效账号")
 			a.clearPendingQR(key, generation)
 			return login.Check{}, fmt.Errorf("已扫码授权，但账号核验失败，未保存登录凭证，原账号保持不变；请重新扫码")
 		}
@@ -610,6 +622,7 @@ func (a *App) PollNeteaseLogin() (login.Check, error) {
 		next.NeteaseCookie = r.Cookie
 		next.NeteaseEnabled = true
 		if err := next.SaveTo(a.configPath); err != nil {
+			a.recordLifecycle("网易云扫码：本机凭证保存失败")
 			// Keep the pending key so the user can retry; the old account and
 			// the QR flow stay untouched.
 			a.mu.Unlock()

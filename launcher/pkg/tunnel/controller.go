@@ -79,6 +79,7 @@ func (c *Controller) Start(executable, origin, dir string) error {
 	c.op.Lock()
 	defer c.op.Unlock()
 	if err := validateOrigin(origin); err != nil {
+		c.emit("[ERROR] 开启远程邀请失败：转发目标不是有效本机房间")
 		return err
 	}
 	c.mu.Lock()
@@ -89,11 +90,13 @@ func (c *Controller) Start(executable, origin, dir string) error {
 	}
 	c.stop(false)
 	if _, err := os.Stat(executable); err != nil {
+		c.emit("[ERROR] 开启远程邀请失败：缺少远程连接组件或组件不可访问")
 		return fmt.Errorf("缺少远程连接组件，请重新解压整合包")
 	}
 	// Use our own empty configuration, never consume or change the user's named-tunnel config.
 	cfg := filepath.Join(dir, "bin", "quick-tunnel.yml")
 	if err := os.WriteFile(cfg, []byte("{}\n"), 0600); err != nil {
+		c.emit("[ERROR] 开启远程邀请失败：远程连接配置无法写入")
 		return fmt.Errorf("无法准备远程连接配置，请检查目录是否可写")
 	}
 	m := process.NewServiceManager()
@@ -119,6 +122,7 @@ func (c *Controller) Start(executable, origin, dir string) error {
 		c.state = State{Phase: "error", Message: "远程连接组件启动失败，请重试"}
 		c.mu.Unlock()
 		m.StopAll()
+		c.emit("[ERROR] 远程连接组件启动失败")
 		return fmt.Errorf("远程连接组件启动失败，请重试")
 	}
 	c.emit("[SYSTEM] 正在开启远程房间")
@@ -146,7 +150,14 @@ func (c *Controller) Start(executable, origin, dir string) error {
 }
 func (c *Controller) observe(line string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	event := ""
+	defer func() {
+		c.mu.Unlock()
+		if event != "" {
+			c.emit(event)
+		}
+	}()
+	before := c.state.Phase
 	if !c.state.Running {
 		return
 	}
@@ -165,12 +176,21 @@ func (c *Controller) observe(line string) {
 		c.diagnostic = ""
 	}
 	if strings.Contains(lower, "unregistered tunnel connection") || strings.Contains(lower, "failed to serve tunnel connection") || strings.Contains(lower, "connection terminated") {
+		if before != "reconnecting" {
+			event = "[WARN] 远程连接中断，正在重连"
+			if c.diagnostic != "" {
+				event += "：" + c.diagnostic
+			}
+		}
 		c.connected = false
 		c.state.Phase = "reconnecting"
 		c.state.URL = ""
 		c.state.Message = "远程连接中断，正在重连…"
 	}
 	if c.connected && c.candidate != "" {
+		if before == "reconnecting" {
+			event = "[SYSTEM] 远程连接已恢复"
+		}
 		c.state.Phase = "ready"
 		c.state.URL = c.candidate
 		c.state.Message = "远程房间已开启，把邀请链接和房间密码发给朋友"

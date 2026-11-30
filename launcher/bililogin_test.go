@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,6 +236,7 @@ func TestBilibiliRoomApplyRejectsNonLoopbackAndRedirect(t *testing.T) {
 
 func TestBilibiliWindowErrorsReturnSafeStatus(t *testing.T) {
 	a := biliTestApp(t)
+	a.lifecyclePath = filepath.Join(t.TempDir(), "service-lifecycle.log")
 	ctx, session := biliTestSession(a)
 	a.runBiliLogin(ctx, session, func(context.Context, func()) (string, error) {
 		return "", errors.New("SESSDATA=never-return")
@@ -243,4 +245,9 @@ func TestBilibiliWindowErrorsReturnSafeStatus(t *testing.T) {
 	if state.Phase != "failed" || state.Message == "" || !state.Configured {
 		t.Fatalf("unexpected status: %+v", state)
 	}
+	b, err := os.ReadFile(a.lifecyclePath)
+	if err != nil || !strings.Contains(string(b), "B 站官方登录页") || strings.Contains(string(b), "never-return") {
+		t.Fatal("missing or unsafe login window diagnosis")
+	}
+
 }

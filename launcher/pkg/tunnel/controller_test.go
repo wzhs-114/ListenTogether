@@ -228,3 +228,29 @@ func TestFailureClassificationAndRecovery(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestPreparationAndReconnectDiagnostics(t *testing.T) {
+	var messages []string
+	c := New(func(s string) { messages = append(messages, s) })
+	dir := t.TempDir()
+	if err := c.Start(filepath.Join(dir, "private-fixture"), "http://127.0.0.1:8080", dir); err == nil {
+		t.Fatal("missing executable accepted")
+	}
+	c.state = State{Phase: "starting", Running: true}
+	c.ready = make(chan struct{})
+	c.readyOnce = &sync.Once{}
+	c.observe("https://private-fixture.trycloudflare.com")
+	c.observe("Registered tunnel connection")
+	c.observe("connection terminated: connection reset by peer private-fixture")
+	c.observe("connection terminated: private-fixture")
+	c.observe("Registered tunnel connection")
+	s := strings.Join(messages, "\n")
+	for _, w := range []string{"缺少远程连接组件", "远程连接中断", "连接被重置", "远程连接已恢复"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q: %s", w, s)
+		}
+	}
+	if strings.Count(s, "远程连接中断") != 1 || strings.Contains(s, "private-fixture") {
+		t.Fatal("duplicate or private diagnostic", s)
+	}
+}

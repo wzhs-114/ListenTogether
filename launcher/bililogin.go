@@ -158,6 +158,7 @@ func (a *App) runBiliLogin(ctx context.Context, session *biliLoginSession, open 
 		if room.cookie == cookie {
 			msg = "B 站登录成功，本机房间可直接使用。"
 		} else {
+			a.recordLifecycle("B 站扫码：凭证已保存，当前房间未能直接应用")
 			msg = "B 站登录成功，已保存到本机。当前房间未能直接应用，请方便时再重启。"
 		}
 	}
@@ -174,6 +175,10 @@ func (a *App) endBiliLoginLocked(session *biliLoginSession, phase, msg string) {
 	if a.biliLogin == session && session.cancel != nil {
 		session.cancel()
 		session.cancel = nil
+		// Failure messages here are authored locally; never pass upstream text.
+		if phase == "failed" {
+			a.recordLifecycle("B 站扫码：" + msg)
+		}
 		session.phase, session.msg = phase, msg
 	}
 }

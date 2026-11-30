@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"mime"
@@ -8,7 +9,11 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -108,10 +113,70 @@ func joinTargetPath(base, requestPath string) string {
 	return base + requestPath
 }
 
+// Describe the affected route, never the path, query, target or upstream text.
+func routeKind(path string) string {
+	switch strings.SplitN(strings.TrimPrefix(path, "/"), "/", 2)[0] {
+	case "ws":
+		return "实时连接"
+	case "media", "radio":
+		return "媒体"
+	default:
+		return "接口"
+	}
+}
+
+func proxyFailure(err error) string {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var timeout net.Error
+	switch {
+	case errors.Is(err, errRemoteRedirect):
+		return "上游重定向被拦截"
+	case errors.Is(err, errRemoteDocument):
+		return "上游内容类型被拦截"
+	case errors.As(err, &dns):
+		return "DNS 解析失败"
+	case errors.As(err, &cert):
+		return "TLS 证书校验失败"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "请求超时"
+	// Winsock returns WSA codes rather than the POSIX errno aliases.
+	case errors.Is(err, syscall.ECONNREFUSED) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061)):
+		return "连接被拒绝"
+	case errors.Is(err, syscall.ECONNRESET) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10054)):
+		return "连接被重置"
+	default:
+		return "上游连接失败"
+	}
+}
+
 // newRoomProxy forwards only the explicitly allowlisted room routes to the
 // already-validated target. The local private session never leaves this
 // computer and remote cookies never reach the local page.
 func newRoomProxy(target *url.URL, log func(string)) *httputil.ReverseProxy {
+	// Polling and automatic reconnects must not rotate away the first evidence.
+	// Both key components come from bounded categories, never user input.
+	var mu sync.Mutex
+	seen := make(map[string]time.Time)
+	report := func(r *http.Request, reason string) {
+		if log == nil {
+			return
+		}
+		path := r.URL.Path
+		if r.URL.Host == target.Host {
+			path = strings.TrimPrefix(path, strings.TrimRight(target.Path, "/"))
+		}
+		key := routeKind(path) + "：" + reason
+		mu.Lock()
+		now := time.Now()
+		if now.Sub(seen[key]) < time.Minute {
+			mu.Unlock()
+			return
+		}
+		seen[key] = now
+		mu.Unlock()
+		log(key)
+	}
 	return &httputil.ReverseProxy{
 		Transport: roomTransport(),
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -127,6 +192,9 @@ func newRoomProxy(target *url.URL, log func(string)) *httputil.ReverseProxy {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if resp.Request != nil && (resp.StatusCode == 429 || (resp.StatusCode >= 500 && resp.StatusCode <= 599)) {
+				report(resp.Request, "HTTP "+strconv.Itoa(resp.StatusCode))
+			}
 			for _, header := range strippedResponseHeaders {
 				resp.Header.Del(header)
 			}
@@ -168,8 +236,8 @@ func newRoomProxy(target *url.URL, log func(string)) *httputil.ReverseProxy {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if log != nil {
-				log("[SYSTEM] 房间连接暂时不可用：" + r.Method + " " + r.URL.Path)
+			if !errors.Is(err, context.Canceled) && r.Context().Err() == nil {
+				report(r, proxyFailure(err))
 			}
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Security-Policy", sandboxPolicy)
