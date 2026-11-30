@@ -69,6 +69,15 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 // its port becomes unavailable. Previously used origins stay reserved so a
 // different room cannot see their localStorage (identity, password, admin state).
 func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
+	var roomProxy *url.URL
+	if mode == "remote" {
+		var err error
+		roomProxy, err = gateway.FriendProxy(target)
+		if err != nil {
+			a.recordLifecycle("朋友房间：无法使用 Windows 系统代理配置")
+			return err
+		}
+	}
 	assets, err := a.loadAssets(filepath.Join(a.getBinDir(), "server.jar"))
 	if err != nil {
 		a.recordLifecycle("播放页面启动：本机网页组件不完整")
@@ -100,10 +109,11 @@ func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
 		source = "朋友房间"
 	}
 	options := gateway.Options{
-		Target:   target,
-		Assets:   assets,
-		Account:  account,
-		Nickname: a.nicknameStoreLocked(),
+		Target:    target,
+		RoomProxy: roomProxy,
+		Assets:    assets,
+		Account:   account,
+		Nickname:  a.nicknameStoreLocked(),
 		Log: func(summary string) {
 			a.recordLifecycle(source + "：" + summary)
 			a.logToTerminal(source + "：" + summary)
@@ -157,6 +167,13 @@ func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
 	a.gateway = instance
 	a.gatewayKey = key
 	a.gatewayGen++
+	if mode == "remote" {
+		route := "直连"
+		if roomProxy != nil {
+			route = "通过系统代理"
+		}
+		a.recordLifecycle("朋友房间：连接方式：" + route)
+	}
 	a.personalAccount = store
 	return nil
 }

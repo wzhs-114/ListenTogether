@@ -80,9 +80,9 @@ var strippedRequestHeaders = []string{
 
 // roomTransport talks to exactly one explicitly chosen room. HTTP/1.1 is
 // forced so the WebSocket upgrade works through proxies and Cloudflare.
-func roomTransport() *http.Transport {
+func roomTransport(proxyURL *url.URL) *http.Transport {
 	return &http.Transport{
-		Proxy: nil,
+		Proxy: http.ProxyURL(proxyURL),
 		DialContext: (&net.Dialer{
 			Timeout:   15 * time.Second,
 			KeepAlive: 30 * time.Second,
@@ -153,7 +153,7 @@ func proxyFailure(err error) string {
 // newRoomProxy forwards only the explicitly allowlisted room routes to the
 // already-validated target. The local private session never leaves this
 // computer and remote cookies never reach the local page.
-func newRoomProxy(target *url.URL, log func(string)) *httputil.ReverseProxy {
+func newRoomProxy(target, proxyURL *url.URL, log func(string)) *httputil.ReverseProxy {
 	// Polling and automatic reconnects must not rotate away the first evidence.
 	// Both key components come from bounded categories, never user input.
 	var mu sync.Mutex
@@ -178,7 +178,7 @@ func newRoomProxy(target *url.URL, log func(string)) *httputil.ReverseProxy {
 		log(key)
 	}
 	return &httputil.ReverseProxy{
-		Transport: roomTransport(),
+		Transport: roomTransport(proxyURL),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			out := pr.Out
 			out.URL.Scheme = target.Scheme

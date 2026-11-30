@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"launcher/pkg/gateway"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -81,3 +82,25 @@ func TestRoomNetworkFailuresReachDisk(t *testing.T) {
 }
 
 func portString(l net.Listener) string { _, p, _ := net.SplitHostPort(l.Addr().String()); return p }
+
+// Opt-in offline check for a Windows desktop with an enabled manual HTTPS proxy.
+// Inspect only gateway options; no room, origin, PAC or proxy request is made.
+func TestFriendJoinUsesConfiguredManualProxy(t *testing.T) {
+	if os.Getenv("MUSICPARTY_TEST_MANUAL_PROXY") != "1" {
+		t.Skip("requires a configured Windows manual proxy")
+	}
+	a := localTestApp(t)
+	close(a.assetsReady)
+	defer a.StopServices()
+	var throughProxy bool
+	a.newGateway = func(o gateway.Options) (*gateway.Gateway, error) {
+		throughProxy = o.RoomProxy != nil
+		return gateway.Start(o)
+	}
+	if err := a.JoinRemoteRoom("https://musicparty-fixture.invalid"); err != nil || !throughProxy {
+		t.Fatal("public friend origin did not select system proxy", err)
+	}
+	if err := a.JoinRemoteRoom("http://127.0.0.1:31415"); err != nil || throughProxy {
+		t.Fatal("loopback must be direct", err)
+	}
+}

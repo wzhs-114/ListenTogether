@@ -63,6 +63,8 @@ type Options struct {
 	// independent from Account and every room's localStorage. Nil makes the
 	// endpoint read empty and reject writes without affecting room access.
 	Nickname *NicknameStore
+	// RoomProxy is the OS-selected forward proxy for this friend room only.
+	RoomProxy *url.URL
 	// Log receives sanitized messages only (never tickets or cookies).
 	Log func(string)
 	// Now and TicketTTL are optional determinism seams for tests.
@@ -168,7 +170,7 @@ func Start(opts Options) (*Gateway, error) {
 		sessions:   make(map[string]time.Time),
 		conns:      make(map[net.Conn]struct{}),
 	}
-	g.proxy = newRoomProxy(opts.Target, logf)
+	g.proxy = newRoomProxy(opts.Target, opts.RoomProxy, logf)
 	g.srv = &http.Server{
 		Handler:           http.HandlerFunc(g.handle),
 		ReadHeaderTimeout: 10 * time.Second,
