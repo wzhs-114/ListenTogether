@@ -19,6 +19,9 @@ func TestMain(m *testing.M) {
 		case "ready":
 			fmt.Println("https://synthetic-test.trycloudflare.com")
 			fmt.Println("Registered tunnel connection connIndex=0")
+		case "limited":
+			fmt.Fprintln(os.Stderr, "quick tunnel provisioning failed with status 429: sensitive-fixture")
+			os.Exit(1)
 		case "exit":
 			os.Exit(5)
 		}
@@ -191,4 +194,37 @@ func TestRealQuickTunnel(t *testing.T) {
 		t.Fatal("stop left tunnel active")
 	}
 	t.Log("Tunnel stopped and invitation cleared")
+}
+func TestProvisionErrorSurvivesExitWithoutDisclosingOutput(t *testing.T) {
+	c, exe, dir := helperController(t, "limited")
+	if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
+		t.Fatal(err)
+	}
+	got := waitPhase(t, c, "error")
+	if !strings.Contains(got.Message, "429") || !strings.Contains(got.Message, "稍后") || strings.Contains(got.Message, "sensitive-fixture") || got.URL != "" {
+		t.Fatalf("wrong diagnosis: %s", got.Message)
+	}
+}
+func TestFailureClassificationAndRecovery(t *testing.T) {
+	for _, x := range []struct{ line, want string }{
+		{"quick tunnel provisioning failed with status 503: secret", "HTTP 503"},
+		{"failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host", "DNS"},
+		{"failed to request quick Tunnel: tls: handshake timeout", "握手超时"},
+		{"failed to dial: connection reset by peer", "被重置"},
+		{"error: x509: certificate signed by unknown authority", "证书"},
+	} {
+		if s := failureHint(strings.ToLower(x.line)); (x.want == "" && s != "") || (x.want != "" && !strings.Contains(s, x.want)) {
+			t.Errorf("hint = %s, want %s", s, x.want)
+		}
+	}
+	c := New(nil)
+	c.state = State{Phase: "starting", Running: true}
+	c.ready = make(chan struct{})
+	c.readyOnce = &sync.Once{}
+	c.observe("https://synthetic-test.trycloudflare.com")
+	c.observe("failed to dial: i/o timeout")
+	c.exited()
+	if s := c.State(); !strings.Contains(s.Message, "节点") || !strings.Contains(s.Message, "超时") || s.URL != "" {
+		t.Fatal(s)
+	}
 }

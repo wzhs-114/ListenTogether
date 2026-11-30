@@ -28,6 +28,7 @@ type Controller struct {
 	state        State
 	candidate    string
 	connected    bool
+	diagnostic   string
 	ready        chan struct{}
 	readyOnce    *sync.Once
 	log          func(string)
@@ -102,9 +103,11 @@ func (c *Controller) Start(executable, origin, dir string) error {
 	c.connected = false
 	c.ready = make(chan struct{})
 	c.readyOnce = &sync.Once{}
+	c.diagnostic = ""
 	c.state = State{Phase: "starting", Message: "正在申请远程邀请链接…", Running: true}
 	ready := c.ready
 	c.mu.Unlock()
+	m.OnLifecycle = func(event string) { c.emit("[SYSTEM] " + event) }
 	m.OnOutput = func(_ string, line string) { c.observe(line) }
 	m.OnExit = func(_ string) { c.exited() }
 	go func() {
@@ -132,11 +135,12 @@ func (c *Controller) Start(executable, origin, dir string) error {
 			c.mu.Unlock()
 			return
 		}
-		c.state = State{Phase: "error", Message: "远程连接超时，请检查网络后重试"}
+		msg := c.failureMessage("等待超时")
+		c.state = State{Phase: "error", Message: msg}
 		c.candidate = ""
 		c.mu.Unlock()
 		m.StopAll()
-		c.emit("[ERROR] 远程连接超时，已关闭本次隧道")
+		c.emit("[ERROR] " + msg)
 	}()
 	return nil
 }
@@ -147,13 +151,18 @@ func (c *Controller) observe(line string) {
 		return
 	}
 	if address := ExtractURL(line); address != "" {
+		c.diagnostic = ""
 		c.candidate = address
 		c.state.Phase = "connecting"
 		c.state.Message = "邀请链接已分配，正在连接 Cloudflare…"
 	}
 	lower := strings.ToLower(line)
-	if strings.Contains(lower, "registered tunnel connection") {
+	if hint := failureHint(lower); hint != "" {
+		c.diagnostic = hint
+	}
+	if strings.Contains(lower, "registered tunnel connection") && !strings.Contains(lower, "unregistered tunnel connection") {
 		c.connected = true
+		c.diagnostic = ""
 	}
 	if strings.Contains(lower, "unregistered tunnel connection") || strings.Contains(lower, "failed to serve tunnel connection") || strings.Contains(lower, "connection terminated") {
 		c.connected = false
@@ -168,15 +177,77 @@ func (c *Controller) observe(line string) {
 		c.readyOnce.Do(func() { close(c.ready) })
 	}
 }
+
+// The provider may include URLs, credentials and reflected response bodies.
+// Only fixed categories and a validated HTTP status reach the UI or disk.
+var provisionStatus = regexp.MustCompile(`quick tunnel provisioning failed with status ([1-5][0-9]{2})\b`)
+
+func failureHint(line string) string {
+	if m := provisionStatus.FindStringSubmatch(line); m != nil {
+		switch m[1] {
+		case "429":
+			return "Cloudflare 限制了邀请链接的申请频率（HTTP 429），请稍后再开启"
+		case "401", "403":
+			return "Cloudflare 拒绝了邀请链接申请（HTTP " + m[1] + "），请查看服务访问限制"
+		}
+		if m[1][0] == '5' {
+			return "邀请服务返回 HTTP " + m[1] + "，请稍后重试"
+		}
+		return "邀请服务返回 HTTP " + m[1]
+	}
+	switch {
+	case strings.Contains(line, "no such host"), strings.Contains(line, "server misbehaving"):
+		return "DNS 解析失败，请检查本机 DNS"
+	case strings.Contains(line, "x509:"), strings.Contains(line, "certificate verify failed"):
+		return "TLS 证书验证失败，请检查系统时间和网络证书"
+	case strings.Contains(line, "tls handshake timeout"), strings.Contains(line, "tls: handshake timeout"):
+		return "TLS 握手超时，请检查网络后重试"
+	case strings.Contains(line, "i/o timeout"), strings.Contains(line, "context deadline exceeded"), strings.Contains(line, "client.timeout exceeded"):
+		return "网络请求超时，请稍后重试"
+	case strings.Contains(line, "connection refused"), strings.Contains(line, "actively refused"):
+		return "网络连接被拒绝"
+	case strings.Contains(line, "connection reset"), strings.Contains(line, "forcibly closed"):
+		return "网络连接被重置"
+	case strings.Contains(line, "failed to unmarshal quick tunnel"):
+		return "邀请服务返回了无法识别的响应"
+	case strings.Contains(line, "quick tunnel provisioning failed"):
+		return "邀请服务未能分配临时链接"
+	}
+	return ""
+}
+func (c *Controller) failureMessage(fallback string) string {
+	stage := "申请邀请链接"
+	if c.candidate != "" {
+		stage = "连接隧道节点"
+		if c.ready != nil {
+			select {
+			case <-c.ready:
+				stage = "维持隧道连接"
+			default:
+			}
+		}
+	}
+	reason := c.diagnostic
+	if reason == "" {
+		reason = fallback + "，未收到更具体的错误"
+	}
+	return stage + "失败：" + reason
+}
+
 func (c *Controller) exited() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	msg := ""
 	if c.state.Running {
-		c.state = State{Phase: "error", Message: "远程连接已退出，请检查网络后重新开启"}
+		msg = c.failureMessage("组件已退出")
+		c.state = State{Phase: "error", Message: msg}
 		c.candidate = ""
 	}
 	if c.readyOnce != nil {
 		c.readyOnce.Do(func() { close(c.ready) })
+	}
+	c.mu.Unlock()
+	if msg != "" {
+		c.emit("[ERROR] " + msg)
 	}
 }
 

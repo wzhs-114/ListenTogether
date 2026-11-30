@@ -87,7 +87,11 @@ func NewApp() *App {
 	a.nicknamePath = filepath.Join(config.GetBaseDir(), "player_nickname.json")
 	a.newGateway = gateway.Start
 	a.loadAssets = gateway.LoadJar
-	a.remote = tunnel.New(a.logToTerminal)
+	a.remote = tunnel.New(func(message string) {
+		// The controller emits only fixed, sanitized lifecycle diagnostics.
+		a.recordLifecycle(message)
+		a.logToTerminal(message)
+	})
 	a.newWindowHost = func() (playerWindowHost, error) {
 		exe, err := os.Executable()
 		if err != nil {
