@@ -3,6 +3,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'integrated-runtime.ps1')
 $runtimeRoot = (Resolve-Path -LiteralPath $RuntimeDirectory).Path
 foreach ($relative in @('server.jar', 'netease-api.exe', 'ffmpeg.exe', 'jre\bin\java.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $runtimeRoot $relative) -PathType Leaf)) {
@@ -21,13 +22,22 @@ if ([IO.Path]::GetFullPath($runtimeRoot).TrimEnd('\') -ne [IO.Path]::GetFullPath
     }
 }
 & (Join-Path $PSScriptRoot 'fetch-cloudflared.ps1') -DestinationDirectory $targetRuntime
+$files = @(Get-IntegratedRuntimeFiles $targetRuntime)
 Push-Location $launcherRoot
 try {
-    wails build -platform windows/amd64
+    wails build -platform windows/amd64 -tags split_runtime
     if ($LASTEXITCODE -ne 0) { throw '启动器构建失败' }
-    go test ./...
+    go test -tags split_runtime ./...
     if ($LASTEXITCODE -ne 0) { throw '测试失败' }
-    go vet ./...
+    go vet -tags split_runtime ./...
     if ($LASTEXITCODE -ne 0) { throw '静态检查失败' }
-    Write-Host ('构建完成：' + (Join-Path $launcherRoot 'build\bin\MusicParty.exe'))
+    $output = Join-Path $launcherRoot 'build/bin'
+    foreach ($file in $files) {
+        $destination = Join-Path $output "bin/$($file.Name)"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        Copy-Item -LiteralPath $file.Path -Destination $destination -Force
+    }
+    $exe = Join-Path $output 'MusicParty.exe'
+    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash | Set-Content -LiteralPath (Join-Path $output '.split-runtime-exe') -Encoding ascii
+    Write-Host "构建完成：$exe（请保留同目录的 bin）"
 } finally { Pop-Location }

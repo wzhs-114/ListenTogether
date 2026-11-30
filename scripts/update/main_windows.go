@@ -36,6 +36,7 @@ type release struct {
 	JarOffset, JarSize        int64
 	Bases                     map[string]string // old EXE SHA-256 -> version
 	ExeSizes                  []int64
+	Runtime                   map[string]string // split release: unchanged files under bin, excluding server.jar
 }
 
 func main() {
@@ -121,6 +122,9 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
+	if manifest.Runtime != nil && oldJarHash == "" {
+		return "", errors.New("原安装缺少 bin/server.jar，请完整解压新版 ZIP")
+	}
 	replaceJar := oldJarHash != "" && oldJarHash != manifest.JarHash
 	if !replaceExe && !replaceJar {
 		return "已经是 " + manifest.Version + "。", nil
@@ -151,6 +155,15 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	if err := requireStopped(root); err != nil {
 		return "", err
 	}
+	for name, hash := range manifest.Runtime {
+		relative := filepath.FromSlash(name)
+		if !filepath.IsLocal(relative) {
+			return "", errors.New("更新包包含无效的运行组件路径")
+		}
+		if err := verifyHash(filepath.Join(bin, relative), hash); err != nil {
+			return "", fmt.Errorf("配套组件缺失或与新版不匹配：bin/%s。请使用完整包", name)
+		}
+	}
 
 	stage, err := os.MkdirTemp(root, ".musicparty-update-")
 	if err != nil {
@@ -172,7 +185,7 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	}
 	if replaceJar {
 		stagedJar := filepath.Join(stage, "server.jar")
-		if err := copyRange(targetExe, stagedJar, manifest.JarOffset, manifest.JarSize); err != nil {
+		if err := stageBackend(manifest, targetExe, stagedJar); err != nil {
 			return "", err
 		}
 		if err := verifyHash(stagedJar, manifest.JarHash); err != nil {
@@ -214,6 +227,17 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		}
 	}
 	return fmt.Sprintf("已更新到 %s，可以重新打开 MusicParty.exe。\n旧版备份：%s", manifest.Version, backup), nil
+}
+
+func stageBackend(manifest release, targetExe, stagedJar string) error {
+	if manifest.Runtime == nil {
+		return copyRange(targetExe, stagedJar, manifest.JarOffset, manifest.JarSize)
+	}
+	data, err := payload.ReadFile("payload/server.jar")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(stagedJar, data, 0600)
 }
 
 func checkOrdinary(path string) error {

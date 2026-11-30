@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"embed"
 	"fmt"
-	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
-	"io/fs"
 	"launcher/pkg/config"
 	"launcher/pkg/gateway"
 	"launcher/pkg/login"
@@ -20,10 +17,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-)
 
-//go:embed all:bin
-var embeddedBin embed.FS
+	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
+)
 
 type App struct {
 	ctx            context.Context
@@ -152,7 +148,7 @@ func (a *App) setSecrets() {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	go func() {
-		a.extractAssets()
+		a.prepareAssets()
 		if a.configErr != nil {
 			a.logToTerminal("[ERROR] " + a.configErr.Error())
 			return
@@ -292,49 +288,11 @@ func (a *App) GetServiceStatuses() map[string]bool {
 	return s
 }
 func (a *App) getBinDir() string { return filepath.Join(config.GetBaseDir(), "bin") }
-func (a *App) extractAssets() {
+func (a *App) prepareAssets() {
 	defer close(a.assetsReady)
-	baseDir := config.GetBaseDir()
-
-	a.logToTerminal("[SYSTEM] Preparing environment assets...")
-
-	// 递归提取嵌入的 bin 目录及其所有内容
-	err := fs.WalkDir(embeddedBin, "bin", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		dest := filepath.Join(baseDir, path)
-
-		if d.IsDir() {
-			return os.MkdirAll(dest, 0755)
-		}
-
-		// 读取文件内容
-		data, err := embeddedBin.ReadFile(path)
-		if err != nil {
-			a.logToTerminal(fmt.Sprintf("[ERROR] Failed to read embedded %s: %v", path, err))
-			return err
-		}
-
-		// 保留现有组件，仅补齐缺失文件
-		info, err := os.Stat(dest)
-		if err == nil && info.Size() > 0 {
-			return nil
-		}
-
-		err = os.WriteFile(dest, data, 0755)
-		if err == nil {
-			a.logToTerminal(fmt.Sprintf("[SYSTEM] Extracted %s", path))
-		} else {
-			a.logToTerminal(fmt.Sprintf("[ERROR] Failed to write %s: %v", path, err))
-		}
-		return err
-	})
-
-	if err != nil {
-		a.assetErr = fmt.Errorf("配套组件准备失败，请检查目录是否可写")
-		a.logToTerminal("[ERROR] 配套组件准备失败")
+	if err := prepareRuntime(a.getBinDir(), a.logToTerminal); err != nil {
+		a.assetErr = err
+		a.logToTerminal("[ERROR] " + err.Error())
 	} else {
 		a.logToTerminal("[SYSTEM] Environment ready.")
 	}

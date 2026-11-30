@@ -25,7 +25,7 @@ func TestRuntimeSmoke(t *testing.T) {
 	a.cfg.NeteaseAPIPort = "18730"
 	a.cfg.OpenOnStart = false
 	a.cfg.AdminPassword = "synthetic-smoke-only"
-	a.extractAssets()
+	a.prepareAssets()
 	defer a.StopServices()
 	// An occupied port must be rejected, never adopted or terminated.
 	l, err := net.Listen("tcp", "127.0.0.1:18730")

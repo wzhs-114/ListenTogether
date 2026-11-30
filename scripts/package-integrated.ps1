@@ -1,19 +1,19 @@
-param()
+param([string] $OutputPath)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$executable = Join-Path $projectRoot 'launcher\build\bin\MusicParty.exe'
-if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw '请先运行 build-integrated.ps1' }
-$destination = Join-Path $projectRoot 'delivery\MusicParty-Integrated-Friends'
-New-Item -ItemType Directory -Path $destination -Force | Out-Null
-# Archive only this explicit allowlist, never an arbitrary runtime folder.
-$files = @('MusicParty.exe','README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json','CLOUDFLARED-LICENSE.txt','开始使用.txt','build-manifest.json')
-Copy-Item -LiteralPath $executable -Destination (Join-Path $destination 'MusicParty.exe') -Force
-foreach ($name in @('README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json')) {
-    Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination (Join-Path $destination $name) -Force
+. (Join-Path $PSScriptRoot 'integrated-runtime.ps1')
+$build = Join-Path $projectRoot 'launcher/build/bin'
+$executable = Join-Path $build 'MusicParty.exe'
+$marker = Join-Path $build '.split-runtime-exe'
+if (!(Test-Path -LiteralPath $executable -PathType Leaf) -or !(Test-Path -LiteralPath $marker -PathType Leaf)) {
+    throw '请先运行 build-integrated.ps1 生成分离运行组件的启动器'
 }
-Copy-Item -LiteralPath (Join-Path $projectRoot 'third-party\cloudflared\LICENSE') -Destination (Join-Path $destination 'CLOUDFLARED-LICENSE.txt') -Force
-@'
-1. 把压缩包完整解压到可写文件夹，再双击 MusicParty.exe。
+$launcherHash = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $launcherHash) { throw '启动器已不是分离构建，请重新运行 build-integrated.ps1' }
+$runtime = Join-Path $build 'bin'
+$runtimeFiles = @(Get-IntegratedRuntimeFiles $runtime)
+$quickStart = @'
+1. 把压缩包完整解压到可写文件夹，保留同目录的 bin，再双击 MusicParty.exe。
 2. 设置管理员密码。在“基础”按需扫码登录网易云和 B 站；房主登录即可为房间提供对应音源。
 3. 点击“启动一起听”，在听歌页面设置房间密码。
 4. 异地一起听：点击“开启远程房间”，等待就绪，再点击“复制远程邀请链接”。把链接和房间密码发给朋友。
@@ -30,15 +30,15 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'third-party\cloudflared\LICENSE'
 15. 本机声音卡住时可在播放栏选择“本机等缓冲”或重试，不会暂停朋友。歌词暂时失败会自动重试，也可手动点“重试歌词”。后台画面优化可在“个人设置 → 播放性能”开关。
 16. 封面可单独重试或刷新，不中断声音。
 
-第一次打开可能需要准备配套组件。临时隧道有网络波动，失败时可以重新开启。
+bin 已包含运行组件，不必另装 Java、FFmpeg 或 Cloudflare。临时隧道有网络波动，失败时可以重新开启。
 测试新包时，请先退出旧版启动器，避免单实例机制唤回旧版。解压到新目录不会覆盖原有账号、设置和记录。
 高级设置中的公网地址用于已有固定域名的情况，使用“开启远程房间”无需手填。
 本分发包没有预装任何账号、密码或聊天记录。
 后续生成的 launcher_config.json、.bak、personal_account.json、localweb_ports.json、data 和 cached_media 属于你的本机数据，不要整体转发。
 远程房间默认关闭，不安装系统服务，不修改防火墙或系统代理。
-'@ | Set-Content -LiteralPath (Join-Path $destination '开始使用.txt') -Encoding utf8
+'@
 $release = Get-Content -LiteralPath (Join-Path $projectRoot 'cloudflared-release.json') -Raw | ConvertFrom-Json
-$runtimeJar = Join-Path $projectRoot 'launcher\bin\server.jar'
+$runtimeJar = Join-Path $runtime 'server.jar'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $jarArchive = [IO.Compression.ZipFile]::OpenRead($runtimeJar)
 try {
@@ -48,17 +48,49 @@ try {
     if (-not $versionMatch.Success) { throw '后台 JAR 缺少版本信息' }
     $backendVersion = $versionMatch.Groups[1].Value.Trim()
 } finally { $jarArchive.Dispose() }
-@{
-    variant = 'MusicParty integrated Windows - clean friend trial'
+$runtimeHashes = [ordered]@{}
+foreach ($file in $runtimeFiles) {
+    if ($file.Name -ne 'server.jar') {
+        $runtimeHashes[$file.Name] = (Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+if ($runtimeHashes['cloudflared.exe'] -ne $release.sha256) { throw 'Cloudflare 运行组件与固定版本不符' }
+$manifest = @{
+    variant = 'MusicParty integrated Windows'
+    runtime_layout = 'split-v1'
+    runtime_sha256 = $runtimeHashes
     upstream = 'PluvIIter/MusicParty@9969835fba5611d72f44e4c1030e0d96c6af55db'
     backend = $backendVersion
     source_commit = (git -C $projectRoot rev-parse HEAD).Trim()
     backend_sha256 = (Get-FileHash -LiteralPath $runtimeJar -Algorithm SHA256).Hash.ToLowerInvariant()
-    launcher_sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
+    launcher_sha256 = $launcherHash
     cloudflared = $release
     private_data_included = $false
-} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'build-manifest.json') -Encoding utf8
-$archivePaths = $files | ForEach-Object { Join-Path $destination $_ }
-$zipPath = Join-Path $projectRoot 'delivery\MusicParty-Integrated-Friends.zip'
-Compress-Archive -LiteralPath $archivePaths -DestinationPath $zipPath -Force
-Write-Host ('给朋友发送这个文件：' + $zipPath)
+} | ConvertTo-Json -Depth 5
+if (!$OutputPath) { $OutputPath = Join-Path $projectRoot 'delivery/MusicParty-Integrated-Friends.zip' }
+$zipPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+$directory = Split-Path -Parent $zipPath
+New-Item -ItemType Directory -Path $directory -Force | Out-Null
+$temporary = Join-Path $directory ('.musicparty-' + [guid]::NewGuid().ToString('N') + '.tmp')
+try {
+    $zip = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$executable,'MusicParty.exe') | Out-Null
+        foreach ($name in 'README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json') {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $projectRoot $name),$name) | Out-Null
+        }
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $projectRoot 'third-party/cloudflared/LICENSE'),'CLOUDFLARED-LICENSE.txt') | Out-Null
+        foreach ($file in $runtimeFiles) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file.Path,"bin/$($file.Name)") | Out-Null
+        }
+        foreach ($item in @{ '开始使用.txt' = $quickStart; 'build-manifest.json' = $manifest }.GetEnumerator()) {
+            $writer = [IO.StreamWriter]::new($zip.CreateEntry($item.Key).Open(), [Text.UTF8Encoding]::new($true))
+            try { $writer.WriteLine($item.Value) } finally { $writer.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+    if (Test-Path -LiteralPath $zipPath) { [IO.File]::Replace($temporary, $zipPath, $null) }
+    else { [IO.File]::Move($temporary, $zipPath) }
+} finally {
+    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+}
+Write-Host ('完整整合包：' + $zipPath)

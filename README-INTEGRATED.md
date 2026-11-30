@@ -4,7 +4,7 @@
 
 ## 使用
 
-1. 将整合版放到一个独立、可写的文件夹，双击 `MusicParty.exe`。首次运行会释放 Java、网易云接口与音频处理组件。
+1. 将整个 ZIP 解压到独立、可写的文件夹，保留 `MusicParty.exe` 旁的 `bin/`，再双击启动。运行组件已随包提供，不需单独安装或在首次启动时释放。
 2. 点击“扫码登录”，在手机网易云音乐中扫码并确认。启动器自动保存登录凭证，不需要浏览器开发者工具。
 3. 设置管理员密码，点击“启动一起听”。服务就绪后默认打开最大化的独立播放窗口，保留 Windows 任务栏（可在高级设置关闭自动打开）。关闭播放窗口会保留房间服务；退出启动器才会停止其启动的服务与播放窗口。
 4. 在听歌页面设置房间密码。同一网络的朋友使用局域网地址；异地一起听时，点击“开启远程房间”，等待连接成功后复制邀请链接，把链接和房间密码发给朋友。无需自己申请公网 IP、域名或手动输入命令。
@@ -63,11 +63,11 @@
 
 持有链接的人可以访问听歌页面，请先在页面设置房间密码。Cookie 不会放入邀请链接，网易云登录接口始终只监听本机。现有 Cloudflare 配置不会被读取或改写；启动器使用 `bin/quick-tunnel.yml` 作为独立空配置，不安装系统服务，也不修改防火墙或系统代理。
 
-该功能采用官方 Cloudflare 临时隧道（https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/），不保证持续可用；受房主和访客网络影响。出现错误可关闭后重新开启。Cloudflare 组件版本及 SHA256 固定于 `cloudflared-release.json`，构建脚本核验后嵌入 EXE，朋友无需另外安装。
+该功能采用官方 Cloudflare 临时隧道（https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/），不保证持续可用；受房主和访客网络影响。出现错误可关闭后重新开启。Cloudflare 组件版本及 SHA256 固定于 `cloudflared-release.json`，构建脚本核验后放入 `bin/`，无需另外安装。
 
-构建后运行 `scripts/package-integrated.ps1`，生成 `delivery/MusicParty-Integrated-Friends.zip`。打包脚本只选择 EXE、说明和许可证等允许的文件，不归档整个运行目录。在同一台电脑试新版时，先退出旧启动器，再从新解压的目录双击 `MusicParty.exe`；否则单实例机制会唤回旧版。独立目录不会覆盖现有安装。
+构建后运行 `scripts/package-integrated.ps1`，生成 `delivery/MusicParty-Integrated-Friends.zip`；可用 `-OutputPath` 指定其他 ZIP。打包脚本只归档启动器、配套组件和说明，不归档使用中的目录。在同一台电脑试新版时，先退出旧启动器，再从新解压的目录双击 `MusicParty.exe`；否则单实例机制会唤回旧版。独立目录不会覆盖现有安装。
 
-已有整合版的朋友可用对应的离线更新包。退出启动器和播放窗口，在任意本机目录解压并双击 `MusicParty-Update.exe`，然后确认找到的目录。找到多份或没找到时，可按提示选择旧版 `MusicParty.exe`。更新程序会先校验原版，保留旧程序备份，并更新启动器和已释放的后台。首次安装、旧版不匹配或配套运行组件有变化时使用完整包。
+已有整合版的朋友可用对应的离线更新包。退出启动器和播放窗口，在任意本机目录解压并双击 `MusicParty-Update.exe`，然后确认找到的目录。找到多份或没找到时，可按提示选择旧版 `MusicParty.exe`。更新程序会先校验旧版和现成的运行组件，保留旧程序备份，只替换需要更新的启动器和后台。首次安装、旧版不匹配、组件不完整或有变化时使用完整包。
 
 制作后续更新包时保留旧版完整 ZIP，并准备 [Xdelta 3.2.2 的 Windows x86-64 ZIP](https://github.com/jmacd/xdelta/releases/tag/v3.2.2)。使用 `python scripts/package-update.py --base <旧版完整包> --target <新版完整包> --xdelta-archive <Xdelta ZIP> --output <更新包 ZIP>`，可重复传入 `--base` 支持多个已保存的版本。
 
@@ -79,7 +79,7 @@
 
 待播放列表只在本轮房间运行期间保留。停止「一起听」或退出启动器后，下次开房从空列表开始。单独关闭播放窗口或远程邀请时，房间继续保留待播列表。播放历史、聊天记录和房间设置仍会保存。
 
-本版网页及 Java 后台由当前源码重建，版本为 **1.3.9-integrated-webui.15**；网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。本机更新须同时替换 EXE 和已释放的 `bin/server.jar`，仅替换 EXE 不会覆盖已有后台。
+本版网页及 Java 后台版本为 **1.3.9-integrated-webui.16**。网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。手动升级时，先退出程序并备份原 EXE 和 `bin/`，再用新版整套替换这两项；不要覆盖本机账号、设置或记录。
 
 ## 构建启动器
 
@@ -90,7 +90,7 @@ go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 .\scripts\build-integrated.ps1 -RuntimeDirectory '你的原版目录\bin'
 ```
 
-构建输出：`launcher/build/bin/MusicParty.exe`。每次修改 Go 绑定时必须运行 Wails 构建，不能只执行前端构建。`launcher/go.sum` 和前端 lockfile 已纳入版本管理。Go 1.27 与这版 Wails 的绑定生成器在本机不兼容，当前已验证工具链为 Go 1.24.13。
+构建输出：`launcher/build/bin/MusicParty.exe` 和旁边的 `bin/`。整合构建脚本使用 `split_runtime`；直接运行原版 Wails 构建及扫码验收脚本仍保持内嵌布局。每次修改 Go 绑定时必须运行 Wails 构建，不能只执行前端构建。`launcher/go.sum` 和前端 lockfile 已纳入版本管理。请用已验证的 Go 1.24.13；Go 1.27 与这版 Wails 的绑定生成器在本机不兼容。
 
 先设置 Java 21 JDK 的 `JAVA_HOME`，运行 `scripts/build-webui.ps1`，会安装网页依赖、生产构建、运行 Java 测试并将新后台写入 `launcher/bin/server.jar`；再用该目录运行启动器构建脚本。需要保留 FFmpeg、JRE 与网易云接口的上游声明及相应许可证；参见 `NOTICE-INTEGRATED.md`。
 
@@ -98,8 +98,8 @@ go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
 ```powershell
 cd launcher
-go test ./...
-go vet ./...
+go test -tags split_runtime ./...
+go vet -tags split_runtime ./...
 ```
 
 完整 `go test ./...` 需要先完成 Wails 构建，保证嵌入的前端和组件存在。仅验证核心逻辑可运行 `go test ./pkg/...`。
@@ -110,10 +110,10 @@ go vet ./...
 
 验收版的实际登录凭证只按正常使用方式保存在该目录的本机配置中。不要打包、转发或附上这个目录中的配置及备份。
 
-真实组件冒烟测试应在独立目录运行，不加载个人配置：
+真实组件冒烟测试应在独立目录运行，不加载个人配置。先将构建输出中 EXE 旁的整个 `bin/` 放到 `delivery/smoke/` 下，然后在 `launcher/` 中运行：
 
 ```powershell
-go test -c -o ..\delivery\smoke\musicparty-smoke.test.exe .
+go test -tags split_runtime -c -o ..\delivery\smoke\musicparty-smoke.test.exe .
 $env:MUSICPARTY_RUNTIME_SMOKE = '1'
 & '..\delivery\smoke\musicparty-smoke.test.exe' '-test.run=^TestRuntimeSmoke$' '-test.v' '-test.timeout=120s'
 ```

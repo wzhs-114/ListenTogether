@@ -35,6 +35,8 @@ def read_release(path, destination):
         raise ValueError(f"Launcher hash mismatch in {path.name}")
     if not re.fullmatch(r"[0-9.]+-integrated-webui\.[0-9]+", manifest["backend"]):
         raise ValueError(f"Invalid release version in {path.name}")
+    if manifest.get("runtime_layout") not in (None, "split-v1"):
+        raise ValueError(f"Unknown runtime layout in {path.name}")
     return manifest
 
 
@@ -50,6 +52,42 @@ def check_runtime_files(target, old, backend):
             data = path.read_bytes()
             if data and (new.find(data) < 0 or base.find(data) < 0):
                 raise ValueError(f"Embedded runtime differs at {path.relative_to(backend.parent)}; use a full package")
+
+
+def read_split_runtime(path, manifest):
+    hashes = manifest["runtime_sha256"]
+    allowed = {"netease-api.exe", "ffmpeg.exe", "cloudflared.exe", "licenses/cloudflared/LICENSE", "jre/release"}
+    required = allowed | {"jre/bin/java.exe", "jre/bin/server/jvm.dll", "jre/lib/modules"}
+    if not required.issubset(hashes):
+        raise ValueError(f"Missing runtime component in {path.name}")
+    with zipfile.ZipFile(path) as archive:
+        names = [entry.filename for entry in archive.infolist() if entry.filename.startswith("bin/")]
+        if len(names) != len(hashes) + 1 or set(names) != {"bin/server.jar"} | {"bin/" + n for n in hashes}:
+            raise ValueError(f"Runtime archive and manifest do not match in {path.name}")
+        for name, expected in hashes.items():
+            if not re.fullmatch(r"[A-Za-z0-9_.+/-]+", name) or not (
+                name in allowed or re.match(r"^jre/(bin|conf|legal|lib)/", name)
+            ) or any(part in ("", ".", "..") for part in name.split("/")):
+                raise ValueError(f"Invalid runtime path in {path.name}: {name}")
+            with archive.open("bin/" + name) as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() != expected:
+                    raise ValueError(f"Runtime checksum mismatch in {path.name}: {name}")
+    return hashes
+
+
+def check_split_base(target_zip, runtime, base_zip, base_manifest, base_exe):
+    if base_manifest.get("runtime_layout") == "split-v1":
+        if read_split_runtime(base_zip, base_manifest) != runtime:
+            raise ValueError(f"Runtime differs in {base_zip.name}; use a full package")
+        return
+    # The legacy full package needs to have the same components embedded;
+    # the updater also checks the files actually released on the user's disk.
+    with zipfile.ZipFile(target_zip) as archive, base_exe.open("rb") as old_exe, \
+            mmap.mmap(old_exe.fileno(), 0, access=mmap.ACCESS_READ) as old:
+        for name in runtime:
+            data = archive.read("bin/" + name)
+            if data and old.find(data) == -1:
+                raise ValueError(f"Embedded runtime differs at {name} in {base_zip.name}; use a full package")
 
 
 def release_number(version):
@@ -74,17 +112,29 @@ def build(options, scratch):
     version = release["backend"]
     if options.launcher_label:
         version += f"（{options.launcher_label}）"
-    backend = options.backend.read_bytes()
-    backend_hash = hashlib.sha256(backend).hexdigest()
-    if backend_hash != release["backend_sha256"]:
-        raise ValueError("Backend JAR does not match the target release manifest")
-    for name in ("netease-api.exe", "ffmpeg.exe", "cloudflared.exe", "jre/bin/java.exe"):
-        if not (options.backend.parent / name).is_file():
-            raise ValueError(f"Missing runtime component beside the target JAR: {name}")
-    with target.open("rb") as executable, mmap.mmap(executable.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
-        jar_offset = mapped.find(backend)
-        if jar_offset < 0 or mapped.find(backend, jar_offset + 1) >= 0:
-            raise ValueError("The exact target JAR must occur once in the launcher")
+    backend_hash = release["backend_sha256"]
+    runtime = None
+    if release.get("runtime_layout") == "split-v1":
+        runtime = read_split_runtime(options.target, release)
+        jar = payload / "server.jar"
+        with zipfile.ZipFile(options.target) as archive:
+            extract(archive, "bin/server.jar", jar)
+        if sha(jar) != backend_hash or (options.backend is not None and sha(options.backend) != backend_hash):
+            raise ValueError("Backend JAR does not match the target release manifest")
+        jar_offset, jar_size = 0, jar.stat().st_size
+    else:
+        legacy_jar = options.backend or ROOT / "launcher/bin/server.jar"
+        backend = legacy_jar.read_bytes()
+        jar_size = len(backend)
+        if hashlib.sha256(backend).hexdigest() != backend_hash:
+            raise ValueError("Backend JAR does not match the target release manifest")
+        for name in ("netease-api.exe", "ffmpeg.exe", "cloudflared.exe", "jre/bin/java.exe"):
+            if not (legacy_jar.parent / name).is_file():
+                raise ValueError(f"Missing runtime component beside the target JAR: {name}")
+        with target.open("rb") as executable, mmap.mmap(executable.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            jar_offset = mapped.find(backend)
+            if jar_offset < 0 or mapped.find(backend, jar_offset + 1) >= 0:
+                raise ValueError("The exact target JAR must occur once in the launcher")
 
     env = {**os.environ, "XDELTA": "", "GOOS": "windows", "GOARCH": "amd64"}
     bases = {}
@@ -101,7 +151,10 @@ def build(options, scratch):
             raise ValueError(f"Base must be older than the target: {path.name}")
         if base_version == target_version and (not options.launcher_label or manifest["backend_sha256"] != backend_hash):
             raise ValueError(f"Same-version updates require a launcher label and identical backend: {path.name}")
-        check_runtime_files(target, old, options.backend)
+        if runtime is not None:
+            check_split_base(options.target, runtime, path, manifest, old)
+        else:
+            check_runtime_files(target, old, legacy_jar)
         delta = payload / f"{base_hash}.vcdiff"
         subprocess.run([encoder, "-D", "-e", "-S", "none", "-s", old, target, delta],
                        env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
@@ -111,7 +164,8 @@ def build(options, scratch):
 
     (payload / "release.json").write_text(json.dumps({
         "Version": version, "ExeHash": release["launcher_sha256"],
-        "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": len(backend), "Bases": bases,
+        "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": jar_size, "Bases": bases,
+        "Runtime": runtime,
         "ExeSizes": sorted(exe_sizes),
     }), encoding="utf-8")
     sources = [scratch / name for name in ("main_windows.go", "discovery_windows.go")]
@@ -122,6 +176,11 @@ def build(options, scratch):
                    cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
     versions = "、".join(dict.fromkeys(bases.values()))
+    full_install = (
+        "备份原 MusicParty.exe 和 bin 目录，再用完整包替换这两项。"
+        if runtime is not None else
+        "备份原 MusicParty.exe 和 bin 目录，把旧 bin 移开，再解压新版；启动时会释放配套组件。"
+    )
     readme = f"""MusicParty 离线更新包 · {version}
 
 支持的旧版：{versions}（按原发行文件校验）。
@@ -130,7 +189,7 @@ def build(options, scratch):
 3. 确认找到的目录。找到多份或没找到时，按提示选旧版 MusicParty.exe。更新完成后重新打开原来的程序。
 
 如需回退，把备份目录的 MusicParty.exe 放回原处；如有 server.jar，把它放回 bin 目录。
-新装或旧版校验不符时，使用对应的完整包。若要在旧目录用完整包升级，先退出程序并备份原 MusicParty.exe 和 bin 目录，把旧 bin 移开，再解压新版，启动时会重新释放配套组件。
+新装、旧版校验不符、运行组件缺失或有变化时，使用完整包。若要在旧目录解压完整包，先退出程序，{full_install}不要复制试用目录里的个人设置和数据。
 本更新程序包含 Xdelta 3.2.2 解码器，许可证见 XDELTA-LICENSE.txt。
 来源：{XDELTA_SOURCE}
 """
@@ -155,7 +214,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", action="append", required=True, type=Path)
     parser.add_argument("--target", required=True, type=Path)
-    parser.add_argument("--backend", type=Path, default=ROOT / "launcher/bin/server.jar")
+    parser.add_argument("--backend", type=Path, help="Legacy embedded release JAR (defaults to launcher/bin/server.jar); optional cross-check for a split release")
     parser.add_argument("--xdelta-archive", required=True, type=Path)
     parser.add_argument("--go", default="go")
     parser.add_argument("--launcher-label", help="Display label for a launcher-only revision of the same backend")
