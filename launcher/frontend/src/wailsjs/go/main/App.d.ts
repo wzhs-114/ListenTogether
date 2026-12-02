@@ -23,6 +23,10 @@ export function GetServiceStatuses():Promise<Record<string, boolean>>;
 
 export function GetShareAddresses():Promise<Array<string>>;
 
+export function GetVaultStatus():Promise<main.VaultStatus>;
+
+export function ImportLegacyCredentials():Promise<main.VaultImportResult>;
+
 export function JoinRemoteRoom(arg1:string):Promise<void>;
 
 export function LoadConfig():Promise<config.AppConfig>;

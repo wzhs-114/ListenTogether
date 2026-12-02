@@ -58,7 +58,7 @@ func newLazyAPI(target func(context.Context) (string, error)) (*lazyAPI, error) 
 
 func (a *App) roomAPIBaseLocked(lazy bool) (string, error) {
 	if !lazy {
-		return "http://127.0.0.1:" + a.cfg.NeteaseAPIPort, nil
+		return "http://127.0.0.1:" + a.providerPortLocked(), nil
 	}
 	var route *lazyAPI
 	var err error
@@ -71,7 +71,7 @@ func (a *App) roomAPIBaseLocked(lazy bool) (string, error) {
 		if err := a.ensureAPI(); err != nil {
 			return "", err
 		}
-		return a.cfg.NeteaseAPIPort, nil
+		return a.providerPortLocked(), nil
 	})
 	if err != nil {
 		return "", fmt.Errorf("无法准备房间音源接口：%w", err)

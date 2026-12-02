@@ -1,6 +1,6 @@
 // Package personal owns the per-computer Netease account used for personal likes.
 //
-// The credential lives in its own file next to the executable and is never read
+// The credential lives in its own local profile file and is never read
 // by, or written to, the room/player configuration. The package performs no
 // logging of cookies and never returns a cookie to the caller's UI.
 package personal
@@ -11,13 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"launcher/pkg/login"
+	"launcher/pkg/profile"
 )
 
 const (
@@ -164,17 +164,10 @@ func New(opt Options) (*Store, error) {
 	data, err := os.ReadFile(opt.Path)
 	switch {
 	case err == nil:
-		if len(data) > maxStateBytes {
-			return nil, fmt.Errorf("个人账号配置文件异常")
+		s.state, err = decodeRecord(data)
+		if err != nil {
+			return nil, err
 		}
-		var st state
-		if json.Unmarshal(data, &st) != nil {
-			return nil, fmt.Errorf("个人账号配置文件损坏，请删除后重新扫码")
-		}
-		if st.Version > stateVersion {
-			return nil, fmt.Errorf("个人账号配置来自更新版本，无法读取")
-		}
-		s.state = st
 	case os.IsNotExist(err):
 		s.state = state{Version: stateVersion, Initialized: true, Inherited: true, Cookie: s.inheritedCookie()}
 		if err := s.save(s.state); err != nil {
@@ -184,14 +177,54 @@ func New(opt Options) (*Store, error) {
 	default:
 		return nil, fmt.Errorf("无法读取个人账号配置")
 	}
-	if !s.state.Initialized {
-		s.state.Initialized = true
-		// A pre-existing cookie is treated as an explicitly personal account;
-		// only a blank file follows the player account.
-		s.state.Inherited = s.state.Cookie == ""
-	}
 	s.syncInherited()
 	return s, nil
+}
+
+func decodeRecord(data []byte) (state, error) {
+	var st *state
+	if len(data) > maxStateBytes || json.Unmarshal(data, &st) != nil || st == nil {
+		return state{}, fmt.Errorf("个人账号配置文件损坏，请检查文件后重新扫码")
+	}
+	if st.Version > stateVersion {
+		return state{}, fmt.Errorf("个人账号配置来自更新版本，无法读取")
+	}
+	if st.LoggedOut && st.Cookie != "" {
+		return state{}, fmt.Errorf("个人账号退出记录与凭证不一致")
+	}
+	if !st.Initialized {
+		st.Initialized = true
+		// A pre-existing cookie is treated as an explicitly personal account;
+		// only a blank file follows the player account.
+		st.Inherited = st.Cookie == "" && !st.LoggedOut
+	}
+	return *st, nil
+}
+
+// HasCredential inspects a saved record without creating a store, inheriting
+// a host login, contacting the API, or exposing the credential.
+func HasCredential(data []byte) (bool, error) {
+	st, err := decodeRecord(data)
+	return strings.TrimSpace(st.Cookie) != "" && !st.LoggedOut, err
+}
+
+// ImportRecord keeps the active gateway on the same store. Late QR results
+// and cached likes from the previous account cannot overwrite the import.
+func (s *Store) ImportRecord(data []byte, commit func() error) error {
+	st, err := decodeRecord(data)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := commit(); err != nil {
+		return err
+	}
+	s.qrKey = ""
+	s.qrGen++
+	s.resetIdentity()
+	s.state = st
+	return nil
 }
 
 // Path reports where the personal credential is stored (no contents).
@@ -260,14 +293,7 @@ func (s *Store) save(st state) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(s.opt.Path), 0700); err != nil {
-		return err
-	}
-	tmp := s.opt.Path + ".tmp"
-	if err = os.WriteFile(tmp, data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.opt.Path)
+	return profile.Replace(s.opt.Path, data)
 }
 
 func (s *Store) snapshot() (cookie string, uid int64, nick string, checkedAt time.Time) {

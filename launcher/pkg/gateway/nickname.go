@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"launcher/pkg/profile"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"unicode"
@@ -98,22 +98,41 @@ func OpenNicknameStore(path string) (*NicknameStore, error) {
 	if err != nil {
 		return store, fmt.Errorf("无法读取本机昵称记忆")
 	}
-	var file nicknameFile
-	if json.Unmarshal(data, &file) != nil {
-		return store, fmt.Errorf("本机昵称记忆损坏")
+	store.name, err = DecodeNickname(data)
+	return store, err
+}
+
+func DecodeNickname(data []byte) (string, error) {
+	var file *nicknameFile
+	if json.Unmarshal(data, &file) != nil || file == nil {
+		return "", fmt.Errorf("本机昵称记忆损坏")
 	}
 	if file.Version > nicknameFileVersion {
-		return store, fmt.Errorf("本机昵称记忆来自更新版本")
+		return "", fmt.Errorf("本机昵称记忆来自更新版本")
 	}
 	if file.Nickname == "" {
-		return store, nil
+		return "", nil
 	}
 	name, err := NormalizeNickname(file.Nickname)
 	if err != nil || name != file.Nickname {
-		return store, fmt.Errorf("本机昵称记忆无效")
+		return "", fmt.Errorf("本机昵称记忆无效")
 	}
-	store.name = name
-	return store, nil
+	return name, nil
+}
+
+// ImportRecord serializes a profile import with renames by the open player.
+func (s *NicknameStore) ImportRecord(data []byte, commit func() error) error {
+	name, err := DecodeNickname(data)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := commit(); err != nil {
+		return err
+	}
+	s.name = name
+	return nil
 }
 
 // Get returns the current preferred nickname (empty when none is stored).
@@ -177,15 +196,7 @@ func writeNicknameFile(path, name string) error {
 	if err != nil {
 		return fmt.Errorf("无法保存本机昵称记忆")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("无法创建本机昵称记忆目录")
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return fmt.Errorf("无法保存本机昵称记忆")
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	if err := profile.Replace(path, data); err != nil {
 		return fmt.Errorf("无法保存本机昵称记忆")
 	}
 	return nil

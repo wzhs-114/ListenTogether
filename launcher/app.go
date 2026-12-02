@@ -8,6 +8,7 @@ import (
 	"launcher/pkg/login"
 	"launcher/pkg/personal"
 	"launcher/pkg/process"
+	"launcher/pkg/profile"
 	"launcher/pkg/tunnel"
 	"net"
 	"net/http"
@@ -22,25 +23,29 @@ import (
 )
 
 type App struct {
-	ctx            context.Context
-	mu             sync.Mutex
-	cfg            *config.AppConfig
-	configErr      error
-	manager        *process.ServiceManager
-	remote         *tunnel.Controller
-	lifecycleMu    sync.Mutex
-	lifecyclePath  string
-	assetsReady    chan struct{}
-	assetErr       error
-	lazyProvider   *lazyAPI
-	apiReady       bool
-	javaReady      bool
-	qrKey          string
-	configPath     string
-	newLoginClient func(string) *login.Client
-	playerURL      string
-	secretsMu      sync.RWMutex
-	secrets        []string
+	ctx                 context.Context
+	mu                  sync.Mutex
+	cfg                 *config.AppConfig
+	configErr           error
+	manager             *process.ServiceManager
+	remote              *tunnel.Controller
+	lifecycleMu         sync.Mutex
+	lifecyclePath       string
+	assetsReady         chan struct{}
+	assetErr            error
+	lazyProvider        *lazyAPI
+	apiReady            bool
+	apiPort             string // port actually owned by the running provider, not a pending imported setting
+	javaReady           bool
+	qrKey               string
+	configPath          string
+	sharedProfile       bool
+	autoImportedFrom    string
+	pickLegacyDirectory func() (string, error)
+	newLoginClient      func(string) *login.Client
+	playerURL           string
+	secretsMu           sync.RWMutex
+	secrets             []string
 
 	// Local companion page. The loopback gateway serves the trusted JAR UI and
 	// proxies one explicitly chosen room; the personal account stays local.
@@ -73,18 +78,19 @@ type App struct {
 }
 
 func NewApp() *App {
-	cfg, err := config.Read(config.GetConfigPath())
-	if cfg == nil {
-		cfg = config.Defaults()
-	}
-	a := &App{cfg: cfg, configErr: err, assetsReady: make(chan struct{}), configPath: config.GetConfigPath(), newLoginClient: login.New}
-	a.setSecrets()
-	a.setPlaybackCookie(cfg.NeteaseCookie)
-	a.personalPath = filepath.Join(config.GetBaseDir(), "personal_account.json")
-	a.portsPath = filepath.Join(config.GetBaseDir(), "localweb_ports.json")
-	// One host-wide preferred nickname, independent from every room's own
-	// localStorage. Missing/invalid files are non-fatal and handled lazily.
-	a.nicknamePath = filepath.Join(config.GetBaseDir(), "player_nickname.json")
+	a := newLauncherShell()
+	a.loadVaultConfig()
+	return a
+}
+
+func newLauncherShell() *App {
+	path := config.GetConfigPath()
+	dir := filepath.Dir(path)
+	a := &App{assetsReady: make(chan struct{}), configPath: path, sharedProfile: profile.SharedDir() != "", newLoginClient: login.New}
+	a.personalPath = filepath.Join(dir, profile.Personal)
+	a.portsPath = filepath.Join(dir, profile.Ports)
+	a.nicknamePath = filepath.Join(dir, profile.Nickname)
+	a.pickLegacyDirectory = a.openLegacyDirectory
 	a.newGateway = gateway.Start
 	a.loadAssets = gateway.LoadJar
 	a.remote = tunnel.New(func(message string) {
@@ -100,6 +106,19 @@ func NewApp() *App {
 		return newPlayerWindow(exe, a.logToTerminal), nil
 	}
 	return a
+}
+
+func (a *App) loadVaultConfig() {
+	migrationErr := a.migrateOnFirstUse(config.GetBaseDir())
+	a.cfg, a.configErr = config.Read(a.configPath)
+	if a.cfg == nil {
+		a.cfg = config.Defaults()
+	}
+	if migrationErr != nil {
+		a.configErr = migrationErr
+	}
+	a.setSecrets()
+	a.setPlaybackCookie(a.cfg.NeteaseCookie)
 }
 func (a *App) LoadConfig() (*config.AppConfig, error) {
 	a.mu.Lock()
@@ -157,14 +176,14 @@ func (a *App) startup(ctx context.Context) {
 	a.lifecyclePath = filepath.Join(config.GetBaseDir(), "service-lifecycle.log")
 	go func() {
 		a.prepareAssets()
-		if a.configErr != nil {
+		a.mu.Lock()
+		configErr, autoStart := a.configErr, a.cfg.AutoStart
+		a.mu.Unlock()
+		if configErr != nil {
 			a.recordLifecycle("启动器配置无法读取")
-			a.logToTerminal("[ERROR] " + a.configErr.Error())
+			a.logToTerminal("[ERROR] " + configErr.Error())
 			return
 		}
-		a.mu.Lock()
-		autoStart := a.cfg.AutoStart
-		a.mu.Unlock()
 		if autoStart {
 			if err := a.StartServices(); err != nil {
 				a.logToTerminal("[ERROR] " + err.Error())
@@ -290,7 +309,15 @@ func (a *App) ensureAPI() error {
 		return err
 	}
 	a.apiReady = true
+	a.apiPort = a.cfg.NeteaseAPIPort
 	return nil
+}
+
+func (a *App) providerPortLocked() string {
+	if a.apiReady && a.apiPort != "" {
+		return a.apiPort
+	}
+	return a.cfg.NeteaseAPIPort
 }
 func (a *App) GetServiceStatuses() map[string]bool {
 	a.mu.Lock()
@@ -517,7 +544,7 @@ func (a *App) BeginNeteaseLogin() (login.QR, error) {
 		a.mu.Unlock()
 		return login.QR{}, fmt.Errorf("配置不可用")
 	}
-	port, generation := a.cfg.NeteaseAPIPort, a.qrGen
+	port, generation := a.providerPortLocked(), a.qrGen
 	api := a.newLoginClient(port)
 	// The upstream call runs without the App lock so the user can cancel or
 	// refresh while a QR is being prepared. A late result is discarded below.
@@ -571,7 +598,7 @@ func (a *App) PollNeteaseLogin() (login.Check, error) {
 	}
 	port, previous := "", ""
 	if a.cfg != nil {
-		port, previous = a.cfg.NeteaseAPIPort, a.cfg.NeteaseCookie
+		port, previous = a.providerPortLocked(), a.cfg.NeteaseCookie
 	}
 	api := a.newLoginClient(port)
 	a.mu.Unlock()
@@ -661,7 +688,7 @@ func (a *App) CheckNeteaseAccount() (login.Account, error) {
 	if err := a.ensureAPI(); err != nil {
 		return login.Account{}, err
 	}
-	return a.newLoginClient(a.cfg.NeteaseAPIPort).Account(context.Background(), a.cfg.NeteaseCookie)
+	return a.newLoginClient(a.providerPortLocked()).Account(context.Background(), a.cfg.NeteaseCookie)
 }
 func (a *App) GetShareAddresses() []string {
 	a.mu.Lock()

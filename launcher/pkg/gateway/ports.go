@@ -3,8 +3,8 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"launcher/pkg/profile"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 )
@@ -47,22 +47,58 @@ func OpenPortBook(path string) (*PortBook, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法读取本机页面端口记录")
 	}
-	var file portBookFile
-	if json.Unmarshal(data, &file) != nil {
+	book.ports, err = decodePorts(data, false)
+	if err != nil {
+		return nil, err
+	}
+	return book, nil
+}
+
+func DecodeImportedPorts(data []byte) (map[string]int, error) { return decodePorts(data, true) }
+
+func decodePorts(data []byte, strict bool) (map[string]int, error) {
+	var file *portBookFile
+	if json.Unmarshal(data, &file) != nil || file == nil {
 		return nil, fmt.Errorf("本机页面端口记录损坏")
 	}
 	if file.Version > portBookVersion {
 		return nil, fmt.Errorf("本机页面端口记录来自更新版本")
 	}
 	ports := make(map[string]int, len(file.Ports))
+	owners := make(map[int]bool)
 	for key, port := range file.Ports {
+		if strict && (owners[port] || key == "" || len(key) > 2048 || port < 1 || port > 65535) {
+			return nil, fmt.Errorf("旧版端口记录含无效或重复的本机端口")
+		}
 		if key == "" || len(key) > 2048 || port < 1 || port > 65535 {
 			continue
 		}
 		ports[key] = port
+		owners[port] = true
 	}
-	book.ports = ports
-	return book, nil
+	return ports, nil
+}
+
+// MergePorts preserves every existing room and retired browser origin.
+// Importing an older book must never hand one room another room's localStorage.
+func MergePorts(current, legacy map[string]int) ([]byte, error) {
+	reserved := make(map[int]bool)
+	for _, port := range current {
+		reserved[port] = true
+	}
+	for key, port := range legacy {
+		if reserved[port] {
+			continue
+		}
+		if _, exists := current[key]; exists {
+			// Keep this room's current origin, but its earlier origin still
+			// contains its browser state and must not go to another room.
+			key = "retired:" + strconv.Itoa(port)
+		}
+		current[key] = port
+		reserved[port] = true
+	}
+	return json.MarshalIndent(portBookFile{Version: portBookVersion, Ports: current}, "", "  ")
 }
 
 // Port returns the saved port for a normalized room target.
@@ -130,14 +166,7 @@ func writePortBook(path string, ports map[string]int) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("无法创建本机页面端口记录目录")
-	}
-	tmp := path + ".tmp"
-	if err = os.WriteFile(tmp, data, 0600); err != nil {
-		return fmt.Errorf("无法保存本机页面端口记录")
-	}
-	if err = os.Rename(tmp, path); err != nil {
+	if err = profile.Replace(path, data); err != nil {
 		return fmt.Errorf("无法保存本机页面端口记录")
 	}
 	return nil

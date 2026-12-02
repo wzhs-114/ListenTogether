@@ -38,6 +38,14 @@ export function GetShareAddresses() {
   return window['go']['main']['App']['GetShareAddresses']();
 }
 
+export function GetVaultStatus() {
+  return window['go']['main']['App']['GetVaultStatus']();
+}
+
+export function ImportLegacyCredentials() {
+  return window['go']['main']['App']['ImportLegacyCredentials']();
+}
+
 export function JoinRemoteRoom(arg1) {
   return window['go']['main']['App']['JoinRemoteRoom'](arg1);
 }

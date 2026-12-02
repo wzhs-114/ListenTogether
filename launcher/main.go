@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"os"
@@ -13,10 +14,13 @@ import (
 	wails_runtime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"launcher/pkg/config"
+	"launcher/pkg/profile"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+const biliLoginQA = profile.BiliLoginQA
 
 func main() {
 	// The dedicated login child runs before Wails, with no launcher bindings
@@ -55,8 +59,13 @@ func dispatch(args []string, getenv func(string) string) error {
 }
 
 func runLauncherWindow() error {
-	// Create an instance of the app structure
-	app := NewApp()
+	// Wails builds bindings by running main, and takes the Windows single-
+	// instance lock only inside Run. Neither the generator nor a second
+	// launcher should even search for credentials. Hold early UI calls until
+	// the primary window's OnStartup has finished loading the profile.
+	app := newLauncherShell()
+	app.mu.Lock()
+	started := make(chan struct{})
 
 	// Create application with options
 	opts := &options.App{
@@ -69,14 +78,21 @@ func runLauncherWindow() error {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 248, G: 250, B: 252, A: 1},
-		OnStartup:        app.startup,
-		OnBeforeClose:    app.beforeClose,
+		OnStartup: func(ctx context.Context) {
+			defer app.mu.Unlock()
+			app.loadVaultConfig()
+			app.startup(ctx)
+			close(started)
+		},
+		OnBeforeClose: app.beforeClose,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: "cc0d6049-79e3-46c4-9db9-d36691411c02",
 			OnSecondInstanceLaunch: func(_ options.SecondInstanceData) {
-				if app.ctx != nil {
+				select {
+				case <-started:
 					wails_runtime.WindowUnminimise(app.ctx)
 					wails_runtime.WindowShow(app.ctx)
+				default:
 				}
 			},
 		},

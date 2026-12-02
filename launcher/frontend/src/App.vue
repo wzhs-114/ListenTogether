@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed, nextTick } from 'vue';
-import { LoadConfig, SaveConfig, StartServices, StopServices, RestartServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin } from './wailsjs/go/main/App';
+import { LoadConfig, SaveConfig, StartServices, StopServices, RestartServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin, GetVaultStatus, ImportLegacyCredentials } from './wailsjs/go/main/App';
 import ThemeSwitch from './components/ThemeSwitch.vue';
 import LauncherDialog from './components/LauncherDialog.vue';
 import StatusNotes from './components/StatusNotes.vue';
@@ -24,6 +24,41 @@ const showBiliCookie=ref(false), biliDraft=ref(''), clearBiliCookie=ref(false);
 const biliCard=ref(null);
 const joinUrl=ref(''), joinInput=ref(null), joinError=ref('');
 const passwordSaved=ref(false), startingLocal=ref(false);
+const vaultStatus=ref(null);
+const canImportLegacy=()=>typeof window.go?.main?.App?.ImportLegacyCredentials==='function';
+const guestProfile=computed(()=>[
+ vaultStatus.value?.preferredNickname && '常用称呼：'+vaultStatus.value.preferredNickname,
+ vaultStatus.value?.hasPersonalAccount && '已保存个人红心账号',
+].filter(Boolean).join(' · '));
+async function refreshVault(announce=false){
+ if(typeof window.go?.main?.App?.GetVaultStatus!=='function')return;
+ vaultStatus.value=await GetVaultStatus();
+ if(announce && vaultStatus.value.autoImportedFrom){
+  const source=vaultStatus.value.autoImportedFrom;
+  notice.value=(config.neteaseCookie || bili.configured || vaultStatus.value.hasPersonalAccount)
+   ? `已自动继承旧版「${source}」的账号口令与配置，今后更新版本将自动沿用本机口令仓，无需重新扫码。`
+   : `已自动继承旧版「${source}」的本机设置，今后更新版本将自动沿用。`;
+ }
+}
+const onLauncherFocus=()=>{refreshVault().catch(report);};
+async function importLegacy(){
+ if(busy.value || qrVisible.value || !canImportLegacy())return;
+ busy.value='选择旧版文件夹';
+ try{
+  const result=await ImportLegacyCredentials();
+  if(result.cancelled)return;
+  error.value='';notice.value=result.summary;
+  if(result.configImported){
+   Object.assign(config,await LoadConfig());fatal.value=false;
+   passwordSaved.value=!!config.adminPassword;account.value=null;
+   biliDraft.value='';clearBiliCookie.value=false;showCookie.value=false;
+   if(!result.restartRequired)rememberEndpoint();
+   await refreshAddresses();
+  }
+  restartRequired.value ||= result.restartRequired;
+  await refreshVault();await refreshStatus();
+ }catch(e){report(e);}finally{busy.value='';}
+}
 // Unsaved edits in settings must not relabel a listening endpoint.
 const endpoint=reactive({ip:config.serverIp,port:config.serverPort});
 function rememberEndpoint(){endpoint.ip=config.serverIp;endpoint.port=config.serverPort;}
@@ -77,9 +112,11 @@ onMounted(async()=>{
   setTimeout(()=>{if(logContainer.value)logContainer.value.scrollTop=logContainer.value.scrollHeight;},20);
  });
  try{Object.assign(config,await LoadConfig());passwordSaved.value=!!config.adminPassword;rememberEndpoint();await refreshAddresses();await refreshStatus();}catch(e){fatal.value=true;report(e);}
+ try{await refreshVault(true);}catch(e){report(e);}
+ window.addEventListener('focus',onLauncherFocus);
  statusTimer=setInterval(()=>{if(!busy.value)refreshStatus();},2000);
 });
-onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();});
+onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
 async function save(){
  const draft=biliDraft.value.trim(), replace=clearBiliCookie.value||!!draft;
  await SaveConfig({...JSON.parse(JSON.stringify(config)),biliCookie:clearBiliCookie.value?'':draft},replace);
@@ -194,6 +231,7 @@ async function logoutAccount(){
   account.value=null;
   restartRequired.value=wasRunning&&(hadCredential||hadValue);
   notice.value=message;
+  await refreshVault();
  });
 }
 </script>
@@ -243,8 +281,9 @@ async function logoutAccount(){
               </form>
               <div class="privacy">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s8-3 8-10V6l-8-3-8 3v5c0 7 8 10 8 10Z"/><path d="m8.5 11.7 2.3 2.3 4.7-4.7"/></svg>
-                <div><h3>独立播放窗口 · 个人红心</h3>
-                  <p>进入后会在独立播放窗口打开朋友房间，自动带入本机常用称呼。个人红心使用本机登录的网易云账号收藏，登录凭证绝不发给房主。</p></div>
+                <div><h3>{{ guestProfile ? '本机口令仓已就绪' : '独立播放窗口 · 个人红心' }}</h3>
+                  <p v-if="guestProfile">{{ guestProfile }}。登录凭证不会发给房主。</p>
+                  <p v-else>进入后会在独立播放窗口打开朋友房间，自动带入本机常用称呼。个人红心使用本机登录的网易云账号收藏，登录凭证绝不发给房主。</p></div>
               </div>
               <button form="invite" type="submit" :disabled="!joinUrl || locked" class="cta guest-cta" :class="hosting ? 'secondary' : 'primary'">立即进入朋友房间 →</button>
             </div>
@@ -321,7 +360,14 @@ async function logoutAccount(){
             <span :class="log.text.includes('ERROR') ? 'text-danger-ink' : log.text.includes('SYSTEM') ? 'text-accent-ink' : log.text.includes('DEBUG') ? 'text-sync-ink' : 'text-content'">{{ log.text }}</span></p>
         </div>
       </template>
-      <fieldset v-else :disabled="locked">
+      <section v-if="activeTab==='api' && vaultStatus" class="vault-card" aria-labelledby="vault-title">
+        <div class="group-head"><h3 id="vault-title">{{ vaultStatus.shared ? '本机跨版本口令仓' : '本机口令仓 · 隔离模式' }}</h3>
+          <button v-if="canImportLegacy()" class="small shrink-0" :disabled="!!busy || qrVisible" @click="importLegacy">{{ busy==='选择旧版文件夹' ? '正在选择文件夹…' : '从旧版文件夹导入…' }}</button></div>
+        <p class="help">{{ vaultStatus.shared ? '房主口令和个人红心账号保存在本机用户目录，换新版或删除旧包都能沿用。' : '此实例只使用自己的配置目录，不会自动搜索旧版账号。' }}</p>
+        <code class="block break-all select-all text-xs text-muted">{{ vaultStatus.vaultDir }}</code>
+        <p class="help">手动导入只替换对应项目，不改旧文件。</p>
+      </section>
+      <fieldset v-if="activeTab!=='logs'" :disabled="locked">
         <AdvancedSettings v-if="activeTab==='advanced'" :config="config" />
         <template v-else>
           <section class="settings-group"><div class="group-head"><h3>网易云 · 房主播放账号</h3>

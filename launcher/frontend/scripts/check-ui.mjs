@@ -28,8 +28,22 @@ await postcss([tailwindcss('./tailwind.config.js'), autoprefixer()])
   .process(read('src/assets/css/style.css'), { from: 'src/assets/css/style.css' });
 
 const app = read('src/App.vue');
+for (const cls of ['topbar','workspace','statusbar']) {
+  const shell = app.match(new RegExp('<(?:header|main|footer) class="' + cls + '"[^>]+>'))?.[0];
+  assert.ok(shell?.includes(`:inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined"`) &&
+    shell.includes(`:aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined"`), 'Modal background: ' + cls);
+}
 const bindings = [...read('src/wailsjs/go/main/App.js').matchAll(/export function (\w+)\(/g)].map(m => m[1]);
 for (const name of bindings) assert.match(app, new RegExp('\\b' + name + '\\('), name);
+const declarations = read('src/wailsjs/go/main/App.d.ts'), models = read('src/wailsjs/go/models.ts');
+const vault = read('../vault.go');
+for (const [name, type] of [['GetVaultStatus', 'VaultStatus'], ['ImportLegacyCredentials', 'VaultImportResult']]) {
+  assert.ok(bindings.includes(name) && declarations.includes(`function ${name}():Promise<main.${type}>`));
+  assert.ok(app.includes(`typeof window.go?.main?.App?.${name}`), 'Optional binding: ' + name);
+  const fields = [...vault.match(new RegExp('type ' + type + ' struct\\s*\\{([^}]+)\\}'))[1].matchAll(/json:"(\w+)"/g)].map(m => m[1]);
+  const model = models.split('class ' + type + ' {')[1].split('static createFrom')[0];
+  assert.deepEqual([...model.matchAll(/(\w+): (?:string|boolean);/g)].map(m => m[1]).sort(), fields.sort(), type);
+}
 
 const configStruct = read('../pkg/config/config.go').match(/type AppConfig struct\s*\{([^}]+)\}/)[1];
 const keys = [...configStruct.matchAll(/json:"(\w+)"/g)].map(m => m[1]);

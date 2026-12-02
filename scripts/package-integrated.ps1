@@ -32,10 +32,10 @@ $quickStart = @'
 17. 开房、邀请、加入房间或扫码出错时，打开 MusicParty.exe 同目录的 service-lifecycle.log，按时间找故障附近几行；无需发送邀请链接或配置文件。
 
 bin 已包含运行组件，不必另装 Java、FFmpeg 或 Cloudflare。临时隧道有网络波动，失败时可以重新开启。
-测试新包时，请先退出旧版启动器，避免单实例机制唤回旧版。解压到新目录不会覆盖原有账号、设置和记录。
+换新包时请先退出旧启动器。新版会沿用这位 Windows 用户的本机口令仓；首次没有找到旧包时，打开「接口与音质 → 从旧版文件夹导入…」，选中旧解压目录即可。
 高级设置中的公网地址用于已有固定域名的情况，使用“开启远程房间”无需手填。
 本分发包没有预装任何账号、密码或聊天记录。
-后续生成的 launcher_config.json、.bak、personal_account.json、localweb_ports.json、data 和 cached_media 属于你的本机数据，不要整体转发。
+%LOCALAPPDATA%\MusicParty\profile 里的账号配置及备份含明文凭证，请勿打包外发。房间记录 data 和媒体缓存 cached_media 仍在 EXE 旁，不随口令仓迁移。
 远程房间默认关闭，不安装系统服务，不修改防火墙或系统代理。
 '@
 $release = Get-Content -LiteralPath (Join-Path $projectRoot 'cloudflared-release.json') -Raw | ConvertFrom-Json

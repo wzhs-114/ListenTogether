@@ -156,7 +156,7 @@ func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
 			_ = instance.Stop()
 			closeStore()
 			a.recordLifecycle("播放页面：端口记录写入失败")
-			return fmt.Errorf("无法保存本机播放窗口的端口，请检查 MusicParty 目录是否可写")
+			return fmt.Errorf("无法保存本机播放窗口的端口，请检查本机口令仓目录是否可写")
 		}
 		if hasSaved && instance.Port() != saved {
 			a.logToTerminal(fmt.Sprintf("[SYSTEM] 本机播放窗口端口 %d 无法使用，已切换到 %d", saved, instance.Port()))
@@ -259,7 +259,7 @@ func (a *App) personalAPI() (personal.API, error) {
 	if err := a.ensureAPI(); err != nil {
 		return nil, err
 	}
-	return a.newLoginClient(a.cfg.NeteaseAPIPort), nil
+	return a.newLoginClient(a.providerPortLocked()), nil
 }
 
 // stopGatewayLocked closes the companion page and its WebSocket/HTTP conns.

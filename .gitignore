@@ -58,11 +58,7 @@ build/
 /launcher/frontend/node_modules/
 /launcher/frontend/dist/
 /launcher/frontend/src/wailsjs/runtime/
-/launcher/frontend/src/wailsjs/go/models.ts
-/launcher_config.json
-/launcher_config.json.bak
-/launcher_config.json.tmp
-/launcher/launcher_config.json*
+**/launcher_config.json*
 /bin/
 
 /launcher/frontend/package.json.md5
@@ -71,3 +67,5 @@ build/
 **/personal_account.json*
 **/localweb_ports.json*
 **/player_nickname.json*
+**/vault_state.json*
+**/.musicparty-import-*/

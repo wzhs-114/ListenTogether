@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"launcher/pkg/profile"
 	"net"
 	"net/url"
 	"os"
@@ -68,7 +69,11 @@ func GetBaseDir() string {
 }
 
 func GetConfigPath() string {
-	return filepath.Join(GetBaseDir(), "launcher_config.json")
+	dir := profile.SharedDir()
+	if dir == "" {
+		dir = GetBaseDir()
+	}
+	return filepath.Join(dir, profile.Config)
 }
 
 func Defaults() *AppConfig {
@@ -101,14 +106,20 @@ func Defaults() *AppConfig {
 }
 
 func Read(path string) (*AppConfig, error) {
-	cfg := Defaults()
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return cfg, nil
+		return Defaults(), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("无法读取配置文件")
 	}
+	return Decode(data)
+}
+
+// Decode is also used by migration so the bytes that passed Read's schema
+// check (including defaults for older versions) are exactly the bytes copied.
+func Decode(data []byte) (*AppConfig, error) {
+	cfg := Defaults()
 	if json.Unmarshal(data, cfg) != nil {
 		return nil, fmt.Errorf("配置文件损坏，请从 launcher_config.json.bak 恢复")
 	}
@@ -196,10 +207,7 @@ func (c *AppConfig) SaveWithoutNetease(path string) error {
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
-		return fmt.Errorf("无法写入临时配置")
-	}
-	if err = os.Rename(path+".tmp", path); err != nil {
+	if err = profile.Replace(path, data); err != nil {
 		return fmt.Errorf("无法替换配置文件")
 	}
 	return nil
@@ -228,13 +236,7 @@ func (c *AppConfig) SaveTo(path string) error {
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
-		return fmt.Errorf("无法写入临时配置")
-	}
-	if err = os.Rename(path+".tmp", path); err != nil {
-		// A failed save must not leave a new playback credential behind in a
-		// staging file. The previous config and its backup remain recoverable.
-		_ = os.Remove(path + ".tmp")
+	if err = profile.Replace(path, data); err != nil {
 		return fmt.Errorf("无法替换配置文件")
 	}
 	return nil
