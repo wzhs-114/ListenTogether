@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"launcher/pkg/personal"
 	"launcher/pkg/process"
 	"launcher/pkg/profile"
+	"launcher/pkg/secretbox"
 )
 
 func vaultFixture(t *testing.T) (dir, roots string) {
@@ -97,8 +99,22 @@ func TestVaultAutoImportChoosesLatestRealIdentity(t *testing.T) {
 		t.Fatalf("wrong import status: %+v", s)
 	}
 	for _, name := range recordNames {
-		if !bytes.Equal(readVaultFile(t, vault, name), readVaultFile(t, chosen, name)) {
-			t.Errorf("changed or missing record: %s", name)
+		stored, source := readVaultFile(t, vault, name), readVaultFile(t, chosen, name)
+		switch name {
+		case profile.Config:
+			requireVaultSecrets(t, stored, map[string]string{"neteaseCookie": "host-fixture", "biliCookie": "bili-fixture", "adminPassword": "admin-fixture"})
+			if string(source) != syntheticHost {
+				t.Fatal("changed the source config")
+			}
+		case profile.Personal:
+			requireVaultSecrets(t, stored, map[string]string{"cookie": "personal-fixture"})
+			if string(source) != syntheticPersonal {
+				t.Fatal("changed the source personal account")
+			}
+		default:
+			if !bytes.Equal(stored, source) {
+				t.Errorf("changed or missing record: %s", name)
+			}
 		}
 		if runtime.GOOS != "windows" {
 			st, _ := os.Stat(filepath.Join(vault, name))
@@ -132,6 +148,133 @@ func TestVaultAutoImportChoosesLatestRealIdentity(t *testing.T) {
 	}
 }
 
+func requireVaultSecrets(t *testing.T, data []byte, expected map[string]string) {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range expected {
+		var stored string
+		if err := json.Unmarshal(fields[field], &stored); err != nil {
+			t.Fatal("missing credential field:", field)
+		}
+		if want == "" && stored != "" || want != "" && (!strings.HasPrefix(stored, secretbox.Prefix) || bytes.Contains(data, []byte(want))) {
+			t.Fatal("incorrect disk representation:", field)
+		}
+		if plain, err := secretbox.Unseal(stored); err != nil || plain != want {
+			t.Fatal("wrong saved credential:", field)
+		}
+	}
+}
+
+func TestOpeningPreexistingVaultSealsBothAccountsBeforePlayerOpens(t *testing.T) {
+	dir, roots := vaultFixture(t)
+	hostFixture(t, roots, `{"adminPassword":"must-not-import"}`, time.Now())
+	host := vaultFile(t, dir, profile.Config, syntheticHost)
+	vaultFile(t, dir, profile.Config+".bak", `{"serverPort":"8124","adminPassword":"older-admin","neteaseCookie":"older-host","biliCookie":"older-bili"}`)
+	vaultFile(t, dir, profile.Personal, syntheticPersonal)
+	a := NewApp()
+	if a.configErr != nil || a.personalAccount != nil {
+		t.Fatal("opening vault should not require a player")
+	}
+	ui, err := a.LoadConfig()
+	if err != nil || ui.NeteaseCookie != "host-fixture" || ui.AdminPassword != "admin-fixture" || ui.BiliCookie != "" || !a.GetBilibiliLoginState().Configured {
+		t.Fatal("desktop credential contract changed")
+	}
+	s := a.GetVaultStatus()
+	if s.AutoImportedFrom != "" || !s.HasPersonalAccount || s.CredentialWarning != "" {
+		t.Fatal("incorrect status after in-place migration")
+	}
+	// Inspect raw disk bytes first: another config.Read would itself migrate.
+	safe := readVaultFile(t, dir, profile.Config)
+	requireVaultSecrets(t, safe, map[string]string{"neteaseCookie": "host-fixture", "biliCookie": "bili-fixture", "adminPassword": "admin-fixture"})
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Config+".bak"), map[string]string{"neteaseCookie": "older-host", "biliCookie": "older-bili", "adminPassword": "older-admin"})
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Personal), map[string]string{"cookie": "personal-fixture"})
+	if again := NewApp(); again.configErr != nil || !bytes.Equal(safe, readVaultFile(t, dir, profile.Config)) {
+		t.Fatal("second startup rewrote valid envelopes")
+	}
+	// Re-importing an already sealed snapshot on this PC is not a second seal.
+	old := filepath.Join(roots, "sealed")
+	vaultFile(t, old, profile.Config, string(safe))
+	a.pickLegacyDirectory = func() (string, error) { return old, nil }
+	if _, err := a.ImportLegacyCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(host)
+	if err != nil || !bytes.Equal(data, safe) || a.getPlaybackCookie() != "host-fixture" {
+		t.Fatal("same-user import changed the envelope or runtime value")
+	}
+}
+
+func TestForeignVaultPreservesFileAndRecoversOneCredentialAtATime(t *testing.T) {
+	dir, roots := vaultFixture(t)
+	const bad = "dpapi:v1:QUJD"
+	const foreign = `{"serverPort":"9357","neteaseQuality":"lossless","theme":"night","neteaseCookie":"dpapi:v1:QUJD","adminPassword":"dpapi:v1:QUJD","biliCookie":"local-bili"}`
+	const backup = `{"adminPassword":"dpapi:v1:QUJD","serverPort":"9356"}`
+	vaultFile(t, dir, profile.Config, foreign)
+	vaultFile(t, dir, profile.Config+".bak", backup)
+	if c, err := config.Read(filepath.Join(dir, profile.Config)); !errors.Is(err, secretbox.ErrUnseal) || c.ServerPort != "9357" {
+		t.Fatal("config.Read did not distinguish a locked credential")
+	}
+	a := NewApp()
+	ui, err := a.LoadConfig()
+	if err != nil || ui.ServerPort != "9357" || ui.NeteaseQuality != "lossless" || ui.NeteaseCookie != "" || ui.AdminPassword != "" ||
+		ui.BiliCookie != "" || !a.GetBilibiliLoginState().Configured || !a.playbackUnavailable() {
+		t.Fatal("locked credentials blocked settings/recovery or escaped to the UI")
+	}
+	status := a.GetVaultStatus()
+	if !strings.Contains(status.CredentialWarning, "请重新扫码登录或重设管理员密码") || strings.Contains(status.CredentialWarning, bad) {
+		t.Fatal("missing or unsafe recovery warning")
+	}
+	// Mimic the Wails boundary (unexported recovery state is not round-tripped)
+	// and the preparatory SaveConfig issued when the user opens the QR dialog.
+	formJSON, _ := json.Marshal(ui)
+	var form config.AppConfig
+	if err := json.Unmarshal(formJSON, &form); err != nil || bytes.Contains(formJSON, []byte(bad)) {
+		t.Fatal("envelope crossed Wails")
+	}
+	if err := a.SaveConfig(form, false); err != nil {
+		t.Fatal(err)
+	}
+	if string(readVaultFile(t, dir, profile.Config)) != foreign || string(readVaultFile(t, dir, profile.Config+".bak")) != backup {
+		t.Fatal("startup, status or QR preparation overwrote foreign files")
+	}
+	form.AdminPassword = "new-local-password"
+	if err := a.SaveConfig(form, false); err != nil {
+		t.Fatal(err)
+	}
+	data := readVaultFile(t, dir, profile.Config)
+	requireVaultSecrets(t, data, map[string]string{"adminPassword": "new-local-password", "biliCookie": "local-bili"})
+	if !bytes.Contains(data, []byte(bad)) || !bytes.Contains(data, []byte("night")) || !a.cfg.NeteaseLocked() {
+		t.Fatal("lost another locked credential or setting")
+	}
+	// Existing success path, with a synthetic upstream returning a verified account.
+	qr := loginTestApp(t, 803, "MUSIC_U=recovered-host")
+	a.newLoginClient, a.qrKey = qr.newLoginClient, "recovery-qr"
+	if result, err := a.PollNeteaseLogin(); err != nil || result.Code != 803 {
+		t.Fatal("host QR could not recover the account:", err)
+	}
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Config), map[string]string{"neteaseCookie": "MUSIC_U=recovered-host", "adminPassword": "new-local-password", "biliCookie": "local-bili"})
+	again := NewApp()
+	if again.GetVaultStatus().CredentialWarning != "" || again.cfg.ServerPort != "9357" || again.getPlaybackCookie() != "MUSIC_U=recovered-host" {
+		t.Fatal("recovery did not survive restart")
+	}
+	// Accidentally choosing a foreign legacy package must not replace this now-working vault.
+	vaultFile(t, roots, profile.Config, foreign)
+	again.pickLegacyDirectory = func() (string, error) { return roots, nil }
+	if _, err := again.ImportLegacyCredentials(); !errors.Is(err, secretbox.ErrUnseal) {
+		t.Fatal("missing locked legacy import warning")
+	}
+	vaultFile(t, roots, profile.Nickname, syntheticNick)
+	if r, err := again.ImportLegacyCredentials(); err != nil || r.ConfigImported || !strings.Contains(r.Summary, "已跳过本机无法解密的房主配置") || again.GetVaultStatus().PreferredNickname != "海盐" {
+		t.Fatal("a foreign host blocked an independent readable record")
+	}
+	if post := NewApp(); post.getPlaybackCookie() != "MUSIC_U=recovered-host" {
+		t.Fatal("foreign import replaced working profile")
+	}
+}
+
 func TestVaultLogoutAndBiliClearSurviveRestart(t *testing.T) {
 	vault, roots := vaultFixture(t)
 	hostFixture(t, roots, syntheticHost, time.Now())
@@ -141,6 +284,9 @@ func TestVaultLogoutAndBiliClearSurviveRestart(t *testing.T) {
 	}
 	if _, err := a.LogoutNetease(); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{profile.Config, profile.Config + ".bak"} {
+		requireVaultSecrets(t, readVaultFile(t, vault, name), map[string]string{"neteaseCookie": "", "biliCookie": "bili-fixture", "adminPassword": "admin-fixture"})
 	}
 	c, err := a.LoadConfig()
 	if err != nil {
@@ -214,6 +360,8 @@ func TestVaultManualImportKeepsLiveRoomAndStores(t *testing.T) {
 	if r.Cancelled || !r.ConfigImported || !r.RestartRequired || !strings.Contains(r.Summary, "「manual」") || !strings.Contains(r.Summary, "应用并重启") {
 		t.Fatalf("wrong result: %+v", r)
 	}
+	requireVaultSecrets(t, readVaultFile(t, vault, profile.Config), map[string]string{"neteaseCookie": "host-fixture", "biliCookie": "bili-fixture", "adminPassword": "admin-fixture"})
+	requireVaultSecrets(t, readVaultFile(t, vault, profile.Personal), map[string]string{"cookie": "personal-fixture"})
 	if a.cfg.AuthorName != "kept" || a.getPlaybackCookie() != "host-fixture" || a.qrKey != "" || pendingBili.cancel != nil || a.redactLog("admin-fixture") == "admin-fixture" {
 		t.Fatal("in-memory login state was not refreshed")
 	}
@@ -313,6 +461,23 @@ func TestVaultFreshUseWritesTombstone(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestManualImportRepairsDamagedPrimaryWithoutStagingPlaintext(t *testing.T) {
+	dir, roots := vaultFixture(t)
+	vaultFile(t, dir, profile.Config, `{"adminPassword":"damaged-old-value"`)
+	vaultFile(t, dir, profile.Config+".bak", `{"adminPassword":"restore-value","serverPort":"9123"}`)
+	a := NewApp()
+	if _, err := a.LoadConfig(); err == nil {
+		t.Fatal("damaged primary was silently replaced")
+	}
+	vaultFile(t, roots, profile.Config, syntheticHost)
+	a.pickLegacyDirectory = func() (string, error) { return roots, nil }
+	if r, err := a.ImportLegacyCredentials(); err != nil || !r.ConfigImported {
+		t.Fatal("cannot repair damaged primary by manual import:", err)
+	}
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Config), map[string]string{"adminPassword": "admin-fixture", "neteaseCookie": "host-fixture", "biliCookie": "bili-fixture"})
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Config+".bak"), map[string]string{"adminPassword": "restore-value"})
 }
 
 func TestVaultExistingIdentityPreventsScanning(t *testing.T) {

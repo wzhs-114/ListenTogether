@@ -14,6 +14,7 @@ import (
 	"launcher/pkg/gateway"
 	"launcher/pkg/personal"
 	"launcher/pkg/profile"
+	"launcher/pkg/secretbox"
 )
 
 // Only these fields cross the Wails boundary; saved does not mean verified online.
@@ -23,6 +24,7 @@ type VaultStatus struct {
 	AutoImportedFrom   string `json:"autoImportedFrom"`
 	HasPersonalAccount bool   `json:"hasPersonalAccount"`
 	PreferredNickname  string `json:"preferredNickname"`
+	CredentialWarning  string `json:"credentialWarning"`
 }
 
 type VaultImportResult struct {
@@ -36,9 +38,21 @@ func (a *App) GetVaultStatus() VaultStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := VaultStatus{Shared: a.sharedProfile, VaultDir: filepath.Dir(a.configPath), AutoImportedFrom: a.autoImportedFrom}
-	if data, st := readRecord(a.personalPath); st != nil {
-		s.HasPersonalAccount, _ = personal.HasCredential(data)
+	var warnings []string
+	if a.cfg != nil && a.cfg.HasLockedCredentials() {
+		warnings = append(warnings, secretbox.ErrUnseal.Error())
 	}
+	if a.personalUpgradeErr != nil {
+		warnings = append(warnings, a.personalUpgradeErr.Error())
+	}
+	if data, st := readRecord(a.personalPath); st != nil {
+		var err error
+		s.HasPersonalAccount, err = personal.HasCredential(data)
+		if errors.Is(err, secretbox.ErrUnseal) {
+			warnings = append(warnings, "本机无法解密个人红心账号凭证，请在播放窗口重新扫码登录")
+		}
+	}
+	s.CredentialWarning = strings.Join(warnings, "；")
 	if data, st := readRecord(a.nicknamePath); st != nil {
 		s.PreferredNickname, _ = gateway.DecodeNickname(data)
 	}
@@ -48,7 +62,7 @@ func (a *App) GetVaultStatus() VaultStatus {
 // Fail closed on an unreadable or malformed existing identity. In particular
 // an empty cookie after logout is not permission to look for another copy.
 func unusedVault(dir string) (bool, error) {
-	for _, name := range []string{profile.StateFile, profile.Config, profile.Personal, profile.Nickname} {
+	for _, name := range []string{profile.StateFile, profile.Config, profile.Personal, profile.Nickname, profile.Config + ".bak"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			if name != profile.StateFile {
 				// Seal a pre-populated profile too: removing the last identity
@@ -124,6 +138,24 @@ func (a *App) openLegacyDirectory() (string, error) {
 
 func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, error) {
 	dir := filepath.Dir(a.configPath)
+	// An empty vault can retain foreign settings for recovery. A manual
+	// import must never replace a working account with an unreadable one;
+	// independent readable records remain eligible as in earlier versions.
+	var skipped []string
+	if !auto {
+		if b.cfg != nil && b.cfg.HasLockedCredentials() {
+			skipped = append(skipped, "房主配置")
+			b.cfg = nil
+			delete(b.files, profile.Config)
+		}
+		if b.personalLocked {
+			skipped = append(skipped, "个人红心账号")
+			delete(b.files, profile.Personal)
+		}
+		if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil {
+			return VaultImportResult{}, secretbox.ErrUnseal
+		}
+	}
 	changes := make(map[string][]byte)
 	var labels []string
 	for i, name := range recordNames {
@@ -135,8 +167,23 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 	if b.cfg != nil && !auto {
 		// Only back up this vault's valid previous config, never the source .bak.
 		if old, st := readRecord(a.configPath); st != nil {
-			if _, err := config.Decode(old); err == nil {
+			if _, err := config.Decode(old); err == nil || errors.Is(err, secretbox.ErrUnseal) {
 				changes[profile.Config+".bak"] = old
+			}
+		}
+		if name := profile.Config + ".bak"; changes[name] == nil {
+			// A damaged/missing main file can have an independent restore
+			// point. Upgrade that in place rather than importing a source .bak.
+			if backup, st := readRecord(a.configPath + ".bak"); st != nil {
+				safe, changed, err := config.ProtectRecord(backup)
+				switch {
+				case errors.Is(err, secretbox.ErrRecord):
+					changes[name] = b.files[profile.Config]
+				case err != nil:
+					return VaultImportResult{}, err
+				case changed:
+					changes[name] = safe
+				}
 			}
 		}
 	}
@@ -195,6 +242,9 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 		if changes[profile.Ports] != nil {
 			a.portBook = nil
 		}
+		if changes[profile.Personal] != nil {
+			a.personalUpgradeErr = nil
+		}
 		return nil
 	}
 	// In-flight writes by an open player must finish before disk and its
@@ -216,10 +266,29 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 		a.autoImportedFrom = ""
 	}
 	result := VaultImportResult{ConfigImported: b.cfg != nil, Summary: fmt.Sprintf("已从「%s」导入%s。", source, strings.Join(labels, "、")), RestartRequired: running}
+	if len(skipped) > 0 {
+		result.Summary += "已跳过本机无法解密的" + strings.Join(skipped, "、") + "，对应的本机记录未更改。"
+	}
 	if running {
 		result.Summary += "当前房间仍在运行，点击「应用并重启」后生效。"
 	}
 	return result, nil
+}
+
+// This is the only import staging writer, including rollback snapshots.
+// A legacy source is never copied as plaintext even temporarily.
+func stageVaultRecord(path, name string, data []byte) error {
+	var err error
+	switch name {
+	case profile.Config, profile.Config + ".bak":
+		data, _, err = config.ProtectRecord(data)
+	case profile.Personal:
+		data, _, err = personal.ProtectRecord(data)
+	}
+	if err != nil {
+		return fmt.Errorf("无法安全暂存 %s：%w", name, err)
+	}
+	return os.WriteFile(path, data, 0600)
 }
 
 // Stage every validated file privately on the destination volume. Each rename
@@ -240,29 +309,48 @@ func replaceVaultFiles(dir string, changes map[string][]byte) error {
 		}
 	}()
 	var names []string
+	var repairLast string
 	previous := map[string]bool{}
 	for _, name := range []string{profile.Config + ".bak", profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.StateFile} {
 		data, ok := changes[name]
 		if !ok {
 			continue
 		}
-		names = append(names, name)
 		path := filepath.Join(dir, name)
 		if st, err := os.Lstat(path); err == nil {
 			if !st.Mode().IsRegular() || !ordinary(st) {
 				return fmt.Errorf("口令仓中的 %s 不是普通文件，未导入", name)
 			}
 			old, err := os.ReadFile(path)
-			if err != nil || os.WriteFile(filepath.Join(stage, name+".previous"), old, 0600) != nil {
+			if err != nil {
 				return errors.New("无法保存导入前的口令仓，未导入")
 			}
-			previous[name] = true
+			err = stageVaultRecord(filepath.Join(stage, name+".previous"), name, old)
+			if errors.Is(err, secretbox.ErrRecord) {
+				// Manual import can repair a damaged live file. Replace it
+				// last: atomic rename either succeeds or leaves the original
+				// in place, so no plaintext rollback copy is needed.
+				if repairLast != "" {
+					return errors.New("多份口令仓原文件损坏，无法安全备份；请先移走损坏文件后再导入")
+				}
+				repairLast = name
+			} else if err != nil {
+				return fmt.Errorf("无法安全备份原有 %s，已保留原文件，未导入：%w", name, err)
+			} else {
+				previous[name] = true
+			}
 		} else if !os.IsNotExist(err) {
 			return errors.New("无法检查原有口令仓，未导入")
 		}
-		if err := os.WriteFile(filepath.Join(stage, name), data, 0600); err != nil {
-			return errors.New("无法暂存导入文件，未更改口令仓")
+		if err := stageVaultRecord(filepath.Join(stage, name), name, data); err != nil {
+			return fmt.Errorf("无法暂存导入文件，未更改口令仓：%w", err)
 		}
+		if name != repairLast {
+			names = append(names, name)
+		}
+	}
+	if repairLast != "" {
+		names = append(names, repairLast)
 	}
 	for i, name := range names {
 		if err := os.Rename(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {

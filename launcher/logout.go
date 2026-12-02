@@ -32,7 +32,7 @@ func (a *App) LogoutNetease() (string, error) {
 	}
 	a.qrKey = ""
 	a.qrGen++
-	hadCookie := strings.TrimSpace(a.cfg.NeteaseCookie) != ""
+	hadCookie := strings.TrimSpace(a.cfg.NeteaseCookie) != "" || a.cfg.NeteaseLocked()
 	running := a.manager != nil && a.manager.GetStatuses()["JAVA_SERVER"]
 	next := *a.cfg
 	next.NeteaseCookie = ""
@@ -90,9 +90,10 @@ func (a *App) logoutInheritedPersonalLocked() (bool, error) {
 		return false, nil
 	}
 	store, err := personal.New(personal.Options{
-		Path:    a.personalPath,
-		Inherit: a.getPlaybackCookie,
-		Log:     a.logToTerminal,
+		Path:               a.personalPath,
+		Inherit:            a.getPlaybackCookie,
+		InheritUnavailable: a.playbackUnavailable,
+		Log:                a.logToTerminal,
 	})
 	if err != nil {
 		return false, err

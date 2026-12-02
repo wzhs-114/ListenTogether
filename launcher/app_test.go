@@ -45,9 +45,10 @@ func TestSuccessfulLoginPersistsAndBacksUp(t *testing.T) {
 	if err != nil || c.NeteaseCookie != "MUSIC_U=new-synthetic" || a.qrKey != "" {
 		t.Fatal("login was not persisted")
 	}
-	b, _ := os.ReadFile(a.configPath + ".bak")
-	if !strings.Contains(string(b), "previous-test") {
-		t.Fatal("previous login not backed up")
+	b, err := os.ReadFile(a.configPath + ".bak")
+	previous, decodeErr := config.Decode(b)
+	if err != nil || decodeErr != nil || previous.NeteaseCookie != "MUSIC_U=previous-test" || strings.Contains(string(b), "previous-test") {
+		t.Fatal("previous login not backed up securely")
 	}
 	b, _ = json.Marshal(result)
 	if strings.Contains(string(b), "new-synthetic") {
@@ -86,7 +87,7 @@ func TestSecretsAreRedacted(t *testing.T) {
 	a := NewApp()
 	a.cfg.AdminPassword = "test-secret-unique"
 	a.setSecrets()
-	for _, line := range []string{"cookie: synthetic-cookie", "password test-secret-unique", "MUSIC_U=synthetic", "SESSDATA=synthetic", "admin-password=synthetic"} {
+	for _, line := range []string{"cookie: synthetic-cookie", "password test-secret-unique", "MUSIC_U=synthetic", "SESSDATA=synthetic", "admin-password=synthetic", "adminPassword=synthetic", "dpapi:v1:synthetic"} {
 		redacted := a.redactLog(line)
 		if strings.Contains(redacted, "synthetic") || strings.Contains(redacted, "test-secret-unique") {
 			t.Fatalf("unsafe log: %s", redacted)

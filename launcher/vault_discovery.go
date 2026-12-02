@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"launcher/pkg/gateway"
 	"launcher/pkg/personal"
 	"launcher/pkg/profile"
+	"launcher/pkg/secretbox"
 )
 
 const scanBudget = 800 * time.Millisecond
@@ -22,12 +24,13 @@ const maxRecordBytes = 2 << 20
 var recordNames = [...]string{profile.Config, profile.Personal, profile.Nickname, profile.Ports}
 
 type legacyBundle struct {
-	dir         string
-	files       map[string][]byte
-	cfg         *config.AppConfig
-	ports       map[string]int
-	substantial bool
-	lastUsed    time.Time
+	dir            string
+	files          map[string][]byte
+	cfg            *config.AppConfig
+	ports          map[string]int
+	substantial    bool
+	personalLocked bool
+	lastUsed       time.Time
 }
 
 // Read only the four application records, never .bak, executable contents or
@@ -46,14 +49,16 @@ func readLegacy(dir string) *legacyBundle {
 		switch name {
 		case profile.Config:
 			cfg, err := config.Decode(data) // same decoder and defaults as config.Read
-			if err != nil {
+			if err != nil && !errors.Is(err, secretbox.ErrUnseal) {
 				continue
 			}
 			b.cfg = cfg
 			b.substantial = cfg.NeteaseCookie != "" || cfg.BiliCookie != "" || cfg.AdminPassword != ""
 		case profile.Personal:
 			has, err := personal.HasCredential(data)
-			if err != nil {
+			if errors.Is(err, secretbox.ErrUnseal) {
+				b.personalLocked = true
+			} else if err != nil {
 				continue
 			}
 			b.substantial = b.substantial || has

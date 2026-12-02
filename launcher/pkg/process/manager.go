@@ -12,8 +12,14 @@ import (
 )
 
 type childRun struct {
+	pid    uint32
 	cancel context.CancelFunc
 	done   chan struct{}
+}
+
+type startedChild struct {
+	pid  uint32
+	wait func() int // releases the job and any descendants as soon as the root exits
 }
 
 type ServiceManager struct {
@@ -56,21 +62,33 @@ func (m *ServiceManager) StartProcess(name, command, dir string, env []string, a
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	prepareCommand(cmd)
-	stdout, err := cmd.StdoutPipe()
+	stdout, out, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("无法读取 %s 输出", name)
 	}
-	stderr, err := cmd.StderrPipe()
+	defer out.Close()
+	stderr, errs, err := os.Pipe()
 	if err != nil {
+		stdout.Close()
 		return fmt.Errorf("无法读取 %s 错误输出", name)
 	}
-	if err = cmd.Start(); err != nil {
+	defer errs.Close()
+	cmd.Stdout, cmd.Stderr = out, errs
+	child, err := startManaged(ctx, cmd, func(reason error) {
+		message := fmt.Sprintf("%s 无法绑定 Windows Job Object，已改用 taskkill 进程树兜底：%v", name, reason)
+		m.emit("[WARN] " + message)
+		if m.OnLifecycle != nil {
+			m.OnLifecycle(message)
+		}
+	})
+	if err != nil {
+		stdout.Close()
+		stderr.Close()
 		return fmt.Errorf("无法启动 %s，请检查配套文件是否完整", name)
 	}
 	started = true
 	start := time.Now()
-	run := &childRun{cancel: cancel, done: make(chan struct{})}
+	run := &childRun{pid: child.pid, cancel: cancel, done: make(chan struct{})}
 	m.children[name] = run
 	if m.OnLifecycle != nil {
 		m.OnLifecycle(name + " 进程已启动")
@@ -82,8 +100,10 @@ func (m *ServiceManager) StartProcess(name, command, dir string, env []string, a
 		readers.Add(2)
 		go func() { defer readers.Done(); m.captureOutput(name, stdout) }()
 		go func() { defer readers.Done(); m.captureOutput(name, stderr) }()
+		code := child.wait()
 		readers.Wait()
-		err := cmd.Wait()
+		stdout.Close()
+		stderr.Close()
 		requested := ctx.Err() != nil
 		cancel()
 		m.mu.Lock()
@@ -93,18 +113,28 @@ func (m *ServiceManager) StartProcess(name, command, dir string, env []string, a
 		if m.OnExit != nil {
 			m.OnExit(name)
 		}
-		code := cmd.ProcessState.ExitCode()
 		if m.OnLifecycle != nil {
 			m.OnLifecycle(fmt.Sprintf("%s 退出：code=%d，运行=%s，已请求停止=%t", name, code, time.Since(start).Round(time.Second), requested))
 		}
 		elapsed := time.Since(start).Round(time.Second)
-		if err != nil && !requested {
+		if code != 0 && !requested {
 			m.emit(fmt.Sprintf("[ERROR] %s 异常退出（退出码 %d，运行 %s）", name, code, elapsed))
 		} else {
 			m.emit(fmt.Sprintf("[SYSTEM] %s 已停止（退出码 %d，运行 %s，请求停止=%t）", name, code, elapsed, requested))
 		}
 	}()
 	return nil
+}
+
+func (m *ServiceManager) OwnsPID(pid uint32) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.children {
+		if r.pid == pid {
+			return true
+		}
+	}
+	return false
 }
 
 // StopProcess rolls back a failed component without stopping an existing room.

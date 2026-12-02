@@ -47,16 +47,30 @@ try {
     $room.Stop()
 }
 
+# Match launcher/pkg/secretbox: the disposable QA admin password must not be
+# written as plaintext even before the first launch.
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    Add-Type -AssemblyName System.Security.Cryptography.ProtectedData
+} else {
+    Add-Type -AssemblyName System.Security
+}
+$plain = [Text.Encoding]::UTF8.GetBytes([guid]::NewGuid().ToString('N'))
+try {
+    $entropy = [Text.Encoding]::UTF8.GetBytes('ListenTogether.MusicParty.v1')
+    $sealed = [Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+} finally {
+    [Array]::Clear($plain, 0, $plain.Length)
+}
 $cfg = @{
     serverIp = '127.0.0.1'
     serverPort = $roomPort
     baseUrl = "http://127.0.0.1:$roomPort"
     neteaseApiPort = $apiPort
-    adminPassword = [guid]::NewGuid().ToString('N')
+    adminPassword = 'dpapi:v1:' + [Convert]::ToBase64String($sealed).TrimEnd('=')
     neteaseEnabled = [bool] $Playback
     bilibiliEnabled = $true
     autoStart = $false
     openOnStart = $false
 }
-$cfg | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'launcher_config.json') -Encoding utf8NoBOM
+[IO.File]::WriteAllText((Join-Path $destination 'launcher_config.json'), ($cfg | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
 Write-Output (Join-Path $destination $exe)

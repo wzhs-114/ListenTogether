@@ -158,6 +158,7 @@ export namespace main {
 	    autoImportedFrom: string;
 	    hasPersonalAccount: boolean;
 	    preferredNickname: string;
+	    credentialWarning: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new VaultStatus(source);
@@ -170,6 +171,7 @@ export namespace main {
 	        this.autoImportedFrom = source["autoImportedFrom"];
 	        this.hasPersonalAccount = source["hasPersonalAccount"];
 	        this.preferredNickname = source["preferredNickname"];
+	        this.credentialWarning = source["credentialWarning"];
 	    }
 	}
 

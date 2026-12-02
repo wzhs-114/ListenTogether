@@ -14,7 +14,7 @@ func (a *App) StartRemoteRoom() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.manager == nil || !a.manager.GetStatuses()["JAVA_SERVER"] || !a.javaReady {
-		return fmt.Errorf("请先启动一起听，再开启远程房间")
+		return fmt.Errorf("请先启动本机听歌房，再开启远程房间")
 	}
 	return a.remote.Start(filepath.Join(a.getBinDir(), "cloudflared.exe"), a.localURL(), config.GetBaseDir())
 }

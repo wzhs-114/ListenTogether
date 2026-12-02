@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"launcher/pkg/login"
+	"launcher/pkg/secretbox"
 )
 
 type fakeAPI struct {
@@ -131,11 +132,119 @@ func readState(t *testing.T, path string) state {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var st state
-	if err = json.Unmarshal(data, &st); err != nil {
+	st, err := decodeRecord(data)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return st
+}
+
+func TestLegacyCookieIsProtectedBeforeAccountUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "personal_account.json")
+	const record = `{"version":1,"initialized":true,"cookie":"MUSIC_U=old-personal","nickname":"海盐","userId":42,"inherited":false,"newMetadata":"keep"}`
+	if err := os.WriteFile(path, []byte(record), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "MUSIC_U=old-personal") || !strings.Contains(string(raw), secretbox.Prefix) ||
+		!strings.Contains(string(raw), "newMetadata") {
+		t.Fatal("unsafe or lossy personal migration")
+	}
+	st, err := decodeRecord(raw)
+	if err != nil || st.Cookie != "MUSIC_U=old-personal" || st.UserID != 42 || st.Nickname != "海盐" {
+		t.Fatal("personal identity changed")
+	}
+	if has, err := HasCredential(raw); err != nil || !has {
+		t.Fatal("upgraded login is not recognized")
+	}
+	if err := UpgradeExisting(path); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(path)
+	if err != nil || string(second) != string(raw) {
+		t.Fatal("startup rewrote an already encrypted record")
+	}
+}
+
+func TestLargestLegacyCookieCanStillBeOpenedAfterUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "personal_account.json")
+	cookie := "MUSIC_U=" + strings.Repeat("x", maxStateBytes-200)
+	data, err := json.Marshal(map[string]string{"cookie": cookie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpgradeExisting(path); err != nil {
+		t.Fatal(err)
+	}
+	safe, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := decodeRecord(safe)
+	if err != nil || st.Cookie != cookie || strings.Contains(string(safe), "MUSIC_U=") {
+		t.Fatal("base64 expansion made a previously valid cookie unusable")
+	}
+}
+
+func TestForeignPersonalAccountAllowsVerifiedRescanOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "personal_account.json")
+	const foreign = `{"version":1,"initialized":true,"cookie":"dpapi:v1:QUJD","inherited":true,"userId":42,"nickname":"旧账户"}`
+	if err := os.WriteFile(path, []byte(foreign), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := HasCredential([]byte(foreign)); has || !errors.Is(err, secretbox.ErrUnseal) {
+		t.Fatal("unreadable personal login accepted")
+	}
+	api := &fakeAPI{qr: login.QR{Key: "key", Image: "data:image/png;base64,AA=="}, check: login.Check{Code: 803, Cookie: "MUSIC_U=replacement"},
+		account: login.Account{LoggedIn: true, UserID: 71, Nickname: "新账户"}}
+	var logs []string
+	s, err := New(Options{Path: path, Inherit: func() string { return "MUSIC_U=unrelated-host" }, Client: func() (API, error) { return api, nil }, Log: func(m string) { logs = append(logs, m) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	status, err := s.Status(ctx)
+	if err != nil || status.LoggedIn || !status.Available || api.lastCookie != "" {
+		t.Fatal("used a locked or unrelated credential")
+	}
+	if _, err := s.StartQR(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil || string(before) != foreign {
+		t.Fatal("starting QR overwrote original")
+	}
+	log := strings.Join(logs, " ")
+	if !strings.Contains(log, "无法解密") || strings.Contains(log, secretbox.Prefix) {
+		t.Fatal("missing or unsafe personal warning")
+	}
+	result, err := s.PollQR(ctx)
+	if err != nil || result.Code != 803 {
+		t.Fatal("personal account recovery failed")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "MUSIC_U=") || !strings.Contains(string(raw), secretbox.Prefix) {
+		t.Fatal("personal rescan persisted plaintext")
+	}
+	st := readState(t, path)
+	if st.Cookie != "MUSIC_U=replacement" || st.Inherited || st.UserID != 71 {
+		t.Fatal("wrong personal account after recovery")
+	}
 }
 
 func TestFirstRunInheritsPlaybackCookieOnce(t *testing.T) {

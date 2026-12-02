@@ -86,10 +86,11 @@ func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
 	var account gateway.Account
 	var store *personal.Store
 	store, storeErr := personal.New(personal.Options{
-		Path:    a.personalPath,
-		Inherit: a.getPlaybackCookie,
-		Client:  a.personalAPI,
-		Log:     a.logToTerminal,
+		Path:               a.personalPath,
+		Inherit:            a.getPlaybackCookie,
+		InheritUnavailable: a.playbackUnavailable,
+		Client:             a.personalAPI,
+		Log:                a.logToTerminal,
 	})
 	if storeErr != nil {
 		// The room still opens; only personal likes/QR are unavailable.

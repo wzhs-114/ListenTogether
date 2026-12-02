@@ -18,11 +18,14 @@ import (
 
 	"launcher/pkg/login"
 	"launcher/pkg/profile"
+	"launcher/pkg/secretbox"
 )
 
 const (
 	stateVersion  = 1
 	maxStateBytes = 256 << 10
+	// A legal legacy cookie grows when its DPAPI blob is base64-encoded.
+	maxSealedStateBytes = 2 * maxStateBytes
 
 	// identityTTL limits how often a cached nickname is revalidated upstream.
 	identityTTL = 10 * time.Minute
@@ -54,6 +57,8 @@ type Options struct {
 	// Inherit returns the current player (cfg.NeteaseCookie) credential.
 	// It must not block or call back into the Store.
 	Inherit func() string
+	// InheritUnavailable distinguishes a locked host credential from logout.
+	InheritUnavailable func() bool
 	// Client returns a client for the loopback Netease API, starting it if needed.
 	Client func() (API, error)
 	// Now and Log are optional test seams.
@@ -105,8 +110,7 @@ const (
 	kindSaveFailed   = "save_failed"
 )
 
-// state is the on-disk shape. It contains the personal cookie; the file is
-// created with 0600 and its directory with 0700.
+// Cookie is clear in a live state and sealed in the serialized copy.
 type state struct {
 	Version     int       `json:"version"`
 	Initialized bool      `json:"initialized"`
@@ -123,7 +127,8 @@ type Store struct {
 	mu  sync.Mutex
 	opt Options
 
-	state state
+	state  state
+	locked bool // No automatic inheritance or writes until the user replaces this login.
 
 	// closed marks the owning gateway as gone. Close() invalidates the current
 	// QR transaction; late API responses must never write account state.
@@ -161,29 +166,29 @@ func New(opt Options) (*Store, error) {
 		opt.LikeCacheTTL = likeCacheTTL
 	}
 	s := &Store{opt: opt}
-	data, err := os.ReadFile(opt.Path)
+	var err error
+	s.state, err = loadRecord(opt.Path)
 	switch {
 	case err == nil:
-		s.state, err = decodeRecord(data)
-		if err != nil {
-			return nil, err
-		}
+		s.syncInherited()
+	case errors.Is(err, secretbox.ErrUnseal):
+		s.locked = true
+		s.opt.Log("[WARN] 个人红心账号：" + err.Error())
 	case os.IsNotExist(err):
 		s.state = state{Version: stateVersion, Initialized: true, Inherited: true, Cookie: s.inheritedCookie()}
 		if err := s.save(s.state); err != nil {
 			return nil, fmt.Errorf("无法创建个人账号配置，请检查目录权限")
 		}
-		return s, nil
 	default:
-		return nil, fmt.Errorf("无法读取个人账号配置")
+		return nil, err
 	}
-	s.syncInherited()
 	return s, nil
 }
 
 func decodeRecord(data []byte) (state, error) {
 	var st *state
-	if len(data) > maxStateBytes || json.Unmarshal(data, &st) != nil || st == nil {
+	if len(data) > maxSealedStateBytes || json.Unmarshal(data, &st) != nil || st == nil ||
+		(len(data) > maxStateBytes && !strings.HasPrefix(st.Cookie, secretbox.Prefix)) {
 		return state{}, fmt.Errorf("个人账号配置文件损坏，请检查文件后重新扫码")
 	}
 	if st.Version > stateVersion {
@@ -198,7 +203,53 @@ func decodeRecord(data []byte) (state, error) {
 		// only a blank file follows the player account.
 		st.Inherited = st.Cookie == "" && !st.LoggedOut
 	}
-	return *st, nil
+	plain, err := secretbox.Unseal(st.Cookie)
+	st.Cookie = plain
+	return *st, err
+}
+
+var cookieField = secretbox.Fields{"cookie"}
+
+// ProtectRecord prepares a validated snapshot for import without mutating
+// the legacy source or exposing the cookie to the gateway.
+func ProtectRecord(data []byte) ([]byte, bool, error) {
+	safe, changed, err := cookieField.Protect(data, "")
+	if len(safe) > maxSealedStateBytes {
+		return nil, false, errors.New("加密后的个人账号记录过大，已保留原文件")
+	}
+	return safe, changed, err
+}
+
+func loadRecord(path string) (state, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return state{}, err
+		}
+		return state{}, errors.New("无法读取个人账号配置")
+	}
+	st, err := decodeRecord(data)
+	if err != nil {
+		return st, err
+	}
+	safe, changed, err := ProtectRecord(data)
+	if err != nil {
+		return st, err
+	}
+	if changed && profile.Replace(path, safe) != nil {
+		return st, errors.New("无法加密个人账号配置，已保留原文件，请检查目录权限")
+	}
+	return st, nil
+}
+
+// UpgradeExisting runs at launcher startup, even if the player is never
+// opened. A missing file is not an invitation to initialize or inherit.
+func UpgradeExisting(path string) error {
+	_, err := loadRecord(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }
 
 // HasCredential inspects a saved record without creating a store, inheriting
@@ -224,6 +275,7 @@ func (s *Store) ImportRecord(data []byte, commit func() error) error {
 	s.qrGen++
 	s.resetIdentity()
 	s.state = st
+	s.locked = false
 	return nil
 }
 
@@ -253,7 +305,7 @@ func (s *Store) client() (API, error) {
 // syncInherited follows the player cookie while the account is still inherited.
 // Callers must hold s.mu (or have exclusive access during New).
 func (s *Store) syncInherited() {
-	if s.closed {
+	if s.closed || s.locked || (s.opt.InheritUnavailable != nil && s.opt.InheritUnavailable()) {
 		return
 	}
 	if !s.state.Initialized {
@@ -289,9 +341,17 @@ func (s *Store) resetIdentity() {
 
 func (s *Store) save(st state) error {
 	st.Version = stateVersion
+	cookie, err := secretbox.Seal(st.Cookie)
+	if err != nil {
+		return err
+	}
+	st.Cookie = cookie
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(data) > maxSealedStateBytes {
+		return errors.New("个人账号记录过大，未保存")
 	}
 	return profile.Replace(s.opt.Path, data)
 }
@@ -577,7 +637,7 @@ func (s *Store) commitLogin(key string, generation uint64, cookie string, accoun
 	if err := s.save(next); err != nil {
 		return false, fmt.Errorf("无法保存个人账号，请检查目录权限")
 	}
-	s.state = next
+	s.state, s.locked = next, false
 	s.qrKey = ""
 	s.qrGen++
 	s.likes = nil
@@ -614,7 +674,7 @@ func (s *Store) Logout(context.Context) error {
 	if err := s.save(next); err != nil {
 		return fmt.Errorf("无法保存退出状态，请稍后重试")
 	}
-	s.state = next
+	s.state, s.locked = next, false
 	s.likes = nil
 	s.likesAt = time.Time{}
 	s.likesLoaded = false
@@ -652,7 +712,7 @@ func (s *Store) LogoutInherited(context.Context) (bool, error) {
 	if err := s.save(next); err != nil {
 		return false, fmt.Errorf("无法保存退出状态，请稍后重试")
 	}
-	s.state = next
+	s.state, s.locked = next, false
 	s.likes = nil
 	s.likesAt = time.Time{}
 	s.likesLoaded = false

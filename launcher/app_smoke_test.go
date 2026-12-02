@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,13 @@ func TestRuntimeSmoke(t *testing.T) {
 		t.Skip("requires bundled Windows runtime")
 	}
 	a := NewApp()
+	a.lifecyclePath = filepath.Join(t.TempDir(), "service-lifecycle.log")
+	t.Cleanup(func() {
+		if t.Failed() {
+			log, _ := os.ReadFile(a.lifecyclePath)
+			t.Logf("isolated service lifecycle:\n%s", log)
+		}
+	})
 	a.cfg = config.Defaults()
 	a.cfg.ServerIP = "127.0.0.1"
 	a.cfg.ServerPort = "18780"
@@ -29,6 +38,15 @@ func TestRuntimeSmoke(t *testing.T) {
 	a.prepareAssets()
 	defer a.StopServices()
 	// An occupied port must be rejected, never adopted or terminated.
+	room, err := net.Listen("tcp4", "127.0.0.1:18780")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.StartServices()
+	room.Close()
+	if err == nil || !strings.Contains(err.Error(), "18780") || !strings.Contains(err.Error(), "右上角「高级设置」") || !strings.Contains(err.Error(), "「服务端口」") || !strings.Contains(err.Error(), "「保存配置」") || !strings.Contains(err.Error(), "「启动本机听歌房」") {
+		t.Fatalf("missing recovery steps for the room server: %v", err)
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:18730")
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +60,22 @@ func TestRuntimeSmoke(t *testing.T) {
 	if st := a.GetServiceStatuses(); !st["JAVA_READY"] || st["NETEASE_API"] {
 		l.Close()
 		t.Fatalf("B-only: %v", st)
+	}
+	if runtime.GOOS == "windows" {
+		// Read-only check against the actual bundled JRE. Never stop a PID
+		// discovered by a smoke test, even if it looks like an old service.
+		view, err := inspectPort(18780)
+		recognized := false
+		for _, p := range view.listeners {
+			if a.manager.OwnsPID(p.pid) && p.usesRoomJar && p.stopTree == nil {
+				recognized = true
+			}
+		}
+		view.close()
+		if err != nil || !recognized {
+			l.Close()
+			t.Fatalf("bundled Java listener and -jar target not identified: %v", err)
+		}
 	}
 	a.StopServices()
 	a.cfg.NeteaseEnabled = true
@@ -57,9 +91,10 @@ func TestRuntimeSmoke(t *testing.T) {
 	t.Log("B-only room ready with occupied unused provider port")
 	_, err = a.BeginNeteaseLogin()
 	l.Close()
-	if err == nil || !strings.Contains(err.Error(), "18730") || !strings.Contains(err.Error(), "netease-api.exe") || !strings.Contains(err.Error(), "「高级」") || !strings.Contains(err.Error(), "「保存配置」") {
+	if err == nil || !strings.Contains(err.Error(), "18730") || !strings.Contains(err.Error(), "netease-api.exe") || !strings.Contains(err.Error(), "右上角「高级设置」") || !strings.Contains(err.Error(), "「网易云接口端口」") || !strings.Contains(err.Error(), "「保存配置」") {
 		t.Fatalf("missing recovery steps for the login API: %v", err)
 	}
+	t.Log("Occupied API and room ports returned service-specific recovery steps")
 	// After releasing the port, the running room recovers on its first provider call.
 	client := http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	r, err := client.Get(a.lazyProvider.base + "/")
@@ -72,16 +107,6 @@ func TestRuntimeSmoke(t *testing.T) {
 	}
 	a.StopServices()
 	t.Log("Degraded room reacquired its own API without restarting Java")
-	l, err = net.Listen("tcp", "127.0.0.1:18780")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = a.StartServices()
-	l.Close()
-	if err == nil || !strings.Contains(err.Error(), "18780") || !strings.Contains(err.Error(), "「基础」") || !strings.Contains(err.Error(), "「服务端口」") || !strings.Contains(err.Error(), "「保存配置」") {
-		t.Fatalf("missing recovery steps for the room server: %v", err)
-	}
-	t.Log("Occupied API and room ports returned service-specific recovery steps")
 	if err = a.StartServices(); err != nil {
 		t.Fatal(err)
 	}

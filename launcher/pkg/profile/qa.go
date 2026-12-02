@@ -1,4 +1,4 @@
-//go:build bililogin_qa
+//go:build bililogin_qa || bili_login_qa
 
 package profile
 

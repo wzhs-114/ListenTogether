@@ -25,6 +25,7 @@ const biliCard=ref(null);
 const joinUrl=ref(''), joinInput=ref(null), joinError=ref('');
 const passwordSaved=ref(false), startingLocal=ref(false);
 const vaultStatus=ref(null);
+const visibleError=computed(()=>error.value || vaultStatus.value?.credentialWarning || '');
 const canImportLegacy=()=>typeof window.go?.main?.App?.ImportLegacyCredentials==='function';
 const guestProfile=computed(()=>[
  vaultStatus.value?.preferredNickname && '常用称呼：'+vaultStatus.value.preferredNickname,
@@ -33,7 +34,7 @@ const guestProfile=computed(()=>[
 async function refreshVault(announce=false){
  if(typeof window.go?.main?.App?.GetVaultStatus!=='function')return;
  vaultStatus.value=await GetVaultStatus();
- if(announce && vaultStatus.value.autoImportedFrom){
+ if(announce && vaultStatus.value.autoImportedFrom && !vaultStatus.value.credentialWarning){
   const source=vaultStatus.value.autoImportedFrom;
   notice.value=(config.neteaseCookie || bili.configured || vaultStatus.value.hasPersonalAccount)
    ? `已自动继承旧版「${source}」的账号口令与配置，今后更新版本将自动沿用本机口令仓，无需重新扫码。`
@@ -93,6 +94,7 @@ function report(e){ error.value=String(e?.message||e||'操作失败，请重试'
 function setBiliState(next){
  if(next.phase==='success'&&bili.phase!=='success'){
   biliDraft.value='';clearBiliCookie.value=false;showBiliCookie.value=false;
+  refreshVault().catch(report);
  }
  Object.assign(bili,next);
 }
@@ -123,6 +125,7 @@ async function save(){
  passwordSaved.value=!!config.adminPassword;
  if(!isRunning.value)rememberEndpoint();
  if(replace){biliDraft.value='';clearBiliCookie.value=false;}
+ if(vaultStatus.value?.credentialWarning)await refreshVault();
  await refreshAddresses();
 }
 const saveOnly=()=>run('保存配置',async()=>{await save();if(isRunning.value)restartRequired.value=true;else notice.value='配置已保存，上一份配置已自动备份。';});
@@ -203,7 +206,7 @@ async function pollQR(generation){
    if(restartRequired.value)parts.push('新凭证将在“应用并重启”后用于播放。');
    if(verifyError)parts.push('账号状态暂未能验证。');
    notice.value=parts.join(' ');
-   await refreshStatus();return;
+   await refreshVault();await refreshStatus();return;
   }
   if(state.code===800){
    qrExpired.value=true;qrImage.value='';qrMessage.value=state.message||'二维码已过期，请刷新';
@@ -251,7 +254,7 @@ async function logoutAccount(){
         <ThemeSwitch />
       </nav>
     </header>
-    <StatusNotes v-if="!activeTab && !qrVisible" :error="error" :notice="notice" :restart="restartRequired" :bili-restart="bili.restartRequired" :busy="!!busy" @apply="applyRestart" />
+    <StatusNotes v-if="!activeTab && !qrVisible" :error="visibleError" :notice="notice" :restart="restartRequired" :bili-restart="bili.restartRequired" :busy="!!busy" @apply="applyRestart" />
 
     <main class="workspace" :inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined" :aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined">
       <div class="stage">
@@ -352,7 +355,7 @@ async function logoutAccount(){
     </footer>
 
     <LauncherDialog v-if="activeTab" :key="activeTab" :title="{api:'接口与音质',advanced:'高级设置',logs:'运行状态与脱敏日志'}[activeTab]" @dismiss="activeTab=''">
-      <StatusNotes :error="error" :notice="notice" :restart="restartRequired" :bili-restart="bili.restartRequired" :busy="!!busy" @apply="applyRestart" />
+      <StatusNotes :error="visibleError" :notice="notice" :restart="restartRequired" :bili-restart="bili.restartRequired" :busy="!!busy" @apply="applyRestart" />
       <template v-if="activeTab==='logs'">
         <p v-if="!logs.length" class="help">暂无日志，服务运行消息会显示在这里。</p>
         <div ref="logContainer" class="log-list" tabindex="0" aria-label="脱敏日志">

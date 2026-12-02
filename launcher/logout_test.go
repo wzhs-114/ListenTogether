@@ -12,6 +12,7 @@ import (
 
 	"launcher/pkg/config"
 	"launcher/pkg/personal"
+	"launcher/pkg/secretbox"
 )
 
 type personalFileState struct {
@@ -48,6 +49,12 @@ func readPersonalState(t *testing.T, path string) personalFileState {
 	if err = json.Unmarshal(data, &state); err != nil {
 		t.Fatal(err)
 	}
+	if state.Cookie != "" && !strings.HasPrefix(state.Cookie, secretbox.Prefix) {
+		t.Fatal("personal cookie was stored in plaintext")
+	}
+	if state.Cookie, err = secretbox.Unseal(state.Cookie); err != nil {
+		t.Fatal(err)
+	}
 	return state
 }
 
@@ -66,7 +73,8 @@ func assertNoNeteaseCredential(t *testing.T, file string) {
 	if err = json.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("%s unreadable: %v", file, err)
 	}
-	if cfg.AuthorName != "author-kept" || cfg.ChatMaxHistorySize != 77 || cfg.QueueMaxSize != 88 {
+	if cfg.NeteaseCookie != "" || !strings.HasPrefix(cfg.AdminPassword, secretbox.Prefix) ||
+		cfg.AuthorName != "author-kept" || cfg.ChatMaxHistorySize != 77 || cfg.QueueMaxSize != 88 {
 		t.Fatalf("%s lost unrelated settings: %+v", file, cfg)
 	}
 }

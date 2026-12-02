@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"launcher/pkg/secretbox"
 )
 
 func TestMigrationPreservesSettingsAndAddsDefaults(t *testing.T) {
@@ -26,17 +28,90 @@ func TestMigrationPreservesSettingsAndAddsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	backup, _ := os.ReadFile(p + ".bak")
-	if string(backup) != string(old) {
-		t.Fatal("backup was not preserved")
+	previous, err := Decode(backup)
+	if err != nil || previous.ServerPort != "8123" || previous.NeteaseCookie != "MUSIC_U=synthetic" ||
+		strings.Contains(string(backup), "MUSIC_U=synthetic") || !strings.Contains(string(backup), secretbox.Prefix) {
+		t.Fatal("backup did not preserve the previous encrypted login and port")
 	}
 	c, err = Read(p)
 	if err != nil || c.NeteaseCookie != "MUSIC_U=updated" {
 		t.Fatal("new config not persisted")
 	}
 }
+
+func TestReadUpgradesOldBackupIndependently(t *testing.T) {
+	for _, main := range []string{"absent", "already encrypted", "old plaintext"} {
+		t.Run(main, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "launcher_config.json")
+			if main == "already encrypted" {
+				c := Defaults()
+				c.AdminPassword = "current-password"
+				if err := c.SaveTo(p); err != nil {
+					t.Fatal(err)
+				}
+			} else if main == "old plaintext" {
+				if err := os.WriteFile(p, []byte(`{"adminPassword":"current-password"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const old = `{"serverPort":"8991","adminPassword":"old-password","theme":"midnight","NeteaseCookie":"MUSIC_U=older","biliCookie":""}`
+			if err := os.WriteFile(p+".bak", []byte(old), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Read(p); err != nil {
+				t.Fatal(err)
+			}
+			safe, err := os.ReadFile(p + ".bak")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(safe, &doc); err != nil {
+				t.Fatal(err)
+			}
+			c, err := Decode(safe)
+			if err != nil || c.AdminPassword != "old-password" || c.NeteaseCookie != "MUSIC_U=older" || c.ServerPort != "8991" ||
+				strings.Contains(string(safe), "old-password") || strings.Contains(string(safe), "MUSIC_U=older") ||
+				strings.Count(string(safe), secretbox.Prefix) != 2 || doc["biliCookie"] != "" || doc["theme"] != "midnight" {
+				t.Fatal("lost backup data or left an unprotected field")
+			}
+			if main == "absent" {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Fatal("invented a new primary config")
+				}
+			}
+			if _, err := Read(p); err != nil {
+				t.Fatal(err)
+			}
+			again, err := os.ReadFile(p + ".bak")
+			if err != nil || string(again) != string(safe) {
+				t.Fatal("re-encrypted an already upgraded backup")
+			}
+		})
+	}
+}
+
+func TestMigrationProtectsRepeatedCaseVariantsWithoutChangingLogin(t *testing.T) {
+	data := []byte(`{"adminPassword":"stale-cleartext","AdminPassword":"effective-password","adminPassword":null,"theme":"kept"}`)
+	legacy, err := Decode(data)
+	if err != nil || legacy.AdminPassword != "effective-password" {
+		t.Fatal("invalid legacy fixture")
+	}
+	protected, changed, err := ProtectRecord(data)
+	if err != nil || !changed || strings.Contains(string(protected), "stale-cleartext") || strings.Contains(string(protected), "effective-password") {
+		t.Fatal("left a plaintext field behind")
+	}
+	again, err := Decode(protected)
+	if err != nil || *again != *legacy {
+		t.Fatal("changed the effective account during migration")
+	}
+}
 func TestMalformedConfigNeverOverwritten(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "launcher_config.json")
 	os.WriteFile(p, []byte(`{"broken"`), 0600)
+	if err := os.WriteFile(p+".bak", []byte(`{"adminPassword":"recoverable-old-password","serverPort":"8193"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Read(p); err == nil {
 		t.Fatal("malformed config accepted")
 	}
@@ -46,6 +121,12 @@ func TestMalformedConfigNeverOverwritten(t *testing.T) {
 	b, _ := os.ReadFile(p)
 	if string(b) != `{"broken"` {
 		t.Fatal("original changed")
+	}
+	backup, err := os.ReadFile(p + ".bak")
+	recovery, decodeErr := Decode(backup)
+	if err != nil || decodeErr != nil || strings.Contains(string(backup), "recoverable-old-password") ||
+		recovery.AdminPassword != "recoverable-old-password" || recovery.ServerPort != "8193" {
+		t.Fatal("did not secure the usable restore point")
 	}
 }
 func TestSaveWithoutNeteaseScrubsConfigAndBothBackups(t *testing.T) {

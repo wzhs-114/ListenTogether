@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"launcher/pkg/config"
 	"launcher/pkg/gateway"
@@ -9,6 +10,7 @@ import (
 	"launcher/pkg/personal"
 	"launcher/pkg/process"
 	"launcher/pkg/profile"
+	"launcher/pkg/secretbox"
 	"launcher/pkg/tunnel"
 	"net"
 	"net/http"
@@ -27,6 +29,7 @@ type App struct {
 	mu                  sync.Mutex
 	cfg                 *config.AppConfig
 	configErr           error
+	personalUpgradeErr  error
 	manager             *process.ServiceManager
 	remote              *tunnel.Controller
 	lifecycleMu         sync.Mutex
@@ -111,6 +114,15 @@ func newLauncherShell() *App {
 func (a *App) loadVaultConfig() {
 	migrationErr := a.migrateOnFirstUse(config.GetBaseDir())
 	a.cfg, a.configErr = config.Read(a.configPath)
+	if errors.Is(a.configErr, secretbox.ErrUnseal) {
+		// The usable fields are present; keep the form and QR recovery open.
+		// GetVaultStatus reports which credentials still need attention.
+		a.configErr = nil
+	}
+	a.personalUpgradeErr = personal.UpgradeExisting(a.personalPath)
+	if errors.Is(a.personalUpgradeErr, secretbox.ErrUnseal) {
+		a.personalUpgradeErr = nil // Report from the live record until a successful personal login.
+	}
 	if a.cfg == nil {
 		a.cfg = config.Defaults()
 	}
@@ -139,10 +151,13 @@ func (a *App) SaveConfig(c config.AppConfig, replaceBiliCookie bool) error {
 		return a.configErr
 	}
 	if a.manager != nil && a.manager.GetStatuses()["NETEASE_API"] && c.NeteaseAPIPort != a.cfg.NeteaseAPIPort {
-		return fmt.Errorf("请先停止服务，再修改接口端口")
+		return fmt.Errorf("网易云接口仍在运行。请先点击「停止一起听」（仅接口运行时点击「停止后台服务」），再修改「网易云接口端口」")
 	}
-	if !replaceBiliCookie {
-		c.BiliCookie = a.cfg.BiliCookie
+	c = a.cfg.WithEdits(c, replaceBiliCookie)
+	if a.cfg.HasLockedCredentials() && c == *a.cfg {
+		// The UI saves before checking an account or opening a QR. Neither
+		// action should rotate a foreign file/backup before a verified login.
+		return nil
 	}
 	if err := c.SaveTo(a.configPath); err != nil {
 		return err
@@ -157,9 +172,13 @@ func (a *App) SaveConfig(c config.AppConfig, replaceBiliCookie bool) error {
 	return nil
 }
 func (a *App) setPlaybackCookie(cookie string) {
-	value := cookie
-	a.playbackCookie.Store(&value)
+	if a.cfg != nil && a.cfg.NeteaseLocked() {
+		a.playbackCookie.Store(nil)
+	} else {
+		a.playbackCookie.Store(&cookie)
+	}
 }
+func (a *App) playbackUnavailable() bool { return a.playbackCookie.Load() == nil }
 func (a *App) getPlaybackCookie() string {
 	if value := a.playbackCookie.Load(); value != nil {
 		return *value
@@ -177,7 +196,7 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		a.prepareAssets()
 		a.mu.Lock()
-		configErr, autoStart := a.configErr, a.cfg.AutoStart
+		configErr, autoStart := a.configErr, a.cfg.AutoStart && !a.cfg.HasLockedCredentials()
 		a.mu.Unlock()
 		if configErr != nil {
 			a.recordLifecycle("启动器配置无法读取")
@@ -193,7 +212,7 @@ func (a *App) startup(ctx context.Context) {
 }
 func (a *App) redactLog(msg string) string {
 	lower := strings.ToLower(msg)
-	for _, word := range []string{"cookie", "music_u", "sessdata", "authorization", "admin-password", "admin_password"} {
+	for _, word := range []string{"cookie", "music_u", "sessdata", "authorization", "admin-password", "admin_password", "adminpassword", secretbox.Prefix} {
 		if strings.Contains(lower, word) {
 			msg = "[SYSTEM] 已隐藏包含登录凭证的日志"
 			break
@@ -224,13 +243,6 @@ func (a *App) waitAssets() error {
 	case <-time.After(90 * time.Second):
 		return fmt.Errorf("配套组件仍在准备，请稍后重试")
 	}
-}
-func checkPort(host, port string) error {
-	l, err := net.Listen("tcp", net.JoinHostPort(host, port))
-	if err != nil {
-		return err
-	}
-	return l.Close()
 }
 func (a *App) ensureManager() {
 	if a.manager != nil {
@@ -290,11 +302,9 @@ func (a *App) ensureAPI() error {
 	if a.manager.GetStatuses()["NETEASE_API"] && a.apiReady {
 		return nil
 	}
-	if err := checkPort("127.0.0.1", a.cfg.NeteaseAPIPort); err != nil {
+	if err := a.checkServicePort(neteasePort, "127.0.0.1", a.cfg.NeteaseAPIPort); err != nil {
 		a.recordLifecycle("网易云启动：接口端口不可用")
-		return fmt.Errorf("网易云服务无法启动，本机端口 %s 无法使用。\n"+
-			"① 先关闭其他 MusicParty 窗口后重试。如果只剩当前窗口，按 Ctrl+Shift+Esc 打开任务管理器，在「详细信息」中找到 netease-api.exe，右键打开文件所在的位置。确认是当前 MusicParty 的 bin 目录后，结束该任务再重试。也可以重启电脑来清理残留进程。\n"+
-			"② 仍然失败时，打开「高级」，修改「网易云接口端口」（例如 3001），点击「保存配置」后重试。", a.cfg.NeteaseAPIPort)
+		return err
 	}
 	exe := filepath.Join(a.getBinDir(), "netease-api.exe")
 	if err := a.manager.StartProcess("NETEASE_API", exe, config.GetBaseDir(), []string{"HOST=127.0.0.1", "PORT=" + a.cfg.NeteaseAPIPort, "NPM_CONFIG_OFFLINE=true"}); err != nil {
@@ -351,7 +361,7 @@ func (a *App) StartServices() error {
 	a.javaReady = false
 	a.playerURL = ""
 	if strings.TrimSpace(a.cfg.AdminPassword) == "" {
-		return fmt.Errorf("请先设置管理员密码，再启动一起听")
+		return fmt.Errorf("请先设置管理员密码，再启动本机听歌房")
 	}
 	if biliLoginQA && !net.ParseIP(a.cfg.ServerIP).IsLoopback() {
 		return fmt.Errorf("验收版只能在 127.0.0.1 或 ::1 启动房间")
@@ -362,11 +372,9 @@ func (a *App) StartServices() error {
 	if err := a.cfg.Validate(); err != nil {
 		return err
 	}
-	if err := checkPort(a.cfg.ServerIP, a.cfg.ServerPort); err != nil {
+	if err := a.checkServicePort(roomPort, a.cfg.ServerIP, a.cfg.ServerPort); err != nil {
 		a.recordLifecycle("房间启动：服务端口不可用")
-		return fmt.Errorf("听歌服务无法启动，端口 %s 无法使用。\n"+
-			"① 先关闭其他 MusicParty 窗口后重试。\n"+
-			"② 仍然失败时，打开「基础」，修改「服务端口」（例如 8081），点击「保存配置」，再点「启动一起听」。", a.cfg.ServerPort)
+		return err
 	}
 	binDir := a.getBinDir()
 	javaExe := filepath.Join(binDir, "jre", "bin", "java.exe")
