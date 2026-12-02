@@ -3,47 +3,25 @@
   <!-- 全局 Toast 挂载点 -->
   <ToastNotification ref="toastInstance" />
 
-  <div class="h-screen w-screen overflow-hidden font-sans">
+  <div class="h-screen w-full overflow-hidden font-sans">
     <AudioEngine />
-    <!-- 1. 认证遮罩 -->
-    <AuthOverlay @unlocked="userStore.isAuthPassed = true" v-if="!userStore.isAuthPassed" />
+    <AuthOverlay v-if="!hasStarted" :saved-name="userStore.currentUser.name" @enter="startGame" />
 
-    <!-- 2. 启动页 (Start Screen) -->
-    <!-- 注意：点击 Connect 后，我们先不销毁它，直到 socket 连接成功，或者直接切换布局 -->
-    <div v-if="userStore.isAuthPassed && !hasStarted" class="absolute inset-0 z-[100] bg-medical-50 flex flex-col items-center justify-center space-y-8">
-      <div class="text-4xl font-black tracking-tighter text-medical-900">MUSIC PARTY</div>
-      <div class="font-mono text-xs text-medical-400 tracking-widest">SYSTEM READY</div>
-      <button
-        @click="startGame"
-        class="px-12 py-4 bg-strong text-on-strong font-bold text-xl hover:bg-accent hover:text-white transition-colors chamfer-br"
-      >
-        CONNECT
-      </button>
-    </div>
-
-    <!-- 3. 主界面 (当 hasStarted 为 true 时显示) -->
     <MainLayout v-if="hasStarted" v-show="!uiStore.visualsSuspended">
-      <!-- 中间插槽: 视觉控制台 -->
       <CenterConsole v-if="!uiStore.visualsSuspended" />
-
-      <!-- 底部插槽: 播放器 -->
-      <!-- 注意：这里不使用 v-if，而是 v-show，或者因为在 MainLayout 里是 slot，
-           只有 MainLayout 渲染了，它才会渲染。
-           关键是 useAudio 里的逻辑已经修好了，会自动处理播放。
-      -->
       <template #player>
         <PlayerControl />
       </template>
     </MainLayout>
 
-    <!-- 4. 全局弹窗 -->
-    <SearchModal :isOpen="uiStore.isSearchOpen" @close="uiStore.closeSearch()" />
-    <NamePromptModal />
-    <ChatOverlay v-if="hasStarted && (!uiStore.isLiteMode || settings.isImmersive)" />
-    <TutorialOverlay v-if="hasStarted && !uiStore.isLiteMode && !settings.isImmersive" />
-    <AdminAuthModal />
-    <AdminDashboard />
-    <SettingsModal />
+    <template v-if="hasStarted">
+      <SearchModal :isOpen="uiStore.isSearchOpen" @close="uiStore.closeSearch()" />
+      <NamePromptModal />
+      <ChatOverlay v-if="!uiStore.isLiteMode || settings.isImmersive" />
+      <AdminAuthModal />
+      <AdminDashboard />
+      <SettingsModal />
+    </template>
   </div>
 </template>
 
@@ -52,7 +30,6 @@ import { computed, onMounted, provide, ref } from 'vue';
 import { usePlayerStore } from './stores/player';
 import { useUserStore } from './stores/user';
 import { useUiStore } from './stores/ui';
-import { useAdminStore } from './stores/admin';
 import { useSettingsStore } from './stores/settings';
 import { useToast } from './composables/useToast';
 import { roomCoverKey, useRoomCover } from './composables/useRoomCover';
@@ -67,7 +44,6 @@ import SearchModal from './components/SearchModal.vue';
 import NamePromptModal from './components/NamePromptModal.vue';
 import ChatOverlay from './components/ChatOverlay.vue';
 import ToastNotification from './components/ToastNotification.vue';
-import TutorialOverlay from './components/TutorialOverlay.vue';
 import AdminAuthModal from './components/AdminAuthModal.vue';
 import AdminDashboard from './components/AdminDashboard.vue';
 import SettingsModal from './components/SettingsModal.vue';
@@ -76,7 +52,6 @@ import { isDevPreviewRequested } from './utils/devPreview';
 const player = usePlayerStore();
 const userStore = useUserStore();
 const uiStore = useUiStore();
-const adminStore = useAdminStore();
 const settings = useSettingsStore();
 // 显式开发预览（?preview=fixtures）时跳过房间密码与启动页；
 // 生产构建中该判定恒为 false。
@@ -90,9 +65,11 @@ provide(roomCoverKey, useRoomCover(player, coverActive));
 const toastInstance = ref(null);
 const { register, info } = useToast();
 
-const startGame = () => {
+const startGame = async ({ authorize, name }) => {
+  if (!await authorize()) return;
+  userStore.isAuthPassed = true;
   hasStarted.value = true;
-  player.connect();
+  player.connect(name);
   maybeShowPwaHint();
 };
 
@@ -104,10 +81,6 @@ const maybeShowPwaHint = () => {
     localStorage.setItem('mp_pwa_hint_shown', '1');
     info('想稳定后台播放？点浏览器菜单 → 添加到主屏幕');
   } catch (e) { /* localStorage 不可用时忽略 */ }
-};
-
-const handleSearchClick = () => {
-  uiStore.openSearch();
 };
 
 onMounted(() => {

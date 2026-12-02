@@ -1,67 +1,67 @@
 <template>
-  <div
-      class="group relative flex items-center gap-2 p-2 border hover:border-medical-300 transition-all mb-2 h-14"
-      :class="isFmMarker ? 'bg-accent/5 border-accent/30' : 'bg-surface border-medical-100'"
-  >
-    <!-- 序号 -->
-    <div v-if="index !== undefined" class="w-6 text-center font-mono text-xs text-medical-400">{{ String(index + 1).padStart(2, '0') }}</div>
-    <div v-else class="w-6 text-center font-mono text-xs text-medical-400">#</div>
+  <div class="px-0.5 pb-2">
+    <div class="queue-row group relative flex h-14 items-center gap-2 overflow-hidden rounded-xl border px-2.5"
+         :class="index === 0 || isFmMarker ? 'border-accent/25 bg-accent/10' : 'border-line/60 bg-surface-2/65 hover:bg-surface-2'">
+      <span v-if="index !== undefined" class="w-5 shrink-0 text-center text-[11px] tabular-nums"
+            :class="index === 0 ? 'font-semibold text-accent-ink' : 'text-muted'">{{ String(index + 1).padStart(2, '0') }}</span>
+      <span v-else class="size-1.5 shrink-0 rounded-full bg-line-strong" aria-hidden="true"></span>
 
-    <div class="flex-1 min-w-0">
-      <div class="flex items-center min-w-0">
-        <div class="text-sm font-bold text-medical-800 truncate">{{ item.music.name }}</div>
-        <span v-if="isFmMarker" class="ml-1 flex-shrink-0 px-1 bg-accent text-white text-[8px] font-mono font-bold">FM</span>
-      </div>
-      <div class="flex justify-between items-center">
-        <div v-if="!item.status || item.status === 'READY'" class="text-xs text-medical-500 truncate">
-          {{ item.music.artists[0] }}
+      <div class="min-w-0 flex-1">
+        <div class="flex min-w-0 items-center gap-1.5">
+          <span class="truncate text-sm font-semibold text-title" :title="item.music.name">{{ item.music.name }}</span>
+          <span v-if="item.music.platform === 'bilibili'" class="shrink-0 rounded-full bg-surface-3 px-1.5 text-[10px] font-medium text-content">B站</span>
+          <span v-else-if="isFmMarker" class="shrink-0 rounded-full bg-accent/15 px-1.5 text-[10px] text-accent-ink">电台</span>
+          <Pin v-if="priorityLabel" class="size-3 shrink-0 text-accent-ink" :aria-label="priorityLabel" role="img"><title>{{ priorityLabel }}</title></Pin>
         </div>
-
-        <!-- 下载中状态：显示闪烁的 LOADING -->
-        <div v-else-if="item.status === 'DOWNLOADING' || item.status === 'PENDING'" class="text-xs font-mono font-bold text-accent animate-pulse flex items-center gap-1">
-          <Loader2 class="w-3 h-3 animate-spin" /> LOADING...
-        </div>
-
-        <!-- 失败状态 -->
-        <div v-else-if="item.status === 'FAILED'" class="text-xs font-mono font-bold text-red-500">
-          DOWNLOAD FAILED
-        </div>
-        <div class="text-[10px] text-medical-300 bg-medical-50 px-1 border border-medical-100">
-          {{ userStore.resolveName(item.enqueuedBy.token, item.enqueuedBy.name) }}
+        <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
+          <span v-if="item.status === 'FAILED'" class="shrink-0 text-danger-ink">加载失败</span>
+          <span v-else-if="item.status === 'DOWNLOADING' || item.status === 'PENDING'" class="shrink-0 text-sync-ink">缓存准备中…</span>
+          <span class="truncate text-muted">{{ item.music.artists?.join(' / ') }}</span>
         </div>
       </div>
-    </div>
 
-    <!-- 操作遮罩 -->
-    <div v-if="!userStore.isGuest && !isFmMarker" class="absolute inset-y-0 right-0 bg-surface/90 px-2 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-      <button @click="player.topSong(item.queueId)" title="Top" class="p-1 hover:text-accent"><ArrowUpToLine class="w-4 h-4"/></button>
-      <button @click="player.removeSong(item.queueId)" title="Remove" class="p-1 hover:text-red-500"><Trash2 class="w-4 h-4"/></button>
-    </div>
+      <span class="max-w-[47%] shrink-0 truncate rounded-full px-2 py-0.5 text-[11px] font-medium"
+            :class="index === 0 ? 'bg-accent/15 text-accent-ink' : 'bg-surface-3 text-content'" :title="requesterLabel">
+        {{ requesterLabel }}
+      </span>
 
-    <!-- 标记置顶的歌曲 -->
-    <div v-if="item.priority === 'GLOBAL_TOP'" class="absolute top-0 right-0 w-2 h-2 bg-accent" title="全局置顶"></div>
-    <div v-else-if="item.priority === 'USER_TOP'" class="absolute top-0 right-0 w-3 h-3 bg-accent [clip-path:polygon(100%_0,0_0,100%_100%)]" title="个人置顶"></div>
+      <div v-if="!userStore.isGuest && !isFmMarker" class="queue-actions absolute inset-y-0 right-0 flex items-center gap-0.5 bg-surface px-1.5 shadow-sm">
+        <button type="button" class="room-icon" title="置顶" :aria-label="`置顶 ${item.music.name}`" @click="player.topSong(item.queueId)"><ArrowUpToLine class="size-4" /></button>
+        <button type="button" class="room-icon hover:text-danger-ink" title="删除" :aria-label="`删除 ${item.music.name}`" @click="player.removeSong(item.queueId)"><Trash2 class="size-4" /></button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue';
+import { ArrowUpToLine, Pin, Trash2 } from 'lucide-vue-next';
 import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
-import { Trash2, ArrowUpToLine, Loader2 } from 'lucide-vue-next';
 
 const props = defineProps({
-  item: {
-    type: Object,
-    required: true
-  },
-  index: {
-    type: Number,
-    default: undefined
-  }
+  item: { type: Object, required: true },
+  index: { type: Number, default: undefined }
 });
-
 const player = usePlayerStore();
 const userStore = useUserStore();
 const isFmMarker = computed(() => props.item.music.platform === 'netease-fm');
+const requesterLabel = computed(() => {
+  const { token, name } = props.item.enqueuedBy;
+  const requester = isFmMarker.value ? '私人电台' : `${userStore.resolveName(token, name)} 点的`;
+  return props.index === 0 ? `下一首 · ${requester}` : requester;
+});
+const priorityLabel = computed(() => ({ GLOBAL_TOP: '全局置顶', USER_TOP: '个人置顶' })[props.item.priority]);
 </script>
+
+<style scoped>
+.queue-actions { opacity: 0; pointer-events: none; transition: opacity 140ms ease; }
+.queue-row:hover .queue-actions, .queue-row:focus-within .queue-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .queue-actions { position: static; opacity: 1; pointer-events: auto; padding: 0; background: transparent; box-shadow: none; }
+  .queue-actions button { width: 1.5rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .queue-actions { transition: none; }
+}
+</style>

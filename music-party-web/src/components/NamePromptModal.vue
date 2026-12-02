@@ -1,35 +1,18 @@
-<!-- File: music-party-web/src/components/NamePromptModal.vue -->
 <template>
-  <div v-if="userStore.showNameModal" class="fixed inset-0 z-[300] bg-scrim/85 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-surface p-6 w-full max-w-sm chamfer-br shadow-2xl relative">
-      <!-- 装饰条 -->
-      <div class="absolute top-0 left-0 w-2 h-full bg-accent"></div>
-
-      <h2 class="text-xl font-black text-medical-900 mb-2">IDENTIFICATION REQUIRED</h2>
-      <p class="text-xs font-sans text-medical-500 mb-6 leading-relaxed">
-        在操作之前，先给自己取个名字吧<br>
-        也可以在用户列表中点击自己的名字重命名
-      </p>
-
-      <input
-          v-model="inputName"
-          @keyup.enter="confirm"
-          placeholder="ENTER CODENAME"
-          class="w-full bg-medical-50 border border-medical-200 p-3 outline-none focus:border-accent font-bold mb-4 text-medical-900 placeholder-medical-300"
-          autofocus
-      />
-      
-      <div v-if="errorMsg || userStore.renameError" class="text-xs text-red-500 font-bold mb-4 animate-pulse">{{ errorMsg || userStore.renameError }}</div>
-
-      <div class="flex gap-2">
-        <button @click="userStore.showNameModal = false" class="flex-1 py-3 text-xs font-bold text-medical-400 hover:bg-medical-50">
-          CANCEL
-        </button>
-        <button @click="confirm" class="flex-1 bg-strong text-on-strong font-bold py-3 hover:bg-accent hover:text-white transition-colors">
-          CONFIRM
-        </button>
+  <div v-if="userStore.showNameModal" class="room-modal-inset fixed inset-0 z-[300] grid place-items-center bg-scrim/45 p-4 backdrop-blur-sm">
+    <form class="room-glass w-full max-w-sm rounded-2xl p-6" role="dialog" aria-modal="true"
+          aria-labelledby="name-prompt-title" @submit.prevent="confirm" @keydown.esc="cancel">
+      <h2 id="name-prompt-title" class="mb-2 text-xl font-bold text-title">给自己取个房间称呼</h2>
+      <p class="mb-5 text-sm leading-relaxed text-muted">点歌和聊天时，朋友会看到这个称呼。之后也可以在在线成员里修改。</p>
+      <label class="room-field-label" for="room-nickname">房间称呼</label>
+      <input id="room-nickname" v-model="inputName" class="room-input" placeholder="输入称呼"
+             autocomplete="nickname" maxlength="20" required autofocus />
+      <p v-if="errorMsg || userStore.renameError" class="mt-3 text-sm text-danger-ink" role="alert">{{ errorMsg || userStore.renameError }}</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" class="room-secondary" @click="cancel">取消</button>
+        <button type="submit" class="room-primary">确认称呼</button>
       </div>
-    </div>
+    </form>
   </div>
 </template>
 
@@ -37,6 +20,7 @@
 import { ref, watch } from 'vue';
 import { useUserStore } from '../stores/user';
 import { usePlayerStore } from '../stores/player';
+import { normalizeNicknameForServer } from '../utils/preferredNickname.js';
 
 const userStore = useUserStore();
 const playerStore = usePlayerStore();
@@ -48,17 +32,20 @@ watch(inputName, () => {
   userStore.renameError = '';
 });
 
-const confirm = () => {
+function cancel() {
+  userStore.showNameModal = false;
   userStore.renameError = '';
-  const name = inputName.value.trim();
-  if(!name) return;
+  inputName.value = '';
+  userStore.setPostNameAction(null);
+}
 
-  if (name.toLowerCase().startsWith('guest') || name.startsWith('游客')) {
-    errorMsg.value = '不能使用“游客”作为正式名字';
+function confirm() {
+  userStore.renameError = '';
+  const name = normalizeNicknameForServer(inputName.value);
+  if (!name) {
+    errorMsg.value = '请输入有效称呼，不要以 Guest 或「游客」开头。';
     return;
   }
-
-  // 调用 renameUser，等待后端 socket 确认后关闭
   playerStore.renameUser(name);
-};
+}
 </script>

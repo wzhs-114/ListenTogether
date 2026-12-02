@@ -1,285 +1,143 @@
-<!-- src/components/layout/MainLayout.vue -->
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue';
-import { Search, Users, ListMusic, X, Minimize2, Maximize2, Volume2, Activity, Settings, Sun, Moon, Monitor } from 'lucide-vue-next';
+import { computed, onMounted, watch } from 'vue';
+import { X, Minimize2, Maximize2, Volume2, Settings, Plus, Users, Headphones, Music2 } from 'lucide-vue-next';
 import UserList from '../UserList.vue';
 import QueueList from '../QueueList.vue';
 import CoverImage from '../CoverImage.vue';
+import RoomBrand from '../RoomBrand.vue';
+import MemberAvatar from '../MemberAvatar.vue';
 import { useUserStore } from '../../stores/user';
 import { useUiStore } from '../../stores/ui';
 import { usePlayerStore } from '../../stores/player';
 import { useSettingsStore } from '../../stores/settings';
 import { getCoverProxyUrl } from '../../utils/cover';
 
-const emit = defineEmits(['search']);
 const userStore = useUserStore();
 const uiStore = useUiStore();
 const playerStore = usePlayerStore();
 const settings = useSettingsStore();
 
-const themeIcon = computed(() => ({ system: Monitor, light: Sun, dark: Moon }[settings.themeMode] || Monitor));
-const themeLabel = computed(() => ({ system: '跟随系统', light: '浅色', dark: '深色' }[settings.themeMode] || '跟随系统'));
-
-onMounted(() => {
-  uiStore.fetchConfig();
+const requesterId = computed(() => playerStore.nowPlaying?.enqueuedById);
+const friends = computed(() => {
+  const users = userStore.onlineUsers;
+  const requester = users.find(user => user.token === requesterId.value);
+  return (requester ? [requester, ...users.filter(user => user !== requester)] : users).slice(0, 5);
+});
+const customAuthor = computed(() => {
+  const name = uiStore.authorName?.trim();
+  return name && !/^(thornex|pluviiter)$/i.test(name) ? name : '';
 });
 
-const mobileQueueOpen = ref(false);
-const mobileUserOpen = ref(false);
-
-const toggleMobileQueue = () => {
-  mobileQueueOpen.value = !mobileQueueOpen.value;
-  if(mobileQueueOpen.value) mobileUserOpen.value = false;
-};
-
-const toggleMobileUser = () => {
-  mobileUserOpen.value = !mobileUserOpen.value;
-  if(mobileUserOpen.value) mobileQueueOpen.value = false;
-};
-
-const handleSearchClick = () => {
-  uiStore.openSearch();
-}
-
-// 切换沉浸/普通模式时关闭临时浮层，避免状态残留
-watch(() => settings.isImmersive, () => {
-  mobileQueueOpen.value = false;
-  mobileUserOpen.value = false;
-  uiStore.closeDrawer();
-});
+onMounted(() => uiStore.fetchConfig());
+watch(() => settings.isImmersive, () => uiStore.closeDrawer());
 </script>
 
 <template>
-  <div
-      class="h-[100dvh] w-screen flex flex-col relative overflow-hidden"
-      :class="settings.isImmersive ? 'immersive-root' : 'bg-medical-50'"
-  >
-    <!-- 1. 顶部栏 Header -->
-    <header v-if="!uiStore.isLiteMode && !settings.isImmersive" class="h-14 bg-surface border-b border-medical-200 flex justify-between items-center px-4 md:px-6 flex-shrink-0 relative z-50">
-      <div class="flex items-center gap-2 flex-shrink-0">
-        <div class="w-2.5 h-2.5 md:w-3 md:h-3 bg-accent flex-shrink-0"></div>
-        <div class="flex items-baseline gap-1">
-          <a href="https://github.com/PluvIIter/MusicParty" target="_blank" class="font-black text-sm sm:text-base md:text-xl tracking-tighter text-medical-900 whitespace-nowrap hover:text-accent transition-colors">MUSIC PARTY</a>
-          <span class="hidden sm:inline text-medical-300 font-mono font-normal text-[10px] md:text-xs whitespace-nowrap">by {{ uiStore.authorName }}</span>
-        </div>
+  <div class="h-[100dvh] w-full flex flex-col relative overflow-hidden"
+       :class="settings.isImmersive ? 'immersive-root' : 'bg-canvas'">
+    <header v-if="!uiStore.isLiteMode && !settings.isImmersive"
+            class="room-header relative z-50 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/85 px-2.5 backdrop-blur-xl sm:px-5">
+      <div class="flex min-w-0 items-center gap-3">
+        <RoomBrand />
+        <span v-if="customAuthor" class="hidden max-w-28 truncate border-l border-line pl-3 text-xs text-muted 2xl:inline">{{ customAuthor }}</span>
       </div>
-
-      <div class="flex items-center gap-1.5 md:gap-4">
-        <!-- 移动端：显示人数按钮 -->
-        <button
-            id="tutorial-rename-mobile"
-            @click="toggleMobileUser"
-            class="md:hidden relative flex items-center justify-center w-9 h-9 bg-medical-50 border border-medical-200 text-medical-500 hover:text-medical-900 transition-colors overflow-hidden group rounded-sm transform-gpu"
-            :class="{ 'bg-medical-200 text-medical-900 border-medical-300': mobileUserOpen }"
-        >
-          <span
-              class="absolute inset-0 flex items-center justify-center font-black text-4xl leading-none text-accent/15 pointer-events-none z-0 select-none scale-110 font-mono"
-          >
-            {{ userStore.onlineUsers.length > 9 ? 'N' : userStore.onlineUsers.length }}
+      <div class="flex shrink-0 items-center gap-0.5 sm:gap-2">
+        <button id="tutorial-rename-mobile" type="button"
+                class="flex h-8 items-center gap-2 rounded-full bg-surface-2 px-2 text-xs font-medium text-content hover:bg-surface-3 sm:px-3"
+                :aria-expanded="uiStore.activeDrawer === 'users'" title="在线成员" @click="uiStore.toggleDrawer('users')">
+          <span v-if="friends.length" class="hidden items-center -space-x-1.5 lg:flex">
+            <MemberAvatar v-for="user in friends" :key="user.token" :name="user.name" class="size-[22px] border border-surface text-[10px]"
+                          :requesting="user.token === requesterId"
+                          :liked="playerStore.nowPlaying?.likedUserIds?.includes(user.token)" />
           </span>
-          <Users class="w-5 h-5 relative z-10" />
+          <Users class="size-4 lg:hidden" aria-hidden="true" />
+          <span class="tabular-nums">{{ userStore.onlineUsers.length }}<span class="sr-only sm:not-sr-only"> 人在线</span></span>
+          <span v-if="playerStore.streamListenerCount > 0" class="sr-only border-l border-line pl-2 text-muted xl:not-sr-only">
+            {{ playerStore.streamListenerCount }} 位直播听众
+          </span>
         </button>
-
-        <!-- 设置入口（个人 / 房间管理） -->
-        <button
-            @click="settings.openSettings('personal')"
-            class="md:hidden flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 border border-medical-200 bg-medical-50 hover:bg-medical-100 text-medical-600 hover:text-medical-900 transition-all rounded-sm"
-            title="设置"
-            aria-label="打开设置"
-        >
-          <Settings class="w-4 h-4" />
+        <button id="tutorial-search" type="button" class="room-primary min-h-8 gap-1 px-2.5 text-xs sm:px-3"
+                aria-label="+ 点一首歌" title="点一首歌" @click="uiStore.openSearch()">
+          <Plus class="size-4" aria-hidden="true" /><span class="hidden sm:inline">点一首歌</span>
         </button>
-
-        <!-- 精简模式按钮 -->
-        <button
-            @click="uiStore.toggleLiteMode"
-            class="flex items-center justify-center w-9 h-9 md:w-10 md:h-9 border border-medical-200 bg-medical-50 hover:bg-medical-100 text-medical-600 transition-all rounded-sm"
-            title="精简模式"
-        >
-          <Minimize2 class="w-4 h-4" />
-        </button>
-
-        <!-- 搜索按钮 -->
-        <button id="tutorial-search" @click="handleSearchClick" class="flex items-center justify-center w-9 h-9 md:w-auto md:h-9 md:px-4 border border-accent bg-accent hover:bg-accent-hover font-bold text-sm text-white transition-all rounded-sm gap-2">
-          <Search class="w-4 h-4" />
-          <span class="hidden md:inline">SEARCH</span>
-        </button>
+        <button id="tutorial-immersive" type="button" class="room-icon" title="沉浸播放" aria-label="沉浸播放"
+                @click="settings.setImmersive(!settings.isImmersive)"><Headphones class="size-4" /></button>
+        <button type="button" class="room-icon" title="精简模式" aria-label="精简模式"
+                @click="uiStore.toggleLiteMode"><Minimize2 class="size-4" /></button>
+        <button type="button" class="room-icon" title="设置" aria-label="打开设置"
+                @click="settings.openSettings('personal')"><Settings class="size-4" /></button>
       </div>
     </header>
 
-    <!-- 2. 主体内容区（沉浸播放时为铺满网页的舞台） -->
-    <div
-        v-if="!uiStore.isLiteMode || settings.isImmersive"
-        :class="settings.isImmersive ? 'absolute inset-0' : 'flex-1 flex overflow-hidden relative'"
-    >
-      <aside v-if="!settings.isImmersive" class="w-44 2xl:w-52 bg-medical-50 border-r border-medical-200 hidden md:flex flex-col overflow-hidden">
-        <div class="flex-1 overflow-y-auto">
-          <UserList />
-        </div>
-        <!-- 侧栏设置入口 -->
-        <div class="flex-shrink-0 border-t border-medical-200 p-2.5">
-          <button
-              @click="settings.openSettings('personal')"
-              class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12px] font-medium text-medical-500 transition-colors hover:bg-medical-100 hover:text-medical-900"
-              title="设置"
-          >
-            <component :is="themeIcon" class="w-4 h-4" />
-            <span>设置</span>
-            <span class="ml-auto font-mono text-[10px] text-medical-400">{{ themeLabel }}</span>
-          </button>
-        </div>
-      </aside>
-
-      <main :class="settings.isImmersive ? 'absolute inset-0 z-10' : 'flex-1 bg-medical-100/30 relative flex flex-col overflow-hidden z-10'">
+    <!-- 沉浸舞台依旧独占播放窗，不参与普通模式的两栏布局。 -->
+    <div v-if="!uiStore.isLiteMode || settings.isImmersive"
+         :class="settings.isImmersive ? 'absolute inset-0' : 'relative flex min-h-0 flex-1 overflow-hidden'">
+      <main :class="settings.isImmersive ? 'absolute inset-0 z-10' : 'relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden'">
         <slot></slot>
       </main>
-
-      <aside v-if="!settings.isImmersive" class="w-56 2xl:w-64 bg-surface border-l border-medical-200 hidden md:block overflow-hidden">
+      <aside v-if="!settings.isImmersive" class="hidden w-72 shrink-0 overflow-hidden border-l border-line bg-surface/75 backdrop-blur-xl lg:block xl:w-80">
         <QueueList />
       </aside>
-
-      <!-- 普通模式：移动端临时列表入口 -->
-      <template v-if="!settings.isImmersive">
-        <div class="md:hidden absolute top-4 right-4 z-40">
-          <button id="tutorial-queue-mobile" @click="toggleMobileQueue" class="p-2 bg-surface shadow border border-medical-200 rounded-sm">
-            <ListMusic class="w-5 h-5 text-medical-600"/>
-          </button>
-        </div>
-
-        <Transition name="slide-fade">
-          <div v-if="mobileQueueOpen" class="md:hidden absolute inset-0 bg-surface z-30 pt-4 overflow-y-auto overscroll-contain">
-            <div class="px-4 pb-2 border-b border-medical-100 mb-2 flex justify-between">
-              <span class="text-xs font-mono text-medical-400">QUEUE</span>
-              <button @click="mobileQueueOpen = false"><X class="w-4 h-4"/></button>
-            </div>
-            <QueueList />
-          </div>
-        </Transition>
-
-        <Transition name="slide-fade">
-          <div v-if="mobileUserOpen" class="md:hidden absolute inset-0 bg-medical-50 z-30 pt-4 overflow-y-auto overscroll-contain">
-            <div class="px-4 pb-2 border-b border-medical-200 mb-2 flex justify-between">
-              <span class="text-xs font-mono text-medical-400">OPERATIVES</span>
-              <button @click="mobileUserOpen = false"><X class="w-4 h-4"/></button>
-            </div>
-            <UserList />
-          </div>
-        </Transition>
-      </template>
-
     </div>
 
-    <!-- 3. 精简模式视图 -->
-    <div v-else class="flex-1 flex flex-col items-center justify-center bg-medical-50 relative overflow-hidden p-4 md:p-6">
-      <!-- 背景装饰 -->
-      <div class="absolute inset-0 z-0 pointer-events-none opacity-40">
-        <div class="absolute inset-0 bg-[linear-gradient(rgba(17,24,39,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(17,24,39,0.03)_1px,transparent_1px)] bg-[size:32px_32px]"></div>
-        <div class="absolute top-0 left-0 w-full h-full bg-[repeating-linear-gradient(45deg,transparent,transparent_20px,rgba(0,0,0,0.02)_20px,rgba(0,0,0,0.02)_21px)]"></div>
-      </div>
-
-      <div class="relative z-10 w-full max-w-lg flex flex-col items-center gap-10">
-        <!-- 头部状态 (文案简化) -->
-        <div class="flex items-center gap-3 text-[10px] text-medical-400 tracking-[0.2em] uppercase font-sans">
-          <Activity class="w-3 h-3 text-accent" />
-          <span>精简模式</span>
-        </div>
-
-        <!-- 核心显示卡片 -->
-        <div class="w-full bg-surface border border-medical-200 shadow-2xl relative p-5 md:p-8 chamfer-br">
-           <!-- 四角修饰 -->
-          <div class="absolute top-2 left-2 w-2 h-2 border-t border-l border-medical-300"></div>
-          <div class="absolute top-2 right-2 w-2 h-2 border-t border-r border-medical-300"></div>
-          <div class="absolute bottom-2 left-2 w-2 h-2 border-b border-l border-medical-300"></div>
-          <div class="absolute bottom-2 right-2 w-2 h-2 border-b border-r border-medical-300"></div>
-
-          <div class="flex flex-col md:flex-row items-center gap-8">
-            <!-- 封面区 -->
-            <div class="relative flex-shrink-0">
-               <div class="w-24 h-24 border-2 border-medical-100 flex items-center justify-center bg-medical-50 shadow-inner overflow-hidden">
-                  <CoverImage :src="playerStore.nowPlaying?.music.coverUrl" :fallback-src="getCoverProxyUrl(playerStore.nowPlaying?.music)" class="w-full h-full object-cover" />
-               </div>
-               <!-- 状态环 -->
-               <div v-if="playerStore.nowPlaying && !playerStore.isPaused" class="absolute -inset-2 border border-accent/20 rounded-full border-dashed"></div>
-            </div>
-
-            <!-- 歌曲信息区 -->
-            <div class="flex-1 min-w-0 flex flex-col items-center md:items-start text-center md:text-left font-sans">
-               <span class="text-[10px] font-mono text-accent mb-1 tracking-widest uppercase">正在播放</span>
-               <h2 class="text-2xl md:text-3xl font-black text-medical-900 tracking-tighter leading-tight mb-2 line-clamp-2">
-                 {{ playerStore.nowPlaying?.music.name || '系统待机' }}
-               </h2>
-               <div class="flex items-center gap-2 text-sm font-bold text-medical-500">
-                 <span class="w-2 h-2 bg-medical-200"></span>
-                 {{ playerStore.nowPlaying?.music.artists.join(' / ') || '无内容' }}
-               </div>
-            </div>
+    <div v-else class="room-entry flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6">
+      <section class="room-glass my-auto w-full max-w-lg rounded-2xl p-6 sm:p-8" aria-labelledby="lite-heading">
+        <h1 id="lite-heading" class="mb-5 flex items-center gap-2 text-sm font-semibold text-muted">
+          <Headphones class="size-4 text-accent-ink" /> 精简模式
+        </h1>
+        <div class="flex items-center gap-4">
+          <div class="grid size-20 shrink-0 place-items-center overflow-hidden rounded-xl bg-surface-2 text-muted sm:size-24">
+            <CoverImage v-if="playerStore.nowPlaying" :src="playerStore.nowPlaying.music.coverUrl"
+                        :fallback-src="getCoverProxyUrl(playerStore.nowPlaying.music)" class="size-full object-cover" />
+            <Music2 v-else class="size-7" />
+          </div>
+          <div class="min-w-0">
+            <h2 class="line-clamp-2 text-xl font-bold leading-tight text-title sm:text-2xl">{{ playerStore.nowPlaying?.music.name || '等待点歌开场…' }}</h2>
+            <p v-if="playerStore.nowPlaying" class="mt-1 truncate text-sm text-muted">{{ playerStore.nowPlaying.music.artists.join(' / ') }}</p>
           </div>
         </div>
-
-        <!-- 音量控制 -->
-        <div class="w-full max-w-[320px] bg-surface border border-medical-200 p-4 flex flex-col gap-3 shadow-sm">
-           <div class="flex justify-between items-center text-[10px] font-mono text-medical-400 uppercase tracking-wider">
-              <span>音量</span>
-              <span class="text-medical-900 font-bold">{{ Math.round(uiStore.volume * 100) }}%</span>
-           </div>
-           <div class="flex items-center gap-3">
-              <Volume2 class="w-4 h-4 text-medical-400 flex-shrink-0" />
-              <div class="flex-1 flex items-center h-4">
-                 <input
-                    type="range" min="0" max="1" step="0.01"
-                    v-model.number="uiStore.volume"
-                    class="w-full accent-medical-900 h-1 bg-medical-100 rounded-none appearance-none cursor-pointer"
-                 />
-              </div>
-           </div>
+        <div class="mt-6 border-t border-line pt-4">
+          <label for="lite-volume" class="flex justify-between text-sm text-content">
+            <span>音量</span><span class="tabular-nums">{{ Math.round(uiStore.volume * 100) }}%</span>
+          </label>
+          <div class="mt-2 flex items-center gap-3">
+            <Volume2 class="size-4 shrink-0 text-muted" />
+            <input id="lite-volume" v-model.number="uiStore.volume" type="range" min="0" max="1" step="0.01"
+                   class="w-full cursor-pointer accent-accent-ink" />
+          </div>
         </div>
-        
-        <!-- 与个人设置共用同一个后台画面开关 -->
-        <label class="flex items-center gap-2 cursor-pointer group select-none">
-           <input type="checkbox" v-model="uiStore.autoLiteMode" class="peer sr-only" />
-           <div class="relative w-8 h-4 rounded-full transition-colors duration-300 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-accent"
-                :class="uiStore.autoLiteMode ? 'bg-accent' : 'bg-medical-200'">
-              <div class="absolute left-0.5 top-0.5 w-3 h-3 bg-white rounded-full transition-transform duration-300" 
-                   :style="{ transform: uiStore.autoLiteMode ? 'translateX(16px)' : 'translateX(0)' }"></div>
-           </div>
-           <span class="text-xs text-medical-600 group-hover:text-medical-900">
-              后台暂停画面更新
-           </span>
+        <label class="mt-5 flex cursor-pointer items-center gap-2 text-sm text-content">
+          <input v-model="uiStore.autoLiteMode" type="checkbox" class="peer sr-only" />
+          <span class="relative h-5 w-9 rounded-full bg-line-strong peer-checked:bg-accent peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-accent-ink">
+            <span class="absolute left-0.5 top-0.5 size-4 rounded-full bg-surface shadow-sm"
+                  :class="{ 'translate-x-4': uiStore.autoLiteMode }"></span>
+          </span>
+          后台暂停画面更新
         </label>
-
-        <!-- 退出动作 -->
-        <button
-            @click="uiStore.toggleLiteMode"
-            class="w-full bg-strong text-on-strong font-black py-4 flex items-center justify-center gap-4 transition-all hover:bg-accent hover:text-white hover:tracking-[0.2em] active:scale-[0.98] group shadow-xl"
-        >
-          <Maximize2 class="w-5 h-5 transition-transform group-hover:scale-110" />
-          <span class="text-sm tracking-widest uppercase">退出精简模式</span>
+        <button type="button" class="room-secondary mt-6 w-full gap-2" @click="uiStore.toggleLiteMode">
+          <Maximize2 class="size-4" /> 退出精简模式
         </button>
-      </div>
+      </section>
     </div>
 
     <div :class="settings.isImmersive ? 'absolute inset-x-0 bottom-0 z-40' : ''">
       <slot v-if="!uiStore.isLiteMode || settings.isImmersive" name="player"></slot>
     </div>
 
-    <!-- 队列/成员临时抽屉：底栏入口与普通/沉浸模式共用 -->
     <Transition name="slide-fade">
-      <div v-if="uiStore.activeDrawer" class="absolute inset-0 z-[80] flex">
+      <div v-if="uiStore.activeDrawer" class="absolute inset-0 z-[80] flex" @keydown.esc="uiStore.closeDrawer()">
         <div class="flex-1 bg-scrim/35 backdrop-blur-[2px]" @click="uiStore.closeDrawer()"></div>
-        <div class="flex h-full w-[300px] max-w-[86vw] flex-col border-l border-medical-200 bg-surface shadow-2xl md:w-[340px]">
-          <div class="flex flex-shrink-0 items-center justify-between border-b border-medical-200 px-4 py-3">
-            <span class="text-sm font-semibold text-medical-900">
-              {{ uiStore.activeDrawer === 'queue' ? '播放队列' : '在线成员' }}
-            </span>
-            <button class="text-medical-400 transition-colors hover:text-medical-900" aria-label="关闭列表" @click="uiStore.closeDrawer()">
-              <X class="w-4 h-4" />
-            </button>
-          </div>
+        <section class="flex h-full w-[340px] max-w-[90vw] flex-col border-l border-line bg-surface shadow-2xl"
+                 role="dialog" aria-modal="true" aria-labelledby="drawer-heading">
+          <header class="flex shrink-0 items-center justify-between border-b border-line px-4 py-2.5">
+            <h2 id="drawer-heading" class="text-sm font-semibold text-title">{{ uiStore.activeDrawer === 'queue' ? '播放队列' : '在线成员' }}</h2>
+            <button type="button" class="room-icon" aria-label="关闭列表" @click="uiStore.closeDrawer()"><X class="size-4" /></button>
+          </header>
           <div class="min-h-0 flex-1 overflow-y-auto">
-            <QueueList v-if="uiStore.activeDrawer === 'queue'" />
+            <QueueList v-if="uiStore.activeDrawer === 'queue'" in-drawer />
             <UserList v-else />
           </div>
-        </div>
+        </section>
       </div>
     </Transition>
   </div>
@@ -291,30 +149,16 @@ watch(() => settings.isImmersive, () => {
   background-color: rgb(var(--mp-bg));
   background-color: var(--console-base, rgb(var(--mp-bg)));
 }
-</style>
 
-<style scoped>
-.slide-fade-enter-active, .slide-fade-leave-active { transition: all 0.3s ease; }
-.slide-fade-enter-from, .slide-fade-leave-to { transform: translateY(10px); opacity: 0; }
-
-/* 自定义 Range 样式以匹配工业风 */
-input[type=range]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  height: 14px;
-  width: 6px;
-  border-radius: 0;
-  background: rgb(var(--mp-strong));
-  cursor: pointer;
-  border: 1px solid white;
-  margin-top: -5px; /* 确保滑块在轨道中央 */
-  box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+@media (max-width: 399px) {
+  .room-header :deep(.room-brand-badge) { display: none; }
 }
-input[type=range]:hover::-webkit-slider-thumb {
-  background: rgb(var(--mp-accent));
+@media (min-width: 640px) and (max-width: 900px) {
+  .room-header :deep(.room-credit) { display: none; }
 }
-input[type=range]::-webkit-slider-runnable-track {
-  width: 100%;
-  height: 4px;
-  background: rgb(var(--mp-line));
+.slide-fade-enter-active, .slide-fade-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
+.slide-fade-enter-from, .slide-fade-leave-to { transform: translateX(8px); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .slide-fade-enter-active, .slide-fade-leave-active { transition: none; }
 }
 </style>

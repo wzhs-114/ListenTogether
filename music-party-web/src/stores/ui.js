@@ -17,7 +17,7 @@ export const useUiStore = defineStore('ui', () => {
     const backWords = ref('THORNEX');
 
     // 全局临时抽屉与搜索面板（底栏/头部/沉浸入口共用）
-    const activeDrawer = ref(null);   // 'queue' | 'members' | null
+    const activeDrawer = ref(null);   // 'queue' | 'users' | 'members' | null
     const isSearchOpen = ref(false);
 
     const toggleLiteMode = () => {

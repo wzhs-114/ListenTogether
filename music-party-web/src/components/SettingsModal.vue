@@ -9,18 +9,18 @@
         leave-to-class="opacity-0"
     >
       <div
-          v-if="settings.isOpen"
-          class="fixed inset-0 z-[108] flex items-center justify-center bg-scrim/55 p-4 backdrop-blur-sm"
+          v-if="settings.isOpen" @keydown.esc="settings.closeSettings()"
+          class="room-modal-inset fixed inset-0 z-[108] flex items-center justify-center bg-scrim/55 p-4 backdrop-blur-sm"
           @click.self="settings.closeSettings()"
       >
         <div
-            class="settings-readable flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+            role="dialog" aria-modal="true" aria-labelledby="settings-heading" class="settings-readable flex w-full flex-col overflow-hidden rounded-2xl room-glass"
             :class="isEmbeddedAdmin ? 'max-h-[92vh] max-w-[1200px]' : 'max-h-[86vh] max-w-[780px]'"
         >
           <!-- Header -->
           <div class="flex flex-shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 md:px-6">
             <div class="min-w-0">
-              <h2 class="flex items-center gap-2 text-base font-bold text-title">
+              <h2 id="settings-heading" class="flex items-center gap-2 text-base font-bold text-title">
                 <Settings class="h-4 w-4 text-accent" />
                 设置
               </h2>
@@ -110,7 +110,7 @@
                   <span class="min-w-0">
                     <span class="block text-sm font-medium text-title">铺满网页显示封面与歌词</span>
                     <span class="mt-1 block text-[13px] leading-relaxed text-muted">
-                      开启后收起顶部栏和常驻列表，底部播放控制仍可用；可随时从右上角退出。只影响本机。
+                      开启后收起顶部栏和常驻列表，底部播放控制仍可用；可随时从底部控制栏退出。只影响本机。
                     </span>
                   </span>
                   <input
@@ -144,10 +144,10 @@
                     <button type="button" :disabled="!player.nowPlaying"
                             :aria-pressed="player.localBufferHold"
                             @click="player.localBufferHold = !player.localBufferHold"
-                            class="rounded-lg border border-line px-3 py-2 text-sm font-medium disabled:opacity-50">
+                            class="room-secondary">
                       {{ player.localBufferHold ? '立即追上房间' : '本机等缓冲' }}
                     </button>
-                    <button type="button" @click="copyDiagnostics" class="rounded-lg border border-line px-3 py-2 text-sm">
+                    <button type="button" @click="copyDiagnostics" class="room-secondary">
                       复制播放诊断
                     </button>
                   </div>
@@ -316,7 +316,7 @@
                     <ShieldCheck v-else class="h-4 w-4" />
                     {{ loading ? '验证中…' : '验证并进入' }}
                   </button>
-                  <p v-if="errorMsg" class="text-[13px] text-red-500">{{ errorMsg }}</p>
+                  <p v-if="errorMsg" class="text-[13px] text-danger-ink">{{ errorMsg }}</p>
                 </form>
 
                 <p class="mt-4 text-[13px] leading-relaxed text-muted">

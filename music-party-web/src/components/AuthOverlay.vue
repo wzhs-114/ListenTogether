@@ -1,172 +1,175 @@
 <template>
-  <div v-if="!passed" class="fixed inset-0 z-[200] bg-medical-50 flex items-center justify-center p-4">
-    <div class="bg-surface p-8 shadow-2xl border border-medical-200 w-full max-w-md chamfer-br relative">
-      <!-- 装饰 -->
-      <div class="absolute top-0 left-0 w-2 h-full bg-strong"></div>
+  <div class="room-entry relative flex h-full flex-col overflow-y-auto bg-canvas">
+    <header class="flex min-h-12 shrink-0 flex-col justify-center gap-1 px-4 py-2 sm:px-6">
+      <RoomBrand />
+      <a class="text-[11px] text-muted sm:hidden" href="https://github.com/PluvIIter/MusicParty" target="_blank" rel="noopener noreferrer">
+        Based on MusicParty by PluvIIter
+      </a>
+    </header>
+    <main class="grid flex-1 place-items-center px-4 pb-8 pt-4 sm:pb-16">
+      <section class="room-glass w-full max-w-[440px] rounded-2xl p-6 sm:p-8" aria-labelledby="entry-title">
+        <div class="mb-5 inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-medium text-muted">
+          <span class="size-2 rounded-full" :class="entrance ? 'bg-live' : 'bg-line-strong'" aria-hidden="true"></span>
+          {{ entrance ? '房间入口已连接' : loading ? '正在连接房间入口…' : '房间入口暂未连接' }}
+        </div>
+        <h1 id="entry-title" class="mb-5 text-[24px] font-bold leading-snug tracking-tight text-title">
+          {{ isSetupMode ? '初始化听歌房访问方式' : '受邀加入朋友的听歌房' }}
+        </h1>
 
-      <div class="mb-6">
-        <h2 class="text-2xl font-black text-medical-900 tracking-tighter">
-          {{ isSetupMode ? 'INITIALIZE SYSTEM' : 'PbSECURITY ACCESS' }}
-        </h2>
-        <p class="text-xs font-mono text-medical-500 mt-1">
-          {{ isSetupMode ? 'PLEASE CONFIGURE ROOM ACCESS.' : 'RESTRICTED AREA. ENTER PASSCODE.' }}
-        </p>
-      </div>
+        <form v-if="entrance" class="space-y-4" @submit.prevent="submit">
+          <fieldset v-if="isSetupMode" class="space-y-2" :disabled="loading">
+            <legend class="sr-only">房间访问方式</legend>
+            <label v-for="option in setupOptions" :key="option.value"
+                   class="flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-sm text-content">
+              <input v-model="setupType" type="radio" name="room-access" :value="option.value" class="accent-accent-ink" />
+              {{ option.label }}
+            </label>
+          </fieldset>
 
-      <div class="space-y-4">
-        <input
-            v-if="!isSetupMode || (isSetupMode && setupType === 'password')"
-            v-model="inputPassword"
-            type="password"
-            :placeholder="isSetupMode ? 'SET NEW PASSWORD' : 'INPUT PASSWORD'"
-            @keyup.enter="handleAction"
-            class="w-full bg-medical-50 border border-medical-200 p-3 outline-none focus:border-accent font-mono text-center tracking-widest text-lg"
-            autofocus
-        />
-
-        <button
-            v-if="!isSetupMode || setupType === 'password'"
-            @click="handleAction"
-            :disabled="loading"
-            class="w-full bg-strong text-on-strong font-bold py-3 hover:bg-accent hover:text-white transition-colors disabled:opacity-50"
-        >
-          {{ loading ? 'VERIFYING...' : (isSetupMode ? 'CONFIRM PASSWORD' : 'UNLOCK') }}
-        </button>
-
-        <div v-if="isSetupMode && setupType === 'initial'" class="space-y-3">
-          <button
-              @click="setupType = 'password'"
-              class="w-full bg-strong text-on-strong font-bold py-3 hover:bg-accent hover:text-white transition-colors chamfer-br"
-          >
-            SET PASSWORD PROTECTION
-          </button>
-
-          <div class="relative flex py-2 items-center">
-            <div class="flex-grow border-t border-medical-200"></div>
-            <span class="flex-shrink-0 mx-4 text-medical-300 text-xs font-mono">OR</span>
-            <div class="flex-grow border-t border-medical-200"></div>
+          <div v-if="needsPassword">
+            <label for="entry-password" class="room-field-label">房间访问密码</label>
+            <div class="relative">
+              <input id="entry-password" v-model="password" :type="showPassword ? 'text' : 'password'"
+                     :autocomplete="isSetupMode ? 'new-password' : 'current-password'"
+                     :disabled="loading" required placeholder="输入房间访问密码" class="room-input pr-12" />
+              <button type="button" class="room-icon absolute inset-y-0 right-1 my-auto"
+                      :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
+                <component :is="showPassword ? EyeOff : Eye" class="size-4" />
+              </button>
+            </div>
           </div>
 
-          <button
-              @click="setupNoPassword"
-              class="w-full bg-surface border border-medical-300 text-medical-500 font-bold py-3 hover:bg-medical-100 transition-colors hover:text-medical-900"
-          >
-            NO PASSWORD (PUBLIC)
+          <div>
+            <label for="entry-name" class="room-field-label">你在房间里的称呼</label>
+            <input id="entry-name" v-model="nickname" autocomplete="nickname" :disabled="loading"
+                   maxlength="20" :placeholder="initialName ? '留空沿用原称呼' : '可以留空'" class="room-input" />
+          </div>
+
+          <p class="flex gap-2 text-xs leading-relaxed text-muted">
+            <Heart class="mt-0.5 size-4 shrink-0 text-heart-ink" aria-hidden="true" />
+            听歌时点亮个人红心仅同步至本机网易云歌单，登录凭证不发给房主
+          </p>
+
+          <p v-if="message" class="text-sm text-danger-ink" role="alert">{{ message }}</p>
+          <button type="submit" class="room-primary min-h-11 w-full gap-2" :disabled="loading">
+            {{ loading ? '正在验证…' : isSetupMode ? '开启并进入听歌房' : '推门进入听歌房' }}
+            <ArrowRight class="size-4" aria-hidden="true" />
           </button>
-        </div>
-
-        <button
-            v-if="isSetupMode && setupType === 'password'"
-            @click="setupType = 'initial'"
-            class="w-full text-xs text-medical-400 hover:text-medical-900 mt-2 underline"
-        >
-          &lt; BACK
-        </button>
-
-      </div>
-
-      <div v-if="errorMsg" class="mt-4 text-center text-red-500 font-mono text-xs animate-pulse">
-        > ERROR: {{ errorMsg }}
-      </div>
-    </div>
+        </form>
+        <template v-else-if="message">
+          <p class="mb-4 text-sm text-danger-ink" role="alert">{{ message }}</p>
+          <button type="button" class="room-primary min-h-11 w-full" @click="checkStatus">重新连接</button>
+        </template>
+      </section>
+    </main>
   </div>
 </template>
 
 <script setup>
-import {ref, onMounted} from 'vue';
-import {authApi} from '../api/auth';
-import {STORAGE_KEYS} from '../constants/keys';
+import { computed, onMounted, ref, watch } from 'vue';
+import { ArrowRight, Eye, EyeOff, Heart } from 'lucide-vue-next';
+import { authApi } from '../api/auth';
+import { STORAGE_KEYS } from '../constants/keys';
+import { normalizeNicknameForServer } from '../utils/preferredNickname.js';
+import RoomBrand from './RoomBrand.vue';
 
-const emit = defineEmits(['unlocked']);
+const props = defineProps({ savedName: { type: String, default: '' } });
+const emit = defineEmits(['enter']);
+const entrance = ref(null); // setup | locked | ready
+const isSetupMode = computed(() => entrance.value === 'setup');
+const setupType = ref('password');
+const setupOptions = [
+  { value: 'password', label: '设置访问密码' },
+  { value: 'public', label: '公开无密码直接开启' }
+];
+const needsPassword = computed(() => entrance.value === 'locked' || (isSetupMode.value && setupType.value === 'password'));
+const password = ref('');
+const showPassword = ref(false);
+const initialName = normalizeNicknameForServer(props.savedName) ? props.savedName : '';
+const nickname = ref(initialName);
+const message = ref('');
+const loading = ref(true);
 
-const passed = ref(false);
-const isSetupMode = ref(false);
-const setupType = ref('initial'); // 'initial' | 'password'
-const inputPassword = ref('');
-const errorMsg = ref('');
-const loading = ref(false);
+watch([password, nickname, setupType], () => { message.value = ''; });
 
-const checkStatus = async () => {
+function rememberPassword(value) {
+  if (value) localStorage.setItem(STORAGE_KEYS.ROOM_PASSWORD, value);
+  else localStorage.removeItem(STORAGE_KEYS.ROOM_PASSWORD);
+}
+
+async function verifyPassword(value) {
+  const result = await authApi.verify(value);
+  if (result?.valid !== true) throw new Error('Room password was not verified');
+}
+
+async function checkStatus() {
   loading.value = true;
+  message.value = '';
   try {
-    // 🟢 修复点：直接获取数据，不再需要 .data
-    // 我们的 api/client.js 里的拦截器已经帮我们把 data 取出来了
-    const data = await authApi.getStatus();
-    const {isSetup, hasProtection} = data;
-
-    if (!isSetup) {
-      isSetupMode.value = true;
-    } else {
-      if (!hasProtection) {
-        passed.value = true;
-        emit('unlocked');
-      } else {
-        const cachedPass = localStorage.getItem(STORAGE_KEYS.ROOM_PASSWORD);
-        if (cachedPass) {
-          await verify(cachedPass, true);
-        }
-      }
+    const { isSetup, hasProtection } = await authApi.getStatus();
+    if (typeof isSetup !== 'boolean' || typeof hasProtection !== 'boolean') throw new Error('Invalid entry status');
+    if (!isSetup || !hasProtection) {
+      rememberPassword('');
+      entrance.value = isSetup ? 'ready' : 'setup';
+      return;
     }
-  } catch (e) {
-    console.error("Auth Status Error:", e); // 在控制台打印真实错误
-    errorMsg.value = "CONNECTION FAILED";
+    entrance.value = 'locked';
+    const cached = localStorage.getItem(STORAGE_KEYS.ROOM_PASSWORD);
+    if (!cached) return;
+    try {
+      await verifyPassword(cached);
+      entrance.value = 'ready';
+    } catch (error) {
+      if (error.response?.status === 401) rememberPassword('');
+      else message.value = verificationMessage(error);
+    }
+  } catch {
+    message.value = '未能连接房间入口，请检查邀请链接和网络后重试。';
   } finally {
     loading.value = false;
   }
-};
+}
 
-const verify = async (pwd, isAuto = false) => {
-  try {
-    await authApi.verify(pwd);
-    localStorage.setItem(STORAGE_KEYS.ROOM_PASSWORD, pwd);
-    passed.value = true;
-    emit('unlocked');
-  } catch (e) {
-    if (!isAuto) {
-      errorMsg.value = "INVALID PASSWORD";
-      inputPassword.value = '';
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.ROOM_PASSWORD);
-    }
-  }
-};
+function verificationMessage(error) {
+  if (error.response?.status === 401) return '房间访问密码不正确，请重试。';
+  if (error.response?.status === 429) return '尝试次数过多，请稍后再试。';
+  return '暂时无法验证房间密码，请重试。';
+}
 
-const setup = async () => {
-  if (!inputPassword.value) {
-    errorMsg.value = "PASSWORD CANNOT BE EMPTY";
-    return;
-  }
-  await performSetup(inputPassword.value);
-};
-
-const setupNoPassword = async () => {
-  await performSetup("");
-};
-
-const performSetup = async (pwd) => {
+async function authorize() {
+  if (entrance.value === 'ready') return true;
+  const setup = isSetupMode.value;
+  const value = needsPassword.value ? password.value : '';
   loading.value = true;
   try {
-    await authApi.setup(pwd);
-    if (pwd) localStorage.setItem(STORAGE_KEYS.ROOM_PASSWORD, pwd);
-    passed.value = true;
-    emit('unlocked');
-  } catch (e) {
-    errorMsg.value = "SETUP FAILED";
+    await (setup ? authApi.setup(value) : verifyPassword(value));
+    rememberPassword(value);
+    return true;
+  } catch (error) {
+    if (setup && error.response?.status === 403) {
+      await checkStatus();
+      if (!message.value) message.value = '房间访问方式已变更，请确认后进入。';
+    } else {
+      message.value = setup ? '未能初始化听歌房，请重试。' : verificationMessage(error);
+    }
+    return false;
+  } finally {
     loading.value = false;
   }
-};
+}
 
-const handleAction = () => {
-  if (loading.value) return;
-  errorMsg.value = '';
-  if (isSetupMode.value) {
-    setup();
-  } else {
-    verify(inputPassword.value);
+function submit() {
+  if (loading.value || !entrance.value) return;
+  message.value = '';
+  const typed = nickname.value.trim();
+  const name = typed === initialName.trim() ? '' : normalizeNicknameForServer(typed);
+  if (typed && typed !== initialName.trim() && !name) {
+    message.value = '房间称呼不能以 Guest 或「游客」开头，也不能包含控制字符。';
+    return;
   }
-};
+  // 仍在原始提交手势中。App 等验证成功才开启房间连接。
+  emit('enter', { authorize, name });
+}
 
-onMounted(() => {
-  checkStatus();
-});
+onMounted(checkStatus);
 </script>

@@ -1,7 +1,7 @@
 <template>
   <div
       class="player-root h-16 items-center gap-3 px-4 md:px-6 pt-3 relative z-50"
-      :class="settings.isImmersive ? 'player-immersive' : 'bg-surface shadow-lg'"
+      :class="settings.isImmersive ? 'player-immersive' : 'player-standard bg-surface/95 backdrop-blur-xl'"
   >
     <!-- 底栏上沿进度条：视觉线 2px，命中区 12px，键盘可达 -->
     <div
@@ -26,21 +26,30 @@
         <span
             v-for="(marker, index) in likeMarkers"
             :key="index"
-            class="absolute top-1/2 z-20 h-1 w-1 -translate-y-1/2 rounded-full bg-accent/80"
+            class="absolute top-1/2 z-20 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-room-like"
             :style="{ left: (marker / (durationMs || 1)) * 100 + '%' }"
         ></span>
 
         <div
             class="absolute inset-y-0 left-0 rounded-full transition-all duration-200 ease-linear"
-            :class="player.isErrorState ? 'bg-red-500' : 'bg-accent'"
+            :class="player.isErrorState ? 'bg-danger-ink' : 'bg-accent'"
             :style="{ width: progressPercent + '%' }"
         ></div>
       </div>
 
+      <span v-if="roomLiveMs !== null" class="room-position absolute top-px z-30"
+            :style="{ left: `clamp(5px, ${(roomLiveMs / durationMs) * 100}%, calc(100% - 5px))` }"
+            :title="`房间 ${formatDuration(roomLiveMs)}`">
+        <span class="room-position-label absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-sync-ink shadow-sm">
+          房间 {{ formatDuration(roomLiveMs) }}
+        </span>
+        <span class="block size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] border border-surface bg-sync-ink"></span>
+      </span>
+
       <div
-          v-if="canSeek"
+          v-if="canSeek || roomLiveMs !== null"
           class="progress-thumb pointer-events-none absolute top-0 h-2.5 w-2.5 -translate-y-1/2 rounded-full border-2 border-surface bg-accent shadow transition-opacity duration-150"
-          :class="isDragging || isKeyboardAdjusting
+          :class="isDragging || isKeyboardAdjusting || roomLiveMs !== null
             ? 'opacity-100'
             : 'opacity-0 group-hover/progress:opacity-100 group-focus-within/progress:opacity-100'"
           :style="{ left: `calc(${progressPercent}% - 5px)` }"
@@ -56,7 +65,7 @@
     </div>
 
     <!-- 左侧：歌名/歌手 + 房间点赞 / 个人网易云收藏 -->
-    <div class="flex min-w-0 flex-1 items-center gap-2 md:pr-12">
+    <div class="player-left flex min-w-0 flex-1 items-center gap-2 md:pr-12">
       <div class="min-w-0 flex-1">
         <h2 class="min-w-0">
           <button
@@ -64,90 +73,55 @@
               type="button"
               @click="openSourcePage"
               class="block max-w-full truncate border-0 bg-transparent p-0 text-left text-base font-semibold leading-tight transition-colors duration-300 cursor-pointer hover:text-accent scene-title"
-              :class="!player.connected ? 'text-orange-600 animate-pulse' : ''"
+              :disabled="!player.connected || !nowPlaying"
               title="打开歌曲来源页面"
               aria-label="打开歌曲来源页面"
           >
             {{
               !player.connected
-                  ? '!CONNECTION LOST!'
-                  : (nowPlaying ? nowPlaying.music.name : 'WAITING FOR SIGNAL...')
+                  ? '连接已断开，正在重连…'
+                  : (nowPlaying ? nowPlaying.music.name : '等待点歌开场…')
             }}
           </button>
         </h2>
 
-        <p v-if="nowPlaying && (player.localBufferHold || player.isBuffering || player.isErrorState)"
-           class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight"
-           :class="player.isErrorState ? 'text-red-600' : 'text-accent'"
-        >
-          <span role="status" class="min-w-0 truncate">
-            {{ player.localBufferHold ? '本机等缓冲' : player.isErrorState ? '本机声音恢复失败' : '缓冲中…' }}
+        <p v-if="nowPlaying" class="player-detail mt-0.5 flex min-w-0 items-center gap-2 text-xs leading-tight scene-muted">
+          <span v-if="!settings.isImmersive" class="shrink-0 tabular-nums">
+            {{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}
           </span>
-          <button v-if="player.localBufferHold || !player.isErrorState"
-                  type="button" class="shrink-0 underline underline-offset-2 hover:opacity-80"
-                  :aria-pressed="player.localBufferHold"
-                  @click="player.localBufferHold = !player.localBufferHold">
-            {{ player.localBufferHold ? '追上房间' : '等缓冲' }}
-          </button>
-          <button
-              v-if="!player.localBufferHold"
-              type="button"
-              class="shrink-0 underline underline-offset-2 hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
-              :disabled="player.isPaused"
-              :title="player.isPaused ? '房间已暂停，恢复播放后可重试' : '仅重试本机播放，不改变房间播放状态'"
-              @click="retryAudio"
-          >
-            重试本机播放
-          </button>
-          <button
-              v-if="player.isErrorState"
-              type="button"
-              class="shrink-0 underline underline-offset-2 hover:text-red-700"
-              title="复制本机脱敏播放诊断（不含完整 URL、账号或密码）"
-              aria-label="复制播放诊断"
-              @click="copyAudioDiagnostics"
-          >
-            复制诊断
-          </button>
-        </p>
-        <p v-else class="mt-0.5 truncate text-xs leading-tight transition-colors duration-300 scene-muted"
-           :class="!player.connected ? 'text-orange-500 animate-pulse' : ''"
-        >
-          {{
-            !player.connected
-                ? 'RECONNECT SERVER...'
-                : (nowPlaying ? nowPlaying.music.artists.join(' / ') : 'SYSTEM STANDBY')
-          }}
+          <span class="truncate">{{ nowPlaying.music.artists?.join(' / ') }}</span>
         </p>
       </div>
 
       <!-- 房间点赞（保留 sendLike / likedUserIds / likeMarkers 语义） -->
       <button
           class="ctl-btn"
-          :class="hasLiked ? 'is-active' : ''"
+          :class="[hasLiked ? 'is-active' : '', !settings.isImmersive && 'feedback-pill feedback-room']"
           :disabled="!nowPlaying || hasLiked"
           :aria-pressed="hasLiked"
           :title="hasLiked ? '已点赞当前歌曲' : '点赞当前歌曲'"
-          :aria-label="hasLiked ? '已点赞当前歌曲' : '点赞当前歌曲'"
+          :aria-label="settings.isImmersive ? (hasLiked ? '已点赞当前歌曲' : '点赞当前歌曲') : roomLikeLabel"
           @click="handleRoomLike"
       >
         <ThumbsUp class="w-5 h-5" :class="hasLiked ? 'fill-current' : ''" :stroke-width="1.75" />
+        <span v-if="!settings.isImmersive" class="feedback-text hidden md:inline">{{ roomLikeLabel }}</span>
       </button>
 
       <!-- 个人网易云收藏（仅本人可见，是否可点由个人登录/平台决定） -->
       <button
           class="ctl-btn"
-          :class="personalLiked ? 'heart-active' : ''"
+          :class="[personalLiked ? 'heart-active' : '', !settings.isImmersive && 'feedback-pill feedback-heart']"
           :disabled="personalButtonDisabled"
           :aria-pressed="personalLiked"
           :title="personalButtonTitle"
-          :aria-label="personalButtonTitle"
+          :aria-label="settings.isImmersive ? personalButtonTitle : `个人红心：${personalButtonTitle}`"
           @click="handlePersonalLike"
       >
         <Heart class="w-5 h-5" :class="personalLiked ? 'fill-current' : ''" :stroke-width="1.75" />
+        <span v-if="!settings.isImmersive" class="feedback-text hidden md:inline">个人红心</span>
       </button>
 
-      <div class="hidden xl:block font-mono text-xs flex-shrink-0 scene-muted">
+      <div v-if="settings.isImmersive" class="hidden xl:block font-mono text-xs flex-shrink-0 scene-muted">
          <span v-if="player.isLoading" class="text-accent animate-pulse">同步中…</span>
          <span v-else>{{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}</span>
       </div>
@@ -176,7 +150,7 @@
           @click="player.playPrevious"
       >
           <SkipBack class="w-5 h-5" :stroke-width="1.75" />
-          <div v-if="player.previousVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full shadow-sm">
+          <div v-if="player.previousVotes > 0" class="absolute -top-1 -right-1 bg-accent text-on-accent text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full shadow-sm">
               {{ player.previousVotes }}
           </div>
       </button>
@@ -204,10 +178,10 @@
           :aria-label="skipBtnTitle"
       >
           <SkipForward class="w-5 h-5" :stroke-width="1.75" />
-          <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full shadow-sm">
+          <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-on-accent text-[10px] font-bold px-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full shadow-sm">
               {{ player.currentVotes }}
           </div>
-          <div v-if="player.isVoteSkipEnabled && canVote && waitTimeLeft > 0" class="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-deep text-on-deep text-[11px] px-1.5 py-0.5 rounded opacity-0 group-hover/skip:opacity-100 transition-opacity whitespace-nowrap">
+          <div v-if="player.isVoteSkipEnabled && canVote && waitTimeLeft > 0" class="absolute bottom-full left-1/2 -translate-x-1/2 bg-deep text-on-deep text-[11px] px-1.5 py-0.5 rounded opacity-0 group-hover/skip:opacity-100 transition-opacity whitespace-nowrap">
               {{ waitTimeLeft }}s 后可投票
           </div>
       </button>
@@ -215,6 +189,12 @@
     </div>
 
     <div class="player-right hidden md:flex flex-shrink-0 items-center gap-1.5">
+      <button v-if="!settings.isImmersive && settings.desktopLyricsAvailable" type="button" class="ctl-btn lyrics-pill"
+              title="桌面歌词" aria-label="桌面歌词" :aria-pressed="settings.desktopLyricsEnabled"
+              @click="settings.desktopLyricsEnabled = !settings.desktopLyricsEnabled">
+        <Captions class="size-[17px]" />
+        <span class="hidden lg:inline">桌面歌词</span>
+      </button>
       <!-- 队列入口：普通/沉浸都用同一临时抽屉 -->
       <button class="ctl-btn" title="播放队列" aria-label="播放队列" @click="ui.toggleDrawer('queue')">
         <ListMusic class="w-5 h-5" :stroke-width="1.75" />
@@ -257,7 +237,7 @@
 
       <div
           ref="volumeTrackRef"
-          class="w-24 h-9 flex items-center relative cursor-pointer touch-none group/volume"
+          class="volume-track w-24 h-9 flex items-center relative cursor-pointer touch-none group/volume"
           @mousedown="handleVolumeMouseDown"
       >
         <div class="w-full h-1 scene-track rounded-full relative">
@@ -270,7 +250,7 @@
         </div>
       </div>
 
-      <div class="w-8 text-xs font-mono scene-muted text-right">
+      <div class="volume-number w-8 text-xs tabular-nums scene-muted text-right">
         {{ Math.round(ui.volume * 100) }}%
       </div>
     </div>
@@ -280,16 +260,7 @@
         <ListMusic class="w-[18px] h-[18px]" :stroke-width="1.75" />
       </button>
       <button
-          v-if="!settings.isImmersive"
-          id="tutorial-download-mobile"
-          @click="downloadCurrentMusic"
-          class="ctl-btn ctl-btn-sm"
-          title="下载当前歌曲"
-          aria-label="下载当前歌曲"
-      >
-        <Download class="w-[18px] h-[18px]" :stroke-width="1.75" />
-      </button>
-      <button
+          v-if="settings.isImmersive"
           class="ctl-btn ctl-btn-sm"
           :disabled="isPreviousDisabled"
           :title="previousTitle"
@@ -299,6 +270,7 @@
         <SkipBack class="w-[18px] h-[18px]" :stroke-width="1.75" />
       </button>
       <button
+          v-if="settings.isImmersive"
           id="tutorial-random-mobile"
           @click="player.cyclePlayMode"
           :disabled="!player.connected || player.isPlayModeLocked"
@@ -332,7 +304,7 @@
           :aria-label="skipBtnTitle"
       >
           <SkipForward class="w-[18px] h-[18px]" :stroke-width="1.75" />
-          <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-white text-[10px] font-bold px-1 min-w-[12px] h-3 flex items-center justify-center rounded-full shadow-sm">
+          <div v-if="player.isVoteSkipEnabled && canVote && player.currentVotes > 0" class="absolute -top-1 -right-1 bg-accent text-on-accent text-[10px] font-bold px-1 min-w-[12px] h-3 flex items-center justify-center rounded-full shadow-sm">
               {{ player.currentVotes }}
           </div>
       </button>
@@ -345,12 +317,70 @@
       >
         <Minimize2 class="w-[18px] h-[18px]" :stroke-width="1.75" />
       </button>
+      <div v-if="!settings.isImmersive" class="relative" @focusout="closeMobileTools" @keydown.esc.stop="dismissMobileTools">
+        <button ref="mobileToolsButton" type="button" class="ctl-btn ctl-btn-sm" title="更多播放工具"
+                aria-label="更多播放工具" :aria-expanded="mobileToolsOpen" @click="mobileToolsOpen = !mobileToolsOpen">
+          <Ellipsis class="size-5" />
+        </button>
+        <div v-if="mobileToolsOpen" class="room-glass absolute bottom-12 right-0 z-40 w-44 rounded-2xl p-2 text-sm text-content">
+          <button type="button" class="mobile-tool" :disabled="isPreviousDisabled" @click="player.playPrevious(); mobileToolsOpen = false">
+            <SkipBack class="size-4" /> {{ previousTitle }}
+          </button>
+          <button id="tutorial-random-mobile" type="button" class="mobile-tool" :disabled="!player.connected || player.isPlayModeLocked" @click="player.cyclePlayMode">
+            <ListOrdered v-if="player.playMode === 'SEQUENTIAL'" class="size-4" />
+            <Shuffle v-else-if="player.playMode === 'SHUFFLE'" class="size-4" />
+            <Repeat1 v-else class="size-4" />
+            {{ modeTitle }}
+          </button>
+          <button id="tutorial-download-mobile" type="button" class="mobile-tool" @click="downloadCurrentMusic(); mobileToolsOpen = false">
+            <Download class="size-4" /> 下载当前歌曲
+          </button>
+          <button v-if="settings.desktopLyricsAvailable" type="button" class="mobile-tool" :aria-pressed="settings.desktopLyricsEnabled"
+                  @click="settings.desktopLyricsEnabled = !settings.desktopLyricsEnabled">
+            <Captions class="size-4" /> 桌面歌词
+          </button>
+          <button type="button" class="mobile-tool" @click="toggleMute">
+            <VolumeX v-if="ui.volume === 0" class="size-4" /><Volume2 v-else class="size-4" />
+            {{ ui.volume === 0 ? '取消静音' : '静音' }}
+          </button>
+          <input type="range" min="0" max="1" step="0.01" :value="ui.volume" aria-label="音量"
+                 class="mx-2 my-2 w-[calc(100%_-_1rem)] accent-accent-ink"
+                 @input="ui.setVolume(Number($event.target.value))" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div v-if="!settings.isOpen && nowPlaying && (player.localBufferHold || player.isBuffering || player.isErrorState)"
+       class="buffer-notice pointer-events-none absolute inset-x-0 bottom-[74px] z-[55] flex justify-center px-3">
+    <div class="room-glass pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1.5 rounded-2xl border-sync-ink/25 px-2.5 py-2 text-xs md:rounded-full">
+      <span role="status" class="flex items-center gap-2 pl-1.5 font-medium" :class="player.isErrorState ? 'text-danger-ink' : 'text-sync-ink'">
+        <CircleAlert v-if="player.isErrorState" class="size-4 shrink-0" />
+        <Loader2 v-else class="size-4 shrink-0 motion-safe:animate-spin" />
+        <span v-if="player.isErrorState">本机声音恢复失败</span>
+        <span v-else-if="player.localBufferHold">本机等缓冲中<span v-if="!player.isPaused && player.connected" class="font-normal text-muted">（仅你暂缓，朋友仍在继续听）</span></span>
+        <span v-else>本机缓冲中…</span>
+      </span>
+      <template v-if="player.localBufferHold && !player.isErrorState">
+        <span class="inline-flex items-center gap-1 rounded-full bg-sync-ink/10 px-2 py-1 font-medium text-sync-ink"><Check class="size-3.5" />缓好自动追上</span>
+        <button type="button" class="buffer-action" @click="player.localBufferHold = false">立即追上房间</button>
+      </template>
+      <template v-else>
+        <button v-if="!player.isErrorState" type="button" class="buffer-action buffer-primary"
+                @click="player.localBufferHold = true">本机等缓冲</button>
+        <button type="button" class="buffer-action" :disabled="player.isPaused"
+                :title="player.isPaused ? '房间已暂停，恢复播放后可重试' : '仅重试本机播放，不改变房间播放状态'"
+                @click="retryAudio">重试本机播放</button>
+        <button v-if="player.isErrorState" type="button" class="buffer-action" title="复制本机脱敏播放诊断"
+                aria-label="复制播放诊断" @click="copyAudioDiagnostics">复制诊断</button>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useIntervalFn } from '@vueuse/core';
 import { usePlayerStore } from '../stores/player';
 import { useUiStore } from '../stores/ui';
 import { useUserStore } from '../stores/user';
@@ -361,7 +391,7 @@ import { adminApi } from '../api/admin';
 import { formatDuration } from '../utils/format';
 import { isPersonalLikeSupported, PERSONAL_UNAVAILABLE_MESSAGE } from '../utils/personal';
 import { performPersonalLikeFlow } from '../utils/personalLikeFlow';
-import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, SkipBack, Play, Pause, Volume2, Volume1, VolumeX, Lock, ThumbsUp, Heart, Users, ListMusic, Search, Settings as SettingsIcon, Minimize2 } from 'lucide-vue-next';
+import { Download, ListOrdered, Repeat1, Shuffle, SkipForward, SkipBack, Play, Pause, Volume2, Volume1, VolumeX, Lock, ThumbsUp, Heart, Users, ListMusic, Search, Settings as SettingsIcon, Minimize2, Captions, Ellipsis, Loader2, Check, CircleAlert } from 'lucide-vue-next';
 import { useLikedSongs } from '../composables/useLikedSongs';
 import { useToast } from '../composables/useToast';
 import { copyPlaybackDiagnostics } from '../utils/audioDiagnostics';
@@ -376,6 +406,16 @@ const { addLikedSong } = useLikedSongs();
 const volumeTrackRef = ref(null);
 const progressTrackRef = ref(null);
 const { info, error } = useToast();
+const mobileToolsOpen = ref(false);
+const mobileToolsButton = ref(null);
+function closeMobileTools(event) {
+    if (!event.currentTarget.contains(event.relatedTarget)) mobileToolsOpen.value = false;
+}
+function dismissMobileTools() {
+    mobileToolsOpen.value = false;
+    mobileToolsButton.value?.focus();
+}
+watch(() => settings.isImmersive, () => { mobileToolsOpen.value = false; });
 
 const retryAudio = () => {
   if (player.isPaused) return;
@@ -392,6 +432,10 @@ const nowPlaying = computed(() => player.nowPlaying);
 const likeMarkers = computed(() => nowPlaying.value?.likeMarkers || []);
 const durationMs = computed(() => Number(nowPlaying.value?.music?.duration) || 0);
 const hasLiked = computed(() => !!nowPlaying.value?.likedUserIds?.includes(userStore.userToken));
+const roomLikeLabel = computed(() => {
+    const count = nowPlaying.value?.likedUserIds?.length || 0;
+    return count > 0 ? `房间赞 ${count}` : '房间赞';
+});
 const personalLikeState = computed(() => personal.getLikeState(nowPlaying.value?.music));
 const personalLiked = computed(() => !!personalLikeState.value.liked);
 const personalButtonDisabled = computed(() =>
@@ -524,6 +568,24 @@ const displayProgressMs = computed(() => {
 const progressPercent = computed(() => {
     if (!durationMs.value) return 0;
     return Math.min(100, Math.max(0, (displayProgressMs.value / durationMs.value) * 100));
+});
+
+const roomClock = ref(Date.now());
+const { pause: stopRoomClock, resume: startRoomClock } = useIntervalFn(() => {
+    roomClock.value = Date.now();
+}, 250, { immediate: false });
+watch(() => player.localBufferHold && player.connected && !player.isPaused, (active) => {
+    if (active) {
+        roomClock.value = Date.now();
+        startRoomClock();
+    } else stopRoomClock();
+}, { immediate: true });
+const roomLiveMs = computed(() => {
+    if (!player.localBufferHold || !player.connected || !durationMs.value) return null;
+    // Unlike the local audio clock, the room's anchored position keeps advancing during a hold.
+    void roomClock.value;
+    const live = Math.min(durationMs.value, player.getCurrentProgress());
+    return live > player.localProgress ? live : null;
 });
 
 const canSeek = computed(() => {
@@ -773,7 +835,7 @@ const handleVolumeMouseUp = () => {
 const downloadCurrentMusic = async () => {
   if (!nowPlaying.value) return;
   const music = nowPlaying.value.music;
-  info(`Starting download: ${music.name}...`);
+  info(`正在下载《${music.name}》…`);
   try {
     const response = await fetch(music.url);
     if (!response.ok) throw new Error('Network error');
@@ -788,7 +850,7 @@ const downloadCurrentMusic = async () => {
     window.URL.revokeObjectURL(blobUrl);
   } catch (e) {
     window.open(music.url, '_blank');
-    error('Blob download failed, opening new tab.');
+    error('未能直接下载，已在新标签页打开音频。');
   }
 };
 
@@ -967,5 +1029,62 @@ onUnmounted(() => {
 .player-immersive .play-circle:hover {
   background-color: rgb(var(--mp-accent) / 0.20);
   color: rgb(var(--mp-accent));
+}
+.player-standard { box-shadow: 0 -4px 22px rgb(var(--mp-scrim) / 0.08); }
+.player-standard .scene-title { font-size: 14px; }
+.player-standard .play-circle {
+  background: rgb(var(--mp-strong));
+  color: rgb(var(--mp-on-strong));
+}
+.player-standard .play-circle:hover:not(:disabled) {
+  background: rgb(var(--mp-accent));
+  color: rgb(var(--mp-on-accent));
+}
+.player-standard .feedback-pill {
+  width: auto;
+  min-width: 32px;
+  height: 30px;
+  gap: 5px;
+  padding-inline: 7px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+}
+.player-standard .feedback-pill svg { width: 15px; height: 15px; }
+.player-standard .feedback-room, .player-standard .feedback-room:hover {
+  background: rgb(var(--mp-room-like) / 0.14);
+  color: rgb(var(--mp-room-like-ink));
+}
+.player-standard .feedback-heart, .player-standard .feedback-heart:hover {
+  background: rgb(var(--mp-heart) / 0.11);
+  color: rgb(var(--mp-heart-ink));
+}
+.player-standard .feedback-pill:hover:not(:disabled), .player-standard .feedback-pill[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.player-standard .feedback-pill[aria-pressed="true"] { opacity: 1; }
+.player-standard .lyrics-pill { width: auto; gap: 5px; padding-inline: 8px; font-size: 11px; white-space: nowrap; }
+.player-standard .lyrics-pill[aria-pressed="true"] {
+  color: rgb(var(--mp-accent-ink));
+  background: rgb(var(--mp-accent) / 0.12);
+}
+.room-position-label { opacity: 0; pointer-events: none; }
+.progress-hit:hover .room-position-label, .progress-hit:focus-within .room-position-label { opacity: 1; }
+.buffer-action {
+  @apply rounded-full bg-surface-2 px-2.5 py-1.5 font-semibold text-content hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50;
+}
+.buffer-primary { @apply bg-sync-ink/10 text-sync-ink hover:bg-sync-ink/20; }
+.mobile-tool {
+  @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-surface-2 disabled:opacity-50;
+}
+@media (max-width: 767px) {
+  .player-standard { gap: 4px; padding-inline: 8px; }
+  .player-standard .player-left { gap: 4px; }
+  .player-standard .feedback-pill { min-width: 28px; padding-inline: 5px; }
+  .room-position-label { opacity: 1; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .player-standard .volume-track { width: 3rem; }
+  .player-standard .volume-number { display: none; }
 }
 </style>

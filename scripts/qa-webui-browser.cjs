@@ -1,4 +1,4 @@
-// Uses an isolated local browser and synthetic room only. Requires user approval for browser automation.
+// Uses isolated headless browser contexts and a synthetic room only.
 // Setup: npm install --prefix .tools/qa playwright-core ws
 const {chromium}=require('../.tools/qa/node_modules/playwright-core');
 const {launchRoom,waitFor}=require('./qa-webui-room.cjs');
@@ -7,9 +7,13 @@ const {pathToFileURL}=require('node:url');
 const root=path.resolve(__dirname,'..');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let browser,env,vite,entryUrl;const out=path.join(root,'.tools/real-browser-review');fs.mkdirSync(out,{recursive:true});
 function silentWav(){const frames=120*8000,b=Buffer.alloc(44+frames*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(8000,24);b.writeUInt32LE(16000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(frames*2,40);return b;}
-async function openClient(name,colorScheme){
+async function openClient(name,colorScheme,{locked=false}={}){
  const c=await browser.newContext({viewport:{width:1366,height:768},colorScheme});
- await c.addInitScript(({name,room})=>{localStorage.setItem('mp_username',name);localStorage.setItem('mp_room_password',room);localStorage.setItem('mp_tutorial_done_v1','true');localStorage.setItem('mp_auto_lite_mode','false');},{name,room:env.room});
+ await c.addInitScript(({name,room,locked})=>{
+  localStorage.setItem('mp_username',locked ? '原来的房间称呼' : name);
+  if(!locked) localStorage.setItem('mp_room_password',room);
+  localStorage.setItem('mp_auto_lite_mode','false');
+ },{name,room:env.room,locked});
  await c.addInitScript(()=>{
   window.WebSocket=new Proxy(window.WebSocket,{construct(target,args){
    const socket=new target(...args);
@@ -20,8 +24,36 @@ async function openClient(name,colorScheme){
  const p=await c.newPage();p.on('pageerror',e=>{console.error('PAGE ERROR',e.message)});
  await p.route('https://qa-audio.example.invalid/**',route=>{const wav=silentWav();const range=route.request().headers()['range'];if(range){const m=/bytes=(\d+)-(\d*)/.exec(range);const start=Number(m[1]),end=m[2]?Math.min(Number(m[2]),wav.length-1):wav.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${wav.length}`},body:wav.subarray(start,end+1)})}return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:wav})});
  await p.route('https://p1.music.126.net/qa-cover-*.png',route=>route.fulfill({contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')}));
+ const roomRequests=[];
+ p.on('request',req=>{const pathname=new URL(req.url()).pathname;if(pathname.startsWith('/api/')&&!pathname.startsWith('/api/auth/'))roomRequests.push(pathname);});
  await p.goto(entryUrl,{waitUntil:'networkidle'});
- await p.getByRole('button',{name:'CONNECT',exact:true}).click();await p.getByText('在线成员',{exact:true}).waitFor();return {context:c,page:p};
+ const enter=p.getByRole('button',{name:'推门进入听歌房',exact:true});
+ await enter.waitFor();
+ const password=p.getByLabel('房间访问密码',{exact:true});
+ assert.equal(await password.count(),locked ? 1 : 0,'only a locked entrance asks for a password');
+ const nickname=p.getByLabel('你在房间里的称呼',{exact:true});
+ assert.equal(await nickname.inputValue(),locked ? '原来的房间称呼' : name);
+ if(locked){
+  await password.fill('wrong-qa-password');
+  await enter.click();
+  await p.getByText('房间访问密码不正确，请重试。',{exact:true}).waitFor();
+  assert.equal(await p.locator('.console-stage').count(),0);
+  assert.equal(await p.evaluate(()=>Boolean(window.qaRoomSocket)),false);
+  assert.deepEqual(roomRequests,[],'no room APIs requested before unlock');
+  await password.fill(env.room);
+  await nickname.fill(name);
+ }
+ await enter.click();
+ await p.locator('.console-stage').waitFor();
+ await p.getByRole('button',{name:/[1-9]\d* 人在线/}).waitFor();
+ await waitFor(()=>p.evaluate(expected=>localStorage.getItem('mp_username')===expected,name),'confirmed entry name');
+ await p.getByRole('button',{name:/[1-9]\d* 人在线/}).click();
+ await p.getByRole('heading',{name:'在线成员',exact:true}).waitFor();
+ assert.equal(await p.getByLabel('修改我的房间称呼').inputValue(),name);
+ await p.getByRole('button',{name:'关闭列表',exact:true}).click();
+ assert.equal((await p.locator('.room-header').boundingBox()).height,48);
+ assert.equal((await p.locator('.player-standard').boundingBox()).height,64);
+ return {context:c,page:p};
 }
 async function verifyBackgroundPlayback(normal, immersive, observer) {
  for (const {page} of [normal, immersive]) {
@@ -103,7 +135,7 @@ async function main(){
  const proxy=Object.fromEntries(['/api','/ws','/proxy','/media'].map(p=>[p,{target:env.baseUrl,changeOrigin:true,ws:p==='/ws'}]));
  vite=await createServer({root:path.join(root,'music-party-web'),configFile:path.join(root,'music-party-web/vite.config.js'),server:{host:'127.0.0.1',port:18782,strictPort:true,proxy,watch:{usePolling:true}}});await vite.listen();entryUrl='http://127.0.0.1:18782/';}
  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--autoplay-policy=no-user-gesture-required']});
- const a=await openClient('浏览器甲','light'),b=await openClient('浏览器乙','dark');
+ const a=await openClient('浏览器甲','light',{locked:true}),b=await openClient('浏览器乙','dark');
  const observer=await env.newPeer('QA-Observer','qa-browser-observer');observer.send('/app/enqueue',{platform:'netease',musicId:'101'});await observer.state(s=>s.nowPlaying?.music.id==='101'&&!s.isLoading);
  await a.page.getByText('第一行',{exact:true}).waitFor();await b.page.getByText('第一行',{exact:true}).waitFor();console.log('PASS two real browser clients display API original and translated lyrics');
  await b.page.locator('button[title="设置"]:visible').click();await b.page.getByRole('checkbox',{name:'沉浸播放',exact:true}).check();await b.page.getByRole('button',{name:'关闭设置',exact:true}).click();await sleep(250);const immersiveStage=await b.page.locator('.console-stage').boundingBox();assert.equal(immersiveStage.width,1366);assert.equal(immersiveStage.height,768);assert.equal(await b.page.evaluate(()=>localStorage.getItem('mp_immersive')),'true');assert.equal(await a.page.evaluate(()=>localStorage.getItem('mp_immersive')),null);console.log('PASS immersive setting is local to one client and fills the web page');

@@ -72,7 +72,7 @@ export const useSettingsStore = defineStore('settings', () => {
         document.documentElement.dataset.theme = next;
         document.documentElement.style.colorScheme = next;
         const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', next === 'dark' ? '#0f1115' : '#f9fafb');
+        if (meta) meta.setAttribute('content', next === 'dark' ? '#0b0e15' : '#f4f6fa');
     };
 
     /**

@@ -11,6 +11,7 @@ import { STORAGE_KEYS } from '../constants/keys';
 import { loadLyrics } from '../utils/lyricsRetry';
 import {
     createRenameConfirmation,
+    normalizeNicknameForServer,
     queuePreferredNicknameWrite
 } from '../utils/preferredNickname.js';
 
@@ -123,7 +124,10 @@ export const usePlayerStore = defineStore('player', () => {
     );
 
     const confirmRenameFromServer = (me) => {
-        renameConfirmation.confirmed(me?.name, me?.isGuest);
+        if (renameConfirmation.confirmed(me?.name, me?.isGuest)) {
+            userStore.showNameModal = false;
+            userStore.renameError = '';
+        }
     };
 
     // RENAME_FAILED 会在 userStore.renameError 中留下原因，及时丢弃待确认请求。
@@ -240,7 +244,8 @@ export const usePlayerStore = defineStore('player', () => {
         }
     };
 
-    const connect = async () => {
+    const connect = async (entryNickname) => {
+        let pendingEntryName = normalizeNicknameForServer(entryNickname);
         // 本房间已有确认名时直接沿用；只有全新房间才在有限时间内读取共享首选名。
         // 普通浏览器/网关异常返回空字符串，仍按原来的游客流程连接。
         let connectName = '';
@@ -264,7 +269,14 @@ export const usePlayerStore = defineStore('player', () => {
         };
 
         // 初始 /app/user/me 响应只同步身份，不能当作改名成功。
-        subscriptions[WS_DEST.USER_ME] = applyUserIdentity;
+        subscriptions[WS_DEST.USER_ME] = (me) => {
+            applyUserIdentity(me);
+            // Existing tokens keep their server identity on connect. Apply only an
+            // explicit edit through the same confirmed rename path as the member list.
+            const requested = pendingEntryName;
+            pendingEntryName = '';
+            if (requested && (me.isGuest || requested !== me.name)) renameUser(requested);
+        };
 
         // Java 只在改名成功后推送 /user/queue/me，用它核对首选名更新。
         subscriptions[WS_DEST.USER_ME_UPDATE] = (me) => {

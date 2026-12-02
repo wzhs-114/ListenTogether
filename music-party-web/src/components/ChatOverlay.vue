@@ -6,7 +6,7 @@
   -->
   <div
       :style="{ left: x + 'px', top: y + 'px' }"
-      class="fixed z-[100] flex flex-col items-center touch-none pointer-events-none"
+      class="fixed z-[100] flex w-10 flex-col items-center touch-none pointer-events-none"
   >
 
     <!--
@@ -24,7 +24,7 @@
     >
       <div
           v-if="chatStore.isOpen"
-          class="pointer-events-auto bg-surface border border-medical-200 shadow-2xl flex flex-col chamfer-br overflow-hidden"
+          class="room-glass pointer-events-auto flex flex-col overflow-hidden rounded-2xl"
           :class="dynamicWindowClasses"
           @mousedown.stop
           @touchstart.stop
@@ -36,29 +36,27 @@
         <div
             ref="windowHeaderRef"
             @pointerdown="startHeaderDrag"
-            class="h-10 bg-medical-50 border-b border-medical-200 flex items-center justify-between px-3 flex-shrink-0 select-none"
+            class="h-11 border-b border-line flex items-center justify-between px-3 flex-shrink-0 select-none"
             :class="{ 'cursor-move': !isMobile }"
         >
-          <div class="font-mono text-xs font-bold text-medical-500 flex items-center gap-2">
-            <MessageSquare class="w-3 h-3"/> CHAT
+          <div class="flex items-center gap-2 text-sm font-semibold text-title">
+            <MessageSquare class="size-4 text-accent-ink"/> 房间聊天
           </div>
-          <button @click="chatStore.toggleChat" class="text-medical-400 hover:text-medical-900 p-1 cursor-pointer">
+          <button @click="chatStore.toggleChat" aria-label="关闭房间聊天" class="room-icon">
             <X class="w-4 h-4"/>
           </button>
         </div>
 
         <!-- 2. Tabs 切换栏 -->
-        <div class="flex border-b border-medical-200 bg-medical-50/50">
+        <div class="mx-3 mt-2 flex shrink-0 gap-0.5 rounded-xl bg-surface-2 p-1">
           <button
               v-for="tab in ['CHAT', 'SYSTEM']"
               :key="tab"
               @click="activeTab = tab"
-              class="flex-1 py-2 text-[10px] font-bold font-mono transition-colors relative"
-              :class="activeTab === tab ? 'text-medical-900 bg-surface' : 'text-medical-400 hover:text-medical-600 hover:bg-medical-100'"
+              class="flex-1 rounded-lg py-1.5 text-xs font-semibold" :aria-pressed="activeTab === tab"
+              :class="activeTab === tab ? 'bg-surface text-accent-ink' : 'text-muted hover:bg-surface-3 hover:text-title'"
           >
-            {{ tab }}
-            <!-- 激活指示条 -->
-            <div v-if="activeTab === tab" class="absolute top-0 left-0 w-full h-0.5 bg-accent"></div>
+            {{ tab === 'CHAT' ? '聊天' : '房间动态' }}
           </button>
         </div>
 
@@ -66,15 +64,15 @@
         <div
             ref="msgListRef"
             @scroll="handleScroll"
-            class="flex-1 overflow-y-auto p-3 space-y-4 bg-medical-50/30 chat-scroll"
+            class="flex-1 overflow-y-auto p-3 space-y-3 chat-scroll"
         >
           <!-- Loading More Indicator -->
           <div v-if="chatStore.isLoadingMore" class="flex justify-center py-2">
             <Loader2 class="w-4 h-4 animate-spin text-accent/50" />
           </div>
 
-          <div v-if="processedMessages.length === 0" class="text-center py-8 text-[10px] text-medical-300 font-mono">
-            > NO RECORDS IN {{ activeTab }}
+          <div v-if="processedMessages.length === 0" class="text-center py-8 text-sm text-muted">
+            {{ activeTab === 'CHAT' ? '还没有聊天消息' : '暂时没有房间动态' }}
           </div>
 
           <div
@@ -83,7 +81,7 @@
           >
             <!-- 时间戳 (如果与上一条间隔超过3分钟则显示) -->
             <div v-if="item.showTime" class="flex justify-center mb-3">
-              <span class="text-[9px] font-mono text-medical-300 bg-medical-100/50 px-2 py-0.5 rounded-sm">
+              <span class="text-[11px] tabular-nums text-muted bg-surface-2 px-2 py-0.5 rounded-full">
                 {{ formatTime(item.msg.timestamp) }}
               </span>
             </div>
@@ -95,14 +93,14 @@
                 class="flex flex-col text-sm group"
                 :class="isSelf(item.msg) ? 'items-end' : 'items-start'"
             >
-              <div class="flex items-center gap-2 text-[10px] text-medical-400 mb-0.5 font-sans">
+              <div class="flex items-center gap-2 text-[10px] text-muted mb-0.5 font-sans">
                 <span v-if="!isSelf(item.msg)">{{ userStore.resolveName(item.msg.userId, item.msg.userName) }}</span>
               </div>
               <div
-                  class="max-w-[90%] px-3 py-1.5 text-xs break-words relative shadow-sm leading-relaxed select-text cursor-text"
+                  class="max-w-[90%] px-3 py-1.5 text-sm break-words relative leading-relaxed select-text cursor-text"
                   :class="isSelf(item.msg)
-                    ? 'bg-strong text-on-strong rounded-l-md rounded-tr-md'
-                    : 'bg-surface border border-medical-200 text-medical-800 rounded-r-md rounded-tl-md'"
+                    ? 'bg-accent/15 text-title rounded-xl'
+                    : 'bg-surface-2 text-content rounded-xl'"
               >
                 {{ item.msg.content }}
               </div>
@@ -111,10 +109,10 @@
             <!-- 情况B: 系统日志 (SYSTEM) -->
             <div
                 v-else-if="item.msg.type === 'SYSTEM'"
-                class="flex items-start gap-2 text-xs text-medical-500/80 px-2 opacity-80"
+                class="flex items-start gap-2 text-xs text-muted px-2"
             >
-              <Terminal class="w-3 h-3 mt-0.5 flex-shrink-0 opacity-50"/>
-              <span class="font-sans text-[10px] leading-relaxed break-all select-text cursor-text">
+              <Info class="w-3 h-3 mt-0.5 shrink-0"/>
+              <span class="text-xs leading-relaxed break-words select-text cursor-text">
                 {{ item.msg.content }}
               </span>
             </div>
@@ -124,8 +122,8 @@
                 v-else-if="item.msg.type === 'LIKE'"
                 class="flex justify-center my-1"
             >
-              <div class="bg-accent/5 border border-accent/20 text-accent px-3 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 shadow-sm">
-                <Zap class="w-3 h-3 fill-accent stroke-accent"/>
+              <div class="bg-room-like/10 text-room-like-ink px-3 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 shadow-sm">
+                <ThumbsUp class="size-3 shrink-0"/>
                 <span>{{ item.msg.content }}</span>
               </div>
             </div>
@@ -135,8 +133,8 @@
                 v-else-if="item.msg.type === 'PLAY_START'"
                 class="flex justify-center my-2"
             >
-               <div class="bg-medical-100/80 border border-medical-300 text-medical-600 px-3 py-1 rounded-md text-[10px] font-mono flex items-center gap-2 shadow-sm">
-                 <span class="w-2 h-2 rounded-full bg-accent animate-pulse"></span>
+               <div class="bg-surface-2 text-content px-3 py-1 rounded-xl text-xs flex items-center gap-2">
+                 <span class="size-1.5 shrink-0 rounded-full bg-live"></span>
                  <span>{{ item.msg.content }}</span>
                </div>
             </div>
@@ -145,26 +143,26 @@
         </div>
 
         <!-- 4. Input Area (仅在 Chat Tab 显示) -->
-        <div v-if="activeTab === 'CHAT'" class="p-2 bg-surface border-t border-medical-200 flex gap-2 flex-shrink-0">
+        <div v-if="activeTab === 'CHAT'" class="p-2 bg-surface border-t border-line flex gap-2 flex-shrink-0">
           <input
               v-model="inputContent"
               @keyup.enter="send"
               @mousedown.stop
               @touchstart.stop
-              placeholder="TYPE MESSAGE..."
-              class="flex-1 bg-medical-50 border border-medical-200 px-2 py-1.5 text-xs outline-none focus:border-accent font-sans transition-colors rounded-sm text-medical-900 placeholder-medical-300"
+              placeholder="聊聊这首歌…" aria-label="聊天消息"
+              class="room-input min-w-0 flex-1"
           />
           <button
               @click="send"
-              class="bg-accent hover:bg-accent-hover text-white px-3 py-1.5 transition-colors rounded-sm flex items-center justify-center shadow-sm shadow-accent/20"
+              aria-label="发送消息" class="room-primary px-3"
           >
             <Send class="w-4 h-4" />
           </button>
         </div>
 
         <!-- System Tab 底部占位 -->
-        <div v-else class="h-6 bg-medical-50 border-t border-medical-200 flex items-center justify-center">
-          <span class="text-[9px] font-mono text-medical-300">SYSTEM LOG READ-ONLY</span>
+        <div v-else class="h-6 bg-canvas border-t border-line flex items-center justify-center">
+          <span class="text-[11px] text-muted">房间动态由系统记录</span>
         </div>
       </div>
     </Transition>
@@ -172,27 +170,27 @@
     <!--
       悬浮开关按钮 (拖拽手柄)
     -->
-    <div
+    <button
+        type="button"
         id="tutorial-chat"
+        :aria-label="chatStore.isOpen ? '收起房间聊天' : '打开房间聊天'"
+        :aria-expanded="chatStore.isOpen"
         v-if="!isMobile || !chatStore.isOpen"
+        v-show="chatStore.isOpen || settings.isImmersive || uiStore.isLiteMode || windowWidth < 1024"
         ref="dragHandle"
         @pointerdown="handlePointerDown"
         @click="handleClick"
-        class="pointer-events-auto w-10 h-10 border flex items-center justify-center transition-all cursor-move select-none rounded-sm relative overflow-hidden"
+        class="pointer-events-auto w-10 h-10 border flex items-center justify-center transition-all cursor-move select-none rounded-full relative overflow-hidden"
         :class="chatStore.unreadCount > 0
-            ? 'bg-accent border-accent text-white shadow-[0_0_15px_rgba(249,115,22,0.6)] scale-110'
-            : 'bg-surface border-medical-200 text-medical-500 shadow-lg hover:text-medical-900 hover:border-medical-300'"
+            ? 'bg-accent border-accent text-on-accent'
+            : 'bg-surface border-line text-muted shadow-lg hover:text-title hover:border-line-strong'"
     >
-      <div v-if="chatStore.unreadCount > 0"
-           class="absolute inset-0 bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAADCAYAAABS3WWCAAAAE0lEQVQYV2NkYGD4zwABjFAQAwBATgMJy2B8NAAAAABJRU5ErkJggg==')] opacity-30 pointer-events-none animate-scan z-0">
-      </div>
-
-      <span v-if="chatStore.unreadCount > 0" class="font-bold font-mono text-sm relative z-10 animate-pulse">
+      <span v-if="chatStore.unreadCount > 0" class="font-semibold tabular-nums text-sm relative z-10">
          {{ chatStore.unreadCount > 99 ? '99+' : chatStore.unreadCount }}
       </span>
 
       <MessageSquare v-else class="w-5 h-5 relative z-10"/>
-    </div>
+    </button>
 
   </div>
 </template>
@@ -202,14 +200,18 @@ import { ref, watch, nextTick, computed } from 'vue';
 import { useChatStore } from '../stores/chat';
 import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
+import { useSettingsStore } from '../stores/settings';
+import { useUiStore } from '../stores/ui';
 import { useToast } from '../composables/useToast';
 import { useDraggable, useWindowSize, useEventListener, clamp } from '@vueuse/core';
-import { MessageSquare, X, Send, Terminal, Zap, Loader2 } from 'lucide-vue-next';
+import { MessageSquare, X, Send, Info, ThumbsUp, Loader2 } from 'lucide-vue-next';
 import dayjs from 'dayjs';
 
 const chatStore = useChatStore();
 const playerStore = usePlayerStore();
 const userStore = useUserStore();
+const settings = useSettingsStore();
+const uiStore = useUiStore();
 const { success, error } = useToast();
 const { width: windowWidth, height: windowHeight } = useWindowSize();
 
@@ -239,7 +241,7 @@ const { x, y } = useDraggable(dragHandle, {
 // === 2. 标题栏拖拽同步逻辑 ===
 const startHeaderDrag = (e) => {
   // 修改: 在移动端禁用此功能
-  if (isMobile.value) return;
+  if (isMobile.value || e.target.closest('button')) return;
 
   const startMouseX = e.clientX;
   const startMouseY = e.clientY;
@@ -274,7 +276,7 @@ const handlePointerDown = (e) => {
 const handleClick = (e) => {
   const dx = Math.abs(e.clientX - startDragPos.x);
   const dy = Math.abs(e.clientY - startDragPos.y);
-  if (dx > 5 || dy > 5) return; // 位移过大视为拖拽
+  if (e.detail > 0 && (dx > 5 || dy > 5)) return; // 位移过大视为拖拽
 
   if (userStore.isGuest) {
     userStore.setPostNameAction(() => {
@@ -304,7 +306,7 @@ const dynamicWindowClasses = computed(() => {
     return ['fixed', 'inset-0', 'm-auto', 'w-[90vw]', 'h-[75vh]', 'max-h-[600px]', 'max-w-[420px]'];
   }
   // PC端: 返回原有的绝对定位浮窗样式
-  return ['absolute', 'w-[85vw]', 'max-w-[340px]', 'h-[50vh]', 'md:h-[480px]', windowPositionClasses.value];
+  return ['absolute', 'w-[85vw]', 'max-w-[340px]', 'h-[50vh]', 'md:h-[min(480px,65vh)]', windowPositionClasses.value];
 });
 
 

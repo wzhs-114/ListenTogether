@@ -1,51 +1,35 @@
 <template>
-  <TransitionGroup
-      tag="div"
-      enter-active-class="transition duration-300 ease-out"
-      enter-from-class="translate-y-2 opacity-0 scale-95"
-      enter-to-class="translate-y-0 opacity-100 scale-100"
-      leave-active-class="transition duration-200 ease-in"
-      leave-from-class="translate-y-0 opacity-100 scale-100"
-      leave-to-class="translate-y-2 opacity-0 scale-95"
-      class="fixed top-10 left-1/2 -translate-x-1/2 z-[150] flex flex-col items-center gap-2 pointer-events-none"
-  >
-    <div
-        v-for="toast in toastStore.toasts"
-        :key="toast.id"
-        class="bg-deep/95 text-on-deep px-6 py-3 shadow-xl backdrop-blur-sm flex items-center gap-3 min-w-[300px] border-l-4 pointer-events-auto cursor-pointer"
-        :class="getTypeClass(toast.type)"
-        @click="toastStore.remove(toast.id)"
-    >
-      <component :is="getIcon(toast.type)" class="w-5 h-5 flex-shrink-0" />
-      <div class="flex-1 min-w-0">
-        <div class="font-bold text-sm font-mono">{{ toast.title }}</div>
-        <div v-if="toast.message" class="text-xs text-on-deep/70 truncate max-w-[250px]">{{ toast.message }}</div>
+  <TransitionGroup tag="div"
+      enter-active-class="motion-safe:transition motion-safe:duration-200"
+      enter-from-class="-translate-y-1 opacity-0"
+      leave-active-class="motion-safe:transition motion-safe:duration-150"
+      leave-to-class="-translate-y-1 opacity-0"
+      class="room-toasts pointer-events-none fixed inset-x-4 top-14 z-[150] flex flex-col items-center gap-2"
+      aria-live="polite">
+    <div v-for="toast in toastStore.toasts" :key="toast.id"
+         class="room-glass pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-2xl px-4 py-3 text-content">
+      <component :is="appearance(toast.type).icon" class="mt-0.5 size-4 shrink-0" :class="appearance(toast.type).color" />
+      <div class="min-w-0 flex-1 text-left">
+        <div class="text-sm font-semibold text-title">{{ toast.title }}</div>
+        <div v-if="toast.message" class="mt-1 break-words text-xs leading-relaxed text-muted">{{ toast.message }}</div>
       </div>
+      <button type="button" class="room-icon -my-1.5 -mr-1.5" aria-label="关闭通知" @click="toastStore.remove(toast.id)">
+        <X class="size-4" />
+      </button>
     </div>
   </TransitionGroup>
 </template>
 
 <script setup>
 import { useToastStore } from '../stores/toast';
-import { CheckCircle, AlertCircle, Info, AlertTriangle } from 'lucide-vue-next';
+import { CheckCircle, AlertCircle, Info, AlertTriangle, X } from 'lucide-vue-next';
 
 const toastStore = useToastStore();
-
-const getTypeClass = (type) => {
-  switch (type) {
-    case 'success': return 'border-accent';
-    case 'error': return 'border-red-500';
-    case 'warning': case 'warn': return 'border-yellow-500';
-    default: return 'border-medical-400';
-  }
+const types = {
+  success: { icon: CheckCircle, color: 'text-live-ink' },
+  error: { icon: AlertCircle, color: 'text-danger-ink' },
+  warn: { icon: AlertTriangle, color: 'text-room-like-ink' },
+  info: { icon: Info, color: 'text-sync-ink' }
 };
-
-const getIcon = (type) => {
-  switch (type) {
-    case 'success': return CheckCircle;
-    case 'error': return AlertCircle;
-    case 'warning': case 'warn': return AlertTriangle;
-    default: return Info;
-  }
-};
+const appearance = (type) => types[type === 'warning' ? 'warn' : type] || types.info;
 </script>

@@ -40,16 +40,9 @@ export function maybeBootDevPreview(pinia) {
         settings.setThemeMode(theme);
     }
 
-    // 避免首次进入教程浮层遮挡截图（仅本机 dev 页面）
-    try {
-        localStorage.setItem('mp_tutorial_done_v1', 'true');
-    } catch (e) {
-        // 隐私模式下忽略
-    }
-
     const fixture = buildFixtureSet(sample, userStore.userToken);
 
-    // 身份：跳过房间密码与“CONNECT”启动页，直接进入主界面
+    // 身份：跳过房间门牌，直接进入主界面
     userStore.isGuest = false;
     userStore.currentUser.name = '预览听众';
     userStore.currentUser.sessionId = 'fixture-session';

@@ -37,6 +37,17 @@ export default {
         'on-deep': 'rgb(var(--mp-on-deep) / <alpha-value>)',
         scrim: 'rgb(var(--mp-scrim) / <alpha-value>)',
 
+        'accent-ink': 'rgb(var(--mp-accent-ink) / <alpha-value>)',
+        'on-accent': 'rgb(var(--mp-on-accent) / <alpha-value>)',
+        heart: 'rgb(var(--mp-heart) / <alpha-value>)',
+        'heart-ink': 'rgb(var(--mp-heart-ink) / <alpha-value>)',
+        'room-like': 'rgb(var(--mp-room-like) / <alpha-value>)',
+        'room-like-ink': 'rgb(var(--mp-room-like-ink) / <alpha-value>)',
+        live: 'rgb(var(--mp-live) / <alpha-value>)',
+        'live-ink': 'rgb(var(--mp-live-ink) / <alpha-value>)',
+        'sync-ink': 'rgb(var(--mp-sync-ink) / <alpha-value>)',
+        'danger-ink': 'rgb(var(--mp-danger-ink) / <alpha-value>)',
+
         // === 兼容旧类名 ===
         // 项目里历史组件大量使用 medical-*，这里把它们映射到语义 token，
         // 这样未重写的组件在暗色主题下也能跟随配色变化。
@@ -53,7 +64,7 @@ export default {
           900: 'rgb(var(--mp-title) / <alpha-value>)',
         },
         'accent': {
-          DEFAULT: 'rgb(var(--mp-accent) / <alpha-value>)', // 品牌橙
+          DEFAULT: 'rgb(var(--mp-accent) / <alpha-value>)', // 暖珊瑚
           hover: 'rgb(var(--mp-accent-hover) / <alpha-value>)',
         }
       },

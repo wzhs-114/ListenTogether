@@ -50,7 +50,8 @@
               v-if="showLoading"
               class="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center"
           >
-            <span class="flex items-center gap-2 rounded-full bg-scrim/45 px-3 py-1 font-mono text-[10px] tracking-[0.18em] text-on-deep backdrop-blur">
+            <span class="flex items-center gap-2 rounded-full px-3 py-1 font-mono text-[10px] tracking-[0.18em] backdrop-blur"
+                  :class="isImmersive ? 'bg-scrim/45 text-on-deep' : 'bg-surface/95 text-content'">
               <Loader2 class="h-3 w-3 motion-safe:animate-spin" />
               载入中
             </span>
@@ -66,13 +67,19 @@
       <div class="console-right">
         <div class="console-right-inner">
           <div ref="metaRef" class="console-meta">
-          <div class="console-meta-flags mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-muted/80">
-            <span v-if="requesterLabel" class="truncate">{{ requesterLabel }}</span>
-            <span v-if="requesterLabel" class="text-muted/40">·</span>
-            <span class="flex items-center gap-1">
-              <Pause v-if="player.isPaused" class="h-2.5 w-2.5" />
-              <Play v-else class="h-2.5 w-2.5" />
-              {{ player.isPaused ? '已暂停' : '播放中' }}
+          <div class="console-meta-flags mb-3 flex flex-wrap items-center gap-1.5 px-1 text-xs font-medium">
+            <span v-if="requesterDisplay" class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-accent/15 py-1 pl-1 pr-2.5 text-accent-ink">
+              <MemberAvatar v-if="requesterName" :name="requesterName" class="size-5 bg-accent/15 text-[10px] text-accent-ink" />
+              <Radio v-else class="size-4" aria-hidden="true" />
+              <span class="truncate">{{ requesterDisplay }}</span>
+            </span>
+            <span v-if="player.nowPlaying" class="inline-flex items-center gap-1.5 rounded-full bg-surface-3 px-2.5 py-1 text-content">
+              {{ playbackMode }}<template v-if="trackSourceLabel"> · {{ trackSourceLabel }}</template>
+            </span>
+            <span v-if="player.nowPlaying && player.connected && !player.isPaused && (player.localBufferHold || player.isBuffering)"
+                  class="inline-flex items-center gap-1.5 rounded-full bg-live/10 px-2.5 py-1 text-live-ink">
+              <span class="size-1.5 shrink-0 rounded-full bg-live" aria-hidden="true"></span>
+              房间正在播放（{{ userStore.onlineUsers.length }} 人同步收听中）
             </span>
           </div>
 
@@ -81,7 +88,7 @@
             <h2 class="console-track-title line-clamp-2 break-words text-[20px] font-semibold leading-tight text-title md:text-[26px]">
               {{ trackTitle }}
             </h2>
-            <p class="console-meta-artists mt-1 truncate text-[12px] text-muted md:text-[13px]">{{ trackArtists }}</p>
+            <p v-if="isImmersive || player.nowPlaying" class="console-meta-artists mt-1 truncate text-[12px] text-muted md:text-[13px]">{{ trackArtists }}</p>
             <p
                 v-if="isImmersive && immersiveMetaLine"
                 class="console-meta-line"
@@ -190,7 +197,9 @@ import { createImmersiveScene, contrastRatio, mixRgb } from '../utils/scenePalet
 import { composeCoverScene, coverBlendMask, coverShadeGradient } from '../utils/coverComposition';
 import { roomCoverKey } from '../composables/useRoomCover';
 import { useSceneTransition } from '../composables/useSceneTransition';
-import { ImageOff, Loader2, Pause, Play, RefreshCw } from 'lucide-vue-next';
+import { ImageOff, Loader2, Radio, RefreshCw } from 'lucide-vue-next';
+
+import MemberAvatar from './MemberAvatar.vue';
 
 const player = usePlayerStore();
 const userStore = useUserStore();
@@ -221,6 +230,7 @@ const coverSize = computed(() => {
   if (isCompact.value) {
     return Math.round(clamp(Math.min(stageWidth.value * 0.56, availableHeight.value * 0.34), 120, 260));
   }
+  if (!isImmersive.value) return Math.round(Math.min(availableHeight.value * 0.72, stageWidth.value * 0.44, 480));
   // 桌面优先「贴左大封面铺满半边」：铺满实际可用高度，最多占容器宽 65%；
   // 不设 980 等硬上限，宽矮窗口仍由 object-contain 完整显示、不裁切。
   return Math.round(Math.min(isImmersive.value ? stageHeight.value : availableHeight.value, stageWidth.value * 0.65));
@@ -328,7 +338,7 @@ function onCoverLayerError(layer) {
 }
 
 // === 业务文字：始终对应当前歌曲 ===
-const trackTitle = computed(() => player.nowPlaying?.music?.name || '等待播放');
+const trackTitle = computed(() => player.nowPlaying?.music?.name || (isImmersive.value ? '等待播放' : '等待点歌开场…'));
 const trackArtists = computed(() => {
   const artists = player.nowPlaying?.music?.artists;
   return Array.isArray(artists) && artists.length > 0 ? artists.join(' / ') : '—';
@@ -354,10 +364,22 @@ const immersiveMetaLine = computed(() => {
   if (trackSourceLabel.value) parts.push(`来源: ${trackSourceLabel.value}`);
   return parts.join(' · ');
 });
-const requesterLabel = computed(() => {
+const automaticRequest = computed(() => {
   const info = player.nowPlaying;
-  if (!info?.enqueuedById && !info?.enqueuedByName) return '';
-  return `REQ · ${userStore.resolveName(info.enqueuedById, info.enqueuedByName)}`;
+  if (info?.enqueuedById === '__FM__') return info.enqueuedByName === '私人DJ' ? '私人 DJ 漫游' : '私人电台推荐';
+  if (info?.enqueuedById === 'ADMIN') return '房间电台推荐';
+  return '';
+});
+const requesterName = computed(() => {
+  const info = player.nowPlaying;
+  if (automaticRequest.value || (!info?.enqueuedById && !info?.enqueuedByName)) return '';
+  if (!info.enqueuedById) return info.enqueuedByName;
+  return userStore.resolveName(info.enqueuedById, info.enqueuedByName || '听友');
+});
+const requesterDisplay = computed(() => automaticRequest.value || (requesterName.value ? `${requesterName.value} 点的` : ''));
+const playbackMode = computed(() => {
+  if (player.isShuffle) return player.isFairShuffle ? '公平轮播中' : '随机播放';
+  return player.isRepeatOne ? '单曲循环' : '顺序播放';
 });
 
 // === 歌词：普通布局 20px 原文 / 24px 当前 / 15px 译文；
@@ -981,5 +1003,52 @@ onUnmounted(() => {
   .scene-extension-layer {
     transition: none !important;
   }
+}
+/* 普通播放舞台：专辑方形与歌词居中对读，不使用沉浸封面的羽化。 */
+.console-stage:not(.is-immersive) {
+  background-image:
+    radial-gradient(ellipse at 25% 44%, rgb(var(--mp-scene-left, var(--mp-accent)) / 0.19), transparent 68%),
+    linear-gradient(140deg, rgb(var(--mp-surface-2)), rgb(var(--mp-bg)) 76%);
+}
+.console-stage:not(.is-immersive) .scene-stack {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.console-stage:not(.is-immersive) .console-hero {
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgb(var(--mp-surface-3));
+  box-shadow: 0 16px 38px rgb(var(--mp-scrim) / 0.21);
+}
+.console-stage:not(.is-immersive) .scene-placeholder {
+  color: rgb(var(--mp-muted));
+}
+.console-stage:not(.is-immersive) .scene-layer { filter: none; }
+.console-stage:not(.is-immersive) .cover-refresh,
+.console-stage:not(.is-immersive) .cover-retry {
+  border-color: rgb(var(--mp-line));
+  background: rgb(var(--mp-surface) / 0.9);
+  color: rgb(var(--mp-muted));
+}
+.console-stage:not(.is-immersive) .cover-refresh:focus-visible,
+.console-stage:not(.is-immersive) .cover-retry:focus-visible {
+  outline-color: rgb(var(--mp-accent-ink));
+}
+.console-stage:not(.is-immersive):not(.is-compact) .console-hero {
+  left: clamp(28px, 4vw, 72px);
+}
+.console-stage:not(.is-immersive):not(.is-compact) .console-right {
+  left: calc(var(--cover-size) + clamp(54px, 7vw, 126px));
+  padding-right: clamp(24px, 4vw, 64px);
+}
+.console-stage:not(.is-immersive) .console-track-title {
+  font-size: clamp(22px, 2.25vw, 34px);
+  letter-spacing: -0.025em;
+}
+.console-stage:not(.is-immersive) .console-meta-artists { font-size: 14px; }
+.console-stage:not(.is-immersive).is-compact .console-content {
+  justify-content: safe center;
+  overflow-y: auto;
+  padding-bottom: 42px;
 }
 </style>

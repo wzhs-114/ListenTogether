@@ -1,40 +1,40 @@
 <template>
-  <div v-if="isOpen" class="fixed inset-0 z-[60] bg-scrim/70 backdrop-blur-sm flex items-center justify-center p-0 md:p-4">
+  <div v-if="isOpen" class="room-modal-inset fixed inset-0 z-[105] bg-scrim/50 backdrop-blur-sm flex items-center justify-center p-0 md:p-4">
     <!-- 移动端全屏面板；桌面端居中弹窗。安全区 padding 兼容刘海屏/全面屏 -->
-    <div class="w-full max-w-4xl bg-medical-50 h-full md:h-[80vh] flex flex-col shadow-2xl relative chamfer-br max-h-full pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div role="dialog" aria-modal="true" aria-labelledby="search-title" @keydown.esc="emit('close')" class="room-glass relative flex h-full max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl md:h-[80vh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
 
       <!-- 关闭按钮 (移动端避开刘海区域) -->
-      <button @click="emit('close')" class="absolute top-[env(safe-area-inset-top)] right-0 p-4 hover:text-accent z-50">
+      <button @click="emit('close')" aria-label="关闭搜索" class="room-icon absolute top-[max(12px,env(safe-area-inset-top))] right-3 z-50">
         <X class="w-6 h-6" />
       </button>
 
       <!-- 头部 -->
-      <div class="p-4 md:p-6 border-b border-medical-200 bg-surface flex-shrink-0">
-        <h2 class="text-xl md:text-2xl font-bold font-mono mb-3 md:mb-4 text-medical-900 flex items-center gap-2">
-          <Search class="w-5 h-5 text-accent"/> SEARCH
+      <div class="p-4 md:p-6 border-b border-line bg-surface flex-shrink-0">
+        <h2 id="search-title" class="mb-4 flex items-center gap-2 text-xl font-bold tracking-tight text-title">
+          <Search class="w-5 h-5 text-accent-ink"/> 搜索与点歌
         </h2>
 
         <!-- 平台切换 TAB (移动端收紧内边距，防小屏换行)；全长方形，选中用主题色高亮 -->
-        <div class="flex gap-1 mb-3 md:mb-4 flex-wrap">
+        <div class="mb-4 inline-flex max-w-full flex-wrap gap-0.5 rounded-xl bg-surface-2 p-1">
           <button
               v-for="p in ['netease', 'bilibili']" :key="p"
               @click="selectPlatform(p)"
               :disabled="!isPlatformEnabled(p)"
-              class="px-4 md:px-6 py-2 text-sm font-bold uppercase transition-all"
+              class="rounded-lg px-2.5 py-1.5 text-xs font-semibold sm:px-4 sm:text-sm" :aria-pressed="mode === 'search' && platform === p"
               :class="[
-                mode === 'search' && platform === p ? 'bg-accent text-white' : 'bg-medical-200 text-medical-500 hover:bg-medical-300',
+                mode === 'search' && platform === p ? 'bg-accent/15 text-accent-ink' : 'text-content hover:bg-surface-3',
                 !isPlatformEnabled(p) ? 'opacity-30 cursor-not-allowed grayscale' : ''
               ]"
           >
-            {{ p }}
+            {{ platforms[p] }}
           </button>
           <!-- 本地点赞列表标签（仅本地缓存，不上报服务器） -->
           <button
               @click="mode = 'likesong'"
-              class="px-4 md:px-6 py-2 text-sm font-bold transition-all"
-              :class="mode === 'likesong' ? 'bg-accent text-white' : 'bg-medical-200 text-medical-500 hover:bg-medical-300'"
+              class="rounded-lg px-2.5 py-1.5 text-xs font-semibold sm:px-4 sm:text-sm" :aria-pressed="mode === 'likesong'"
+              :class="mode === 'likesong' ? 'bg-accent/15 text-accent-ink' : 'text-content hover:bg-surface-3'"
           >
-            LIKESONG
+            点过的赞
           </button>
         </div>
 
@@ -44,13 +44,13 @@
               v-model="keyword"
               @keyup.enter="handleSearchAction"
               :placeholder="mode === 'likesong' ? '搜索点赞的歌曲...' : '搜索音乐...'"
-              class="flex-1 min-w-0 border p-2.5 md:p-3 outline-none transition-colors duration-300 font-sans bg-medical-100 border-medical-200 focus:border-accent"
+              class="room-input flex-1 min-w-0" aria-label="搜索关键词"
           />
           <button
               @click="handleSearchAction"
-              class="text-white px-3 md:px-6 py-2 font-bold transition-colors text-xs md:text-base flex-shrink-0 font-sans bg-accent hover:bg-accent-hover"
+              class="room-primary shrink-0"
           >
-            SEARCH
+            搜索
           </button>
         </div>
       </div>
@@ -59,30 +59,30 @@
       <div class="flex-1 overflow-hidden flex flex-col md:flex-row relative">
 
         <!-- LikeSong：本地点赞歌曲列表（仅本地缓存，不上报服务器） -->
-        <div v-if="mode === 'likesong'" class="flex-1 bg-medical-50 flex-col min-h-0 flex">
-          <div class="flex items-center justify-between p-3 bg-surface border-b border-medical-200 flex-shrink-0">
-            <span class="font-bold text-sm text-medical-800 font-mono">LIKESONG</span>
-            <span class="text-[10px] font-mono text-medical-400">{{ likedSongs.length }} LIKED</span>
+        <div v-if="mode === 'likesong'" class="flex-1 bg-canvas flex-col min-h-0 flex">
+          <div class="flex items-center justify-between p-3 bg-surface border-b border-line flex-shrink-0">
+            <span class="font-bold text-sm text-content">点过的赞</span>
+            <span class="text-xs text-muted">{{ likedSongs.length }} 首</span>
           </div>
           <div class="flex-1 overflow-y-auto overscroll-contain p-2 md:p-4">
-            <div v-if="filteredLikedSongs.length === 0" class="text-center py-10 text-medical-400 text-xs font-mono">{{ keyword.trim() ? 'NO MATCH' : 'NO LIKED SONGS YET' }}</div>
+            <div v-if="filteredLikedSongs.length === 0" class="text-center py-10 text-muted text-xs">{{ keyword.trim() ? '没有找到匹配的歌曲' : '你还没点过房间赞' }}</div>
             <div class="space-y-1">
-              <div v-for="song in filteredLikedSongs" :key="song.platform + ':' + song.id" class="flex items-center p-3 bg-surface border border-transparent transition-all group hover:border-medical-300 hover:shadow-sm">
+              <div v-for="song in filteredLikedSongs" :key="song.platform + ':' + song.id" class="flex items-center rounded-xl p-3 bg-surface border border-transparent transition-all group hover:border-line-strong hover:shadow-sm">
                 <div class="flex-1 w-0 flex items-center gap-3">
-                  <div class="w-8 h-8 bg-medical-200 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
+                  <div class="w-8 h-8 rounded-lg bg-surface-3 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
                   <div class="min-w-0 flex-1">
                     <div class="text-sm font-bold truncate">{{ song.name }}</div>
-                    <div class="text-xs text-medical-500 truncate">{{ song.artists.join(' / ') }}</div>
+                    <div class="text-xs text-muted truncate">{{ song.artists.join(' / ') }}</div>
                   </div>
                 </div>
                 <button
                     @click="addLikedClick(song)"
                     :disabled="isInQueue(song.id) || pendingIds.has(song.id)"
-                    class="ml-2 p-2 flex-shrink-0 transition-all duration-300"
+                    class="room-icon ml-2" :aria-label="`点歌 ${song.name}`"
                     :class="[
-                        isInQueue(song.id) ? 'text-green-500 cursor-default' :
-                        pendingIds.has(song.id) ? 'text-accent cursor-wait' :
-                        'text-medical-300 hover:text-accent'
+                        isInQueue(song.id) ? 'text-live-ink cursor-default' :
+                        pendingIds.has(song.id) ? 'text-sync-ink cursor-wait' :
+                        'text-muted hover:text-accent-ink'
                     ]"
                 >
                   <!-- 状态 1: 正在添加 -->
@@ -95,7 +95,7 @@
                 <button
                     @click="openLikedSource(song)"
                     title="打开源页面"
-                    class="ml-1 p-2 flex-shrink-0 text-medical-300 hover:text-accent transition-all duration-300"
+                    class="ml-1 p-2 flex-shrink-0 text-muted hover:text-accent-ink transition-all duration-300"
                 >
                   <ExternalLink class="w-5 h-5" />
                 </button>
@@ -105,25 +105,25 @@
         </div>
 
         <!-- 左侧：我的歌单 / 绑定 -->
-        <div class="md:w-1/3 md:h-auto flex-shrink-0 border-b md:border-b-0 md:border-r border-medical-200 flex-col bg-surface transition-all"
+        <div class="md:w-1/3 md:h-auto flex-shrink-0 border-b md:border-b-0 md:border-r border-line flex-col bg-surface transition-all"
              :class="mode === 'likesong' ? 'hidden' : (mobileView === 'playlists' ? 'flex w-full h-full' : 'hidden md:flex')"
         >
-          <div class="p-2 md:p-3 bg-medical-100 text-xs font-bold text-medical-500 flex justify-between items-center font-sans">
+          <div class="p-2 md:p-3 bg-surface-2 text-xs font-bold text-muted flex justify-between items-center font-sans">
             <span>用户歌单</span>
           </div>
 
           <div class="flex-1 overflow-y-auto overscroll-contain p-2 space-y-2">
             <!-- 未绑定 -->
-            <div v-if="!bindings[platform]" class="p-4 border border-dashed border-medical-300 bg-medical-50">
-              <div class="text-xs text-medical-500 mb-2 text-center font-sans">绑定用户以获取用户歌单</div>
+            <div v-if="!bindings[platform]" class="rounded-xl border border-line bg-surface-2/60 p-3">
+              <div class="text-xs text-muted mb-2 text-center font-sans">绑定用户以获取用户歌单</div>
               <div class="flex gap-1">
-                <input v-model="searchUserKeyword" @keyup.enter="searchUser" placeholder="搜索用户名" class="flex-1 min-w-0 bg-canvas border border-medical-200 p-1 text-sm outline-none focus:border-accent font-sans" />
-                <button @click="searchUser" class="bg-accent hover:bg-accent-hover p-1 transition-colors"><Search class="w-4 h-4 text-white"/></button>
+                <input v-model="searchUserKeyword" @keyup.enter="searchUser" placeholder="搜索用户名" class="room-input min-w-0 flex-1 px-2 py-1.5" />
+                <button @click="searchUser" aria-label="搜索用户名" class="room-primary px-2.5"><Search class="w-4 h-4"/></button>
               </div>
               <!-- 搜索结果列表 -->
-              <div v-if="userSearchResults.length > 0" class="mt-2 max-h-40 overflow-y-auto space-y-1 border-t border-medical-200 pt-2">
+              <div v-if="userSearchResults.length > 0" class="mt-2 max-h-40 overflow-y-auto space-y-1 border-t border-line pt-2">
                 <div v-for="user in userSearchResults" :key="user.id" @click="bindUser(user)" class="flex items-center gap-2 p-1 hover:bg-accent/10 cursor-pointer group">
-                  <img :src="user.avatarUrl" class="w-6 h-6 rounded-full bg-medical-200"/>
+                  <img :src="user.avatarUrl" class="w-6 h-6 rounded-full bg-surface-3"/>
                   <span class="text-xs font-bold truncate flex-1">{{ user.name }}</span>
                 </div>
               </div>
@@ -132,71 +132,71 @@
 
             <!-- 已绑定：歌单列表 -->
             <template v-else>
-              <div class="flex justify-between items-center px-2 py-1 bg-medical-50 border-b border-medical-100">
-                <span class="text-[10px] font-mono text-medical-400">ID: {{ bindings[platform] }}</span>
-                <button @click="playerStore.bindAccount(platform, '')" class="text-[10px] text-red-400 hover:underline">UNLINK</button>
+              <div class="flex justify-between items-center px-2 py-1 bg-canvas border-b border-line/65">
+                <span class="text-xs text-muted">ID: {{ bindings[platform] }}</span>
+                <button @click="playerStore.bindAccount(platform, '')" class="text-[10px] text-danger-ink hover:underline">解除绑定</button>
               </div>
               
               <div v-if="isPlaylistsLoading" class="flex justify-center py-8">
                 <Loader2 class="w-6 h-6 animate-spin text-accent" />
               </div>
               
-              <div v-else v-for="pl in playlists" :key="pl.id" @click="handleSelectPlaylist(pl.id)" class="flex items-center gap-3 p-2 hover:bg-medical-50 cursor-pointer group transition-colors border-l-2 border-transparent hover:border-accent">
-                <div class="w-10 h-10 bg-medical-200 flex-shrink-0 overflow-hidden"><CoverImage :src="pl.coverImgUrl" class="w-full h-full" :scanline="false" /></div>
+              <div v-else v-for="pl in playlists" :key="pl.id" @click="handleSelectPlaylist(pl.id)" class="flex items-center gap-3 rounded-xl p-2 hover:bg-surface-2 cursor-pointer group">
+                <div class="w-10 h-10 rounded-lg bg-surface-3 flex-shrink-0 overflow-hidden"><CoverImage :src="pl.coverImgUrl" class="w-full h-full" :scanline="false" /></div>
                 <div class="overflow-hidden">
-                  <div class="text-sm font-bold truncate group-hover:text-accent">{{ pl.name }}</div>
-                  <div class="text-xs font-mono text-medical-400">{{ pl.trackCount }} TRACKS</div>
+                  <div class="text-sm font-bold truncate group-hover:text-accent-ink">{{ pl.name }}</div>
+                  <div class="text-xs text-muted">{{ pl.trackCount }} 首</div>
                 </div>
-                <ChevronRight class="w-4 h-4 text-medical-300 md:hidden ml-auto" />
+                <ChevronRight class="w-4 h-4 text-muted md:hidden ml-auto" />
               </div>
             </template>
           </div>
         </div>
 
         <!-- 右侧：歌曲列表 -->
-        <div class="md:flex-1 bg-medical-50 flex-col min-h-0" :class="mode === 'likesong' ? 'hidden' : (mobileView === 'songs' ? 'flex w-full h-full' : 'hidden md:flex')">
+        <div class="md:flex-1 bg-canvas flex-col min-h-0" :class="mode === 'likesong' ? 'hidden' : (mobileView === 'songs' ? 'flex w-full h-full' : 'hidden md:flex')">
           <!-- 移动端返回条 -->
-          <div class="md:hidden flex items-center gap-2 p-3 bg-surface border-b border-medical-200 flex-shrink-0">
-            <button @click="mobileView = 'playlists'" class="p-1 -ml-1 text-medical-500 hover:text-medical-900"><ArrowLeft class="w-5 h-5" /></button>
-            <span class="font-bold text-sm text-medical-800">{{ listMode === 'search' ? 'SEARCH RESULTS' : 'PLAYLIST DETAILS' }}</span>
+          <div class="md:hidden flex items-center gap-2 p-3 bg-surface border-b border-line flex-shrink-0">
+            <button @click="mobileView = 'playlists'" class="p-1 -ml-1 text-muted hover:text-title"><ArrowLeft class="w-5 h-5" /></button>
+            <span class="font-bold text-sm text-content">{{ listMode === 'search' ? '搜索结果' : '歌单曲目' }}</span>
           </div>
 
           <div @scroll="handleScroll" class="flex-1 overflow-y-auto overscroll-contain p-2 md:p-4">
-            <div v-if="loading" class="text-center py-10 font-mono text-accent animate-pulse">> LOADING DATA STREAM...</div>
+            <div v-if="loading" class="text-center py-10 font-mono text-sync-ink">正在查找歌曲…</div>
 
             <!-- 歌单操作头 -->
-            <div v-else-if="currentPlaylistId && listMode === 'playlist'" class="mb-4 p-4 bg-surface border border-medical-200 flex justify-between items-center shadow-sm">
+            <div v-else-if="currentPlaylistId && listMode === 'playlist'" class="mb-4 rounded-xl p-4 bg-surface border border-line flex justify-between items-center shadow-sm">
               <div>
-                <div class="text-xs font-sans text-medical-400">用户歌单</div>
+                <div class="text-xs font-sans text-muted">用户歌单</div>
                 <div class="font-bold text-lg">{{ currentPlaylistId }}</div>
-                <div class="text-xs text-medical-400 font-mono">{{ songs.length }} LOADED</div>
+                <div class="text-xs text-muted font-mono">{{ songs.length }} 首已加载</div>
               </div>
-              <button @click="handleImportPlaylist" class="bg-strong text-on-strong px-4 py-2 text-sm font-bold hover:bg-accent hover:text-white transition-colors flex items-center gap-2 font-sans">
+              <button @click="handleImportPlaylist" class="room-secondary gap-2" aria-label="导入全部">
                 <ListPlus class="w-4 h-4"/> <span class="hidden sm:inline">导入全部</span>
               </button>
             </div>
 
             <!-- 歌曲列表渲染 -->
             <div class="space-y-1">
-              <div v-if="songs.length === 0 && !loading" class="text-center py-10 text-medical-400 text-xs font-mono">NO DATA FOUND</div>
-              <div v-for="song in songs" :key="song.id" class="flex items-center p-3 border border-transparent transition-all group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-medical-50 cursor-not-allowed' : 'bg-surface hover:border-medical-300 hover:shadow-sm'">
+              <div v-if="songs.length === 0 && !loading" class="text-center py-10 text-muted text-xs">{{ keyword.trim() || listMode === 'playlist' ? '没找到歌曲' : '输入歌名、歌手或链接，找一首想听的歌' }}</div>
+              <div v-for="song in songs" :key="song.id" class="flex items-center rounded-xl p-3 border border-transparent transition-all group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:border-line-strong hover:shadow-sm'">
                 <div class="flex-1 w-0 flex items-center gap-3">
-                  <div class="w-8 h-8 bg-medical-200 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
+                  <div class="w-8 h-8 rounded-lg bg-surface-3 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
                   <div class="min-w-0 flex-1">
                     <div class="text-sm font-bold truncate">{{ song.name }}</div>
-                    <div class="text-xs text-medical-500 truncate">{{ song.artists.join(' / ') }}</div>
+                    <div class="text-xs text-muted truncate">{{ song.artists.join(' / ') }}</div>
                   </div>
                 </div>
-                <div v-if="isUnplayable(song)" class="ml-2 flex-shrink-0"><span class="px-1.5 py-0.5 text-[10px] font-mono font-bold text-medical-400 border border-medical-300 bg-medical-100 rounded-sm">>{{ (playerStore.config.bilibiliMaxDurationMinutes || 10) }}MIN</span></div>
+                <div v-if="isUnplayable(song)" class="ml-2 flex-shrink-0"><span class="px-1.5 py-0.5 text-xs font-bold text-muted border border-line-strong bg-surface-2 rounded-sm">>{{ (playerStore.config.bilibiliMaxDurationMinutes || 10) }} 分钟</span></div>
 
                 <button
                     v-else
                     @click="handleAddClick(song)"
-                    class="ml-2 p-2 flex-shrink-0 transition-all duration-300"
+                    class="room-icon ml-2" :aria-label="`点歌 ${song.name}`"
                     :class="[
-                        isInQueue(song.id) ? 'text-green-500 cursor-default' :
-                        pendingIds.has(song.id) ? 'text-accent cursor-wait' :
-                        'text-medical-300 hover:text-accent'
+                        isInQueue(song.id) ? 'text-live-ink cursor-default' :
+                        pendingIds.has(song.id) ? 'text-sync-ink cursor-wait' :
+                        'text-muted hover:text-accent-ink'
                     ]"
                     :disabled="pendingIds.has(song.id) || isInQueue(song.id)"
                 >
@@ -215,7 +215,7 @@
             <!-- 加载更多 -->
             <div v-if="listMode === 'playlist' && !loading" class="py-4 text-center">
               <div v-if="isLoadingMore" class="flex justify-center text-accent"><Loader2 class="w-6 h-6 animate-spin" /></div>
-              <div v-else-if="!hasMore && songs.length > 0" class="text-xs font-mono text-medical-400">-- END OF PLAYLIST --</div>
+              <div v-else-if="!hasMore && songs.length > 0" class="text-xs text-muted">已显示全部歌曲</div>
             </div>
           </div>
         </div>
@@ -232,6 +232,8 @@ import { usePlaylistLogic } from '../composables/usePlaylistLogic';
 import { useLikedSongs } from '../composables/useLikedSongs';
 import { X, Search, PlusCircle, ListPlus, Loader2, ArrowLeft, ChevronRight, Check, ExternalLink } from 'lucide-vue-next';
 import CoverImage from './CoverImage.vue';
+
+const platforms = { netease: '网易云音乐', bilibili: '哔哩哔哩' };
 
 const props = defineProps(['isOpen']);
 const emit = defineEmits(['close']);

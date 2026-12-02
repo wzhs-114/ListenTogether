@@ -64,8 +64,9 @@ async function main() {
     return route.continue();
    });
    await page.goto(room.baseUrl, { waitUntil: 'domcontentloaded' });
-   await page.getByRole('button', { name: 'CONNECT', exact: true }).click();
-   await page.getByText('在线成员', { exact: true }).waitFor();
+   await page.getByRole('button', { name: '推门进入听歌房', exact: true }).click();
+   await page.locator('.console-stage').waitFor();
+   await page.getByRole('button', { name: /[1-9]\d* 人在线/ }).waitFor();
   }
   const a = pages[0].page, b = pages[1].page;
   const host = await room.newPeer('QA host', 'qa-lyrics-buffer-host');
@@ -91,13 +92,25 @@ async function main() {
   await a.screenshot({path: path.join(__dirname, '../.tools/desktop-lyrics-settings.png'), animations: 'disabled'});
   await a.getByRole('checkbox', { name: '在桌面置顶显示', exact: true }).uncheck();
   await waitFor(() => a.evaluate(() => window.qaDesktopFrames.at(-1)?.visible === false), 'close desktop Lyrics');
-  await a.locator('audio').evaluate(el => { Object.defineProperty(el, 'buffered', { configurable: true, value: { length: 0 } }); });
+  await a.getByRole('button', { name: '关闭设置', exact: true }).click();
+  const desktopLyrics = a.getByRole('button', { name: '桌面歌词', exact: true });
+  await desktopLyrics.click();
+  await waitFor(() => a.evaluate(() => window.qaDesktopFrames.at(-1)?.visible === true), 'bottom bar enables native lyrics');
+  await desktopLyrics.click();
+  await waitFor(() => a.evaluate(() => window.qaDesktopFrames.at(-1)?.visible === false), 'bottom bar hides native lyrics');
+  await a.locator('audio').evaluate(el => {
+   Object.defineProperty(el, 'buffered', { configurable: true, value: { length: 0 } });
+   el.dispatchEvent(new Event('waiting'));
+  });
   await a.getByRole('button', { name: '本机等缓冲', exact: true }).click();
   await waitFor(async () => (await audioState(a)).paused, 'client A held');
   const initialB = (await audioState(b)).time;
   await waitFor(async () => (await audioState(b)).time > initialB + 1.5, 'client B keeps playing');
   assert.equal((await audioState(a)).paused, true);
   assert.equal(host.states.at(-1).isPaused, false);
+  await a.getByRole('button', { name: '立即追上房间', exact: true }).waitFor();
+  await a.locator('.room-position').waitFor();
+  assert.match(await a.locator('.room-position').getAttribute('title'), /^房间 \d+:\d+$/);
   await a.locator('audio').evaluate(el => delete el.buffered);
   await waitFor(async () => !(await audioState(a)).paused, 'A resumes when live range is buffered');
   await waitFor(async () => Math.abs((await audioState(a)).time - (await audioState(b)).time) < 1.2, 'A catches up')
@@ -106,8 +119,6 @@ async function main() {
      .filter(e => ['local-hold','local-catch-up','sync-correction','seeked'].includes(e.event)).slice(-6));
     throw new Error(error.message + ': ' + JSON.stringify({a: await audioState(a), b: await audioState(b), events}));
    });
-  await a.getByRole('button', { name: '关闭设置', exact: true }).click();
-
   // Force an ineffective seek with the real AudioEngine running. The old
   // synchronizer attempted it every 200 ms and kept breaking audible playback.
   await a.locator('audio').evaluate(el => {
