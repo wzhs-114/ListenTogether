@@ -60,11 +60,11 @@ func runLauncherWindow() error {
 
 	// Create application with options
 	opts := &options.App{
-		Title:     "MusicParty 一起听整合版",
-		Width:     1120,
-		MinWidth:  980,
-		MinHeight: 720,
-		Height:    860,
+		Title:     "Listen Together · 一起听",
+		Width:     1280,
+		MinWidth:  960,
+		MinHeight: 600,
+		Height:    720,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
