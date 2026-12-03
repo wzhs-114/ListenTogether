@@ -77,6 +77,14 @@ func TestParseLaunchMode(t *testing.T) {
 	}
 }
 
+func TestPlayerShellUsesInlineFavicon(t *testing.T) {
+	response := httptest.NewRecorder()
+	servePlayerShell(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,`) {
+		t.Fatal("player shell did not serve its inline SVG favicon")
+	}
+}
+
 func TestBuildPlayerWindowOptionsUsesIsolatedNativeWindow(t *testing.T) {
 	dataPath := `C:\Temp\ListenTogether\player-window`
 	opts := buildPlayerWindowOptions(dataPath)

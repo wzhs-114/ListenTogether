@@ -140,6 +140,9 @@ var (
 	biliShowWindow      = biliUser32.NewProc("ShowWindow")
 	biliIsWindowVisible = biliUser32.NewProc("IsWindowVisible")
 	biliLoadCursor      = biliUser32.NewProc("LoadCursorW")
+	biliLoadImage       = biliUser32.NewProc("LoadImageW")
+	biliGetMetrics      = biliUser32.NewProc("GetSystemMetrics")
+	biliDestroyIcon     = biliUser32.NewProc("DestroyIcon")
 	biliPostMessage     = biliUser32.NewProc("PostMessageW")
 	biliGetMessage      = biliUser32.NewProc("GetMessageW")
 	biliTranslate       = biliUser32.NewProc("TranslateMessage")
@@ -155,6 +158,17 @@ type biliWindowClass struct {
 	instance, icon, cursor, background uintptr
 	menuName, className                *uint16
 	smallIcon                          uintptr
+}
+
+func loadBiliWindowIcon(module windows.Handle, widthMetric, heightMetric uintptr) uintptr {
+	const wailsIconGroup = 3 // Wails v2's application icon group in the EXE.
+	const imageIcon = 1
+	width, _, _ := biliGetMetrics.Call(widthMetric)
+	height, _, _ := biliGetMetrics.Call(heightMetric)
+	// Plain go test binaries have no Wails resources. LoadImageW returns 0
+	// in that case, which is also a valid icon value for RegisterClassExW.
+	icon, _, _ := biliLoadImage.Call(uintptr(module), wailsIconGroup, imageIcon, width, height, 0)
+	return icon
 }
 
 type biliMessage struct {
@@ -269,10 +283,18 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 	}
 	class, _ := windows.UTF16PtrFromString("ListenTogetherBilibiliLogin")
 	title, _ := windows.UTF16PtrFromString("ListenTogether · B 站官方扫码登录")
-	cursor, _, _ := biliLoadCursor.Call(0, 32512) // IDC_ARROW
+	cursor, _, _ := biliLoadCursor.Call(0, 32512)   // IDC_ARROW
+	icon := loadBiliWindowIcon(module, 11, 12)      // SM_CXICON, SM_CYICON
+	smallIcon := loadBiliWindowIcon(module, 49, 50) // SM_CXSMICON, SM_CYSMICON
+	if icon != 0 {
+		defer biliDestroyIcon.Call(icon)
+	}
+	if smallIcon != 0 {
+		defer biliDestroyIcon.Call(smallIcon)
+	}
 	wc := biliWindowClass{
 		size: uint32(unsafe.Sizeof(biliWindowClass{})), proc: windows.NewCallback(w.windowProc),
-		instance: uintptr(module), cursor: cursor, background: 6, className: class,
+		instance: uintptr(module), cursor: cursor, background: 6, className: class, icon: icon, smallIcon: smallIcon,
 	}
 	if classID, _, _ := biliRegisterClass.Call(uintptr(unsafe.Pointer(&wc))); classID == 0 {
 		return errBiliWindow

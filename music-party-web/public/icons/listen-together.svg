@@ -1,4 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="16" fill="#e8654a"/>
-  <path d="M14 32v-2m9 10V24m9 23V17m9 23V24m9 10v-4" stroke="#160e15" stroke-width="4" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
+  <defs>
+    <path id="tile" d="M230 0H770C950.14 0 1000 49.86 1000 230V770C1000 950.14 950.14 1000 770 1000H230C49.86 1000 0 950.14 0 770V230C0 49.86 49.86 0 230 0Z"/>
+    <clipPath id="edge"><use href="#tile"/></clipPath>
+    <linearGradient id="coral" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#F47B5F"/><stop offset=".5" stop-color="#E8654A"/><stop offset="1" stop-color="#CA4631"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(350 20) scale(680 560)" stop-color="#FFE0D2">
+      <stop stop-color="inherit" stop-opacity=".26"/><stop offset=".25" stop-color="inherit" stop-opacity=".2194"/>
+      <stop offset=".5" stop-color="inherit" stop-opacity=".13"/><stop offset=".75" stop-color="inherit" stop-opacity=".0406"/>
+      <stop offset="1" stop-color="inherit" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#FFE0D2" stop-opacity=".27"/><stop offset="1" stop-color="#752519" stop-opacity=".17"/>
+    </linearGradient>
+    <path id="wave" d="M200 440v120M320 350v300M440 230v540M560 380v300M680 290v420M800 440v120" fill="none" stroke-width="69" stroke-linecap="round"/>
+  </defs>
+  <use href="#tile" fill="url(#coral)"/>
+  <use href="#tile" fill="url(#glow)"/>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="20" clip-path="url(#edge)"/>
+  <use href="#wave" transform="translate(0 7.59)" stroke="#752519" opacity=".16"/>
+  <use href="#wave" stroke="#FFFDFB"/>
 </svg>

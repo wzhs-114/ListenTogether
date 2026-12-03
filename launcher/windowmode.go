@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"launcher/pkg/branding"
 	"launcher/pkg/config"
 )
 
@@ -212,13 +213,14 @@ const playerShellHTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ListenTogether · 一起听</title>
+<link rel="icon" type="image/svg+xml" href="` + branding.Favicon + `">
 <style>
 html, body { height: 100%; margin: 0; background: #f9fafb; color: #111827;
   font-family: system-ui, "Microsoft YaHei", "Noto Sans SC", sans-serif; }
 body { display: flex; align-items: center; justify-content: center; }
 main { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .dot { width: 34px; height: 34px; border-radius: 999px; border: 3px solid #e5e7eb;
-  border-top-color: #f97316; animation: spin .9s linear infinite; }
+  border-top-color: #e8654a; animation: spin .9s linear infinite; }
 p { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: .02em; }
 small { font-size: 11px; color: #9ca3af; }
 @keyframes spin { to { transform: rotate(360deg); } }

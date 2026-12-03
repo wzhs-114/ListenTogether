@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"launcher/pkg/branding"
 	"launcher/pkg/personal"
 )
 
@@ -451,7 +452,7 @@ func (g *Gateway) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		// same-origin, so the cookie and Sec-Fetch-Site checks both pass.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, bootstrapHopHTML)
 		return
@@ -469,6 +470,7 @@ const bootstrapHopHTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>ListenTogether · 一起听</title>
+<link rel="icon" type="image/svg+xml" href="` + branding.Favicon + `">
 <style>html,body{height:100%;margin:0;background:#f9fafb;color:#6b7280;font-family:system-ui,"Microsoft YaHei",sans-serif}body{display:flex;align-items:center;justify-content:center}main{text-align:center}p{margin:0;font-size:14px;font-weight:700}</style>
 </head><body><main><p>正在进入房间…</p></main><script>location.replace("/")</script></body></html>`
 

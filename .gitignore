@@ -28,6 +28,14 @@ target/
 build/
 !**/src/main/**/build/
 !**/src/test/**/build/
+!/launcher/build/
+/launcher/build/*
+!/launcher/build/appicon.png
+!/launcher/build/windows/
+/launcher/build/windows/*
+!/launcher/build/windows/icon.ico
+!/launcher/build/windows/info.json
+!/launcher/build/windows/wails.exe.manifest
 
 ### VS Code ###
 .vscode/
@@ -54,11 +62,6 @@ build/
 /.tools/
 /delivery/
 /launcher/bin/
-!/launcher/build/
-/launcher/build/*
-!/launcher/build/windows/
-/launcher/build/windows/*
-!/launcher/build/windows/info.json
 /launcher/frontend/node_modules/
 /launcher/frontend/dist/
 /launcher/frontend/src/wailsjs/runtime/

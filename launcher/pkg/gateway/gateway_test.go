@@ -263,6 +263,10 @@ func TestWindowBootstrapHopsSameOriginAndIsSingleUse(t *testing.T) {
 	if contentType := resp.Header.Get("Content-Type"); !strings.Contains(contentType, "text/html") {
 		t.Fatalf("window bootstrap content type = %q", contentType)
 	}
+	if !strings.Contains(string(body), `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,`) ||
+		!strings.Contains(resp.Header.Get("Content-Security-Policy"), "img-src data:;") {
+		t.Fatal("window bootstrap did not serve an allowed inline SVG favicon")
+	}
 	if location := resp.Header.Get("Location"); location != "" {
 		t.Fatalf("window bootstrap used a redirect: %q", location)
 	}
