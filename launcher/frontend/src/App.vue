@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed, nextTick } from 'vue';
+import { dayPeriod } from '../../../music-party-web/src/utils/dayPeriod.js';
 import { LoadConfig, SaveConfig, StartServices, StopServices, RestartServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin, GetVaultStatus, ImportLegacyCredentials } from './wailsjs/go/main/App';
 import ThemeSwitch from './components/ThemeSwitch.vue';
 import LauncherDialog from './components/LauncherDialog.vue';
@@ -25,6 +26,9 @@ const biliCard=ref(null);
 const joinUrl=ref(''), joinInput=ref(null), joinError=ref('');
 const passwordSaved=ref(false), startingLocal=ref(false);
 const vaultStatus=ref(null);
+const now=ref(new Date());
+const homeTitle=computed(()=>`${dayPeriod(now.value)}怎么一起听？`);
+let periodTimer;
 const visibleError=computed(()=>error.value || vaultStatus.value?.credentialWarning || '');
 const canImportLegacy=()=>typeof window.go?.main?.App?.ImportLegacyCredentials==='function';
 const guestProfile=computed(()=>[
@@ -107,6 +111,7 @@ async function refreshStatus(){
 async function refreshAddresses(){shareAddresses.value=await GetShareAddresses();}
 async function run(label,fn){if(busy.value||fatal.value)return;busy.value=label;error.value='';notice.value='';try{await fn();}catch(e){report(e);}finally{busy.value='';await refreshStatus();}}
 onMounted(async()=>{
+ periodTimer=setInterval(()=>{now.value=new Date();},60_000);
  disposeLogs=EventsOn('log',msg=>{
   logs.value.push({id:Date.now()+Math.random(),time:new Date().toLocaleTimeString(),text:msg});
   if(logs.value.length>500)logs.value.shift();
@@ -117,7 +122,7 @@ onMounted(async()=>{
  window.addEventListener('focus',onLauncherFocus);
  statusTimer=setInterval(()=>{if(!busy.value)refreshStatus();},2000);
 });
-onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
+onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(periodTimer);clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
 async function save(){
  const draft=biliDraft.value.trim(), replace=clearBiliCookie.value||!!draft;
  await SaveConfig({...JSON.parse(JSON.stringify(config)),biliCookie:clearBiliCookie.value?'':draft},replace);
@@ -257,7 +262,7 @@ async function logoutAccount(){
     <main class="workspace" :inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined" :aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined">
       <div class="stage">
         <header class="intro">
-          <h1>今晚怎么一起听？</h1>
+          <h1>{{ homeTitle }}</h1>
           <p>粘贴朋友发来的邀请链接直接赴约，或在你的电脑上一键开启听歌房。</p>
         </header>
         <div class="routes grid grid-cols-1 lg:grid-cols-2 gap-5">

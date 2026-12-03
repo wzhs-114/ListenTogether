@@ -1,9 +1,9 @@
 <template>
-  <section :id="inDrawer ? undefined : 'tutorial-queue'" class="flex h-full min-h-0 flex-col" aria-label="今晚的点歌单">
+  <section :id="inDrawer ? undefined : 'tutorial-queue'" class="flex h-full min-h-0 flex-col" :aria-label="queueTitle">
     <header class="shrink-0 px-4 pb-3 pt-4">
       <div class="flex items-center gap-2">
         <ListMusic class="size-4 shrink-0 text-accent-ink" aria-hidden="true" />
-        <h2 class="text-base font-bold tracking-tight text-title">今晚的点歌单</h2>
+        <h2 class="text-base font-bold tracking-tight text-title">{{ queueTitle }}</h2>
         <span class="ml-auto shrink-0 rounded-full bg-surface-2 px-2 py-1 text-xs tabular-nums text-content">{{ queue.length }} 首</span>
       </div>
       <p class="mt-1 pl-6 text-xs text-muted">{{ queueMode }}</p>
@@ -61,17 +61,26 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useVirtualList } from '@vueuse/core';
 import { ChevronDown, ChevronRight, ListMusic, MessageCircle, Music2 } from 'lucide-vue-next';
 import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
 import { useChatStore } from '../stores/chat';
 import { useUiStore } from '../stores/ui';
+import { queuePeriodTitle } from '../utils/dayPeriod.js';
 import MemberAvatar from './MemberAvatar.vue';
 import QueueItem from './QueueItem.vue';
 
 defineProps({ inDrawer: Boolean });
+
+const now = ref(new Date());
+const queueTitle = computed(() => queuePeriodTitle(now.value));
+let periodTimer;
+onMounted(() => {
+  periodTimer = setInterval(() => { now.value = new Date(); }, 60_000);
+});
+onUnmounted(() => clearInterval(periodTimer));
 
 const player = usePlayerStore();
 const userStore = useUserStore();
