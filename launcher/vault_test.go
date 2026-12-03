@@ -84,7 +84,7 @@ func TestVaultAutoImportChoosesLatestRealIdentity(t *testing.T) {
 	vaultFile(t, chosen, profile.Nickname, syntheticNick)
 	vaultFile(t, chosen, profile.Ports, syntheticPorts)
 	vaultFile(t, chosen, profile.Config+".bak", "must-not-travel")
-	for _, name := range []string{"qa-login", "musicparty-BACKUP-17", "pre-upgrade", ".musicparty-update-old", ".hidden", "test-smoke", "build", "target", "node_modules", "Windows", "AppData", "ProgramData"} {
+	for _, name := range []string{"qa-login", "musicparty-BACKUP-17", "listentogether-backup-18", "pre-upgrade", ".musicparty-update-old", ".listentogether-update-old", ".hidden", "test-smoke", "build", "target", "node_modules", "Windows", "AppData", "ProgramData"} {
 		hostFixture(t, filepath.Join(roots, name, "nested"), syntheticHost, time.Now())
 	}
 	hostFixture(t, filepath.Join(chosen, "too-deep"), syntheticHost, time.Now())
@@ -145,6 +145,153 @@ func TestVaultAutoImportChoosesLatestRealIdentity(t *testing.T) {
 	}
 	if s := NewApp().GetVaultStatus(); s.AutoImportedFrom != "" {
 		t.Fatal("repeated the first-run notice")
+	}
+}
+
+func previousVaultFixture(t *testing.T) (dir, previous, roots string) {
+	t.Helper()
+	root := t.TempDir()
+	local := filepath.Join(root, "Local")
+	t.Setenv("LOCALAPPDATA", local)
+	dir = filepath.Join(local, "ListenTogether", "profile")
+	previous = filepath.Join(local, "MusicParty", "profile")
+	roots = filepath.Join(root, "delivery")
+	t.Setenv("MUSICPARTY_PROFILE_DIR", dir)
+	t.Setenv("MUSICPARTY_LEGACY_SCAN_ROOTS", roots)
+	return
+}
+
+func TestPreviousSharedVaultWinsAndPreservesDPAPI(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows DPAPI")
+	}
+	dir, previous, roots := previousVaultFixture(t)
+	hostFixture(t, filepath.Join(roots, "MusicParty-webui.17"), `{"authorName":"stale package"}`, time.Now())
+	configRecord, _, err := config.ProtectRecord([]byte(syntheticHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := map[string]string{
+		profile.Config:          string(configRecord),
+		profile.Config + ".bak": string(configRecord),
+		profile.Personal:        syntheticPersonal,
+		profile.Nickname:        syntheticNick,
+		profile.Ports:           syntheticPorts,
+		profile.StateFile:       `{"initialized":true,"autoImportedFrom":"prior import"}`,
+	}
+	for name, contents := range source {
+		vaultFile(t, previous, name, contents)
+	}
+	a := newLauncherShell()
+	if err := a.migrateOnFirstUse(roots, previous); err != nil {
+		t.Fatal(err)
+	}
+	a.loadVaultConfig()
+	s := a.GetVaultStatus()
+	if a.configErr != nil || a.cfg.NeteaseCookie != "host-fixture" || !s.HasPersonalAccount ||
+		s.PreferredNickname != "海盐" || s.AutoImportedFrom != "" {
+		t.Fatalf("wrong migrated vault: %+v, %v", s, a.configErr)
+	}
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Config), map[string]string{
+		"neteaseCookie": "host-fixture", "biliCookie": "bili-fixture", "adminPassword": "admin-fixture",
+	})
+	requireVaultSecrets(t, readVaultFile(t, dir, profile.Personal), map[string]string{"cookie": "personal-fixture"})
+	for name, contents := range source {
+		if got := readVaultFile(t, previous, name); string(got) != contents {
+			t.Errorf("changed old %s", name)
+		}
+		if name != profile.Personal && string(readVaultFile(t, dir, name)) != contents {
+			t.Errorf("did not preserve %s verbatim", name)
+		}
+	}
+}
+
+func TestPreviousSharedVaultTombstonePreventsPackageScan(t *testing.T) {
+	for _, tc := range []struct{ name, config, state string }{
+		{"logged out", `{"neteaseCookie":"","biliCookie":"","authorName":"logged out"}`, `{"initialized":true}`},
+		{"marker alone", "", `{"initialized":true}`},
+		{"damaged marker", "", `{"initialized":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, previous, roots := previousVaultFixture(t)
+			pkg := filepath.Join(roots, "MusicParty-webui.17")
+			vaultFile(t, pkg, legacyLauncherExecutable, "")
+			pkgConfig := `{"authorName":"stale package"}`
+			if runtime.GOOS == "windows" {
+				pkgConfig = syntheticHost
+			}
+			vaultFile(t, pkg, profile.Config, pkgConfig)
+			vaultFile(t, previous, profile.StateFile, tc.state)
+			if tc.config != "" {
+				vaultFile(t, previous, profile.Config, tc.config)
+			}
+			a := newLauncherShell()
+			for i := 0; i < 2; i++ {
+				if err := a.migrateOnFirstUse(roots, previous); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var state profile.State
+			if err := json.Unmarshal(readVaultFile(t, dir, profile.StateFile), &state); err != nil || !state.Initialized || state.AutoImportedFrom != "" {
+				t.Fatalf("lost logout marker: %+v, %v", state, err)
+			}
+			if tc.config == "" {
+				if _, err := os.Lstat(a.configPath); !os.IsNotExist(err) {
+					t.Fatalf("found config behind marker-only vault: %v", err)
+				}
+			} else if string(readVaultFile(t, dir, profile.Config)) != tc.config {
+				t.Fatal("did not inherit the logged-out config")
+			}
+		})
+	}
+}
+
+func TestPreviousSharedVaultPortsAloneStillPreventPackageScan(t *testing.T) {
+	dir, previous, roots := previousVaultFixture(t)
+	hostFixture(t, filepath.Join(roots, "stale-package"), `{"authorName":"stale"}`, time.Now())
+	vaultFile(t, previous, profile.Ports, syntheticPorts)
+	a := newLauncherShell()
+	if err := a.migrateOnFirstUse(roots, previous); err != nil {
+		t.Fatal(err)
+	}
+	if string(readVaultFile(t, dir, profile.Ports)) != syntheticPorts {
+		t.Fatal("did not inherit ports")
+	}
+	if _, err := os.Lstat(a.configPath); !os.IsNotExist(err) {
+		t.Fatalf("imported the stale package: %v", err)
+	}
+}
+
+func TestPreviousSharedVaultPublishesNeitherRecordsNorMarkerOnStageFailure(t *testing.T) {
+	dir, _, _ := previousVaultFixture(t)
+	changes := map[string][]byte{
+		profile.Config:    []byte(`{"biliCookie":`),
+		profile.Nickname:  []byte(syntheticNick),
+		profile.StateFile: []byte(`{"initialized":true}`),
+	}
+	if err := publishPreviousVault(dir, changes); err == nil {
+		t.Fatal("accepted a broken credential snapshot")
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("migration published a partial vault: %v", err)
+	}
+}
+
+func TestVaultDiscoversBothExecutableNamesWithoutPreviousSharedVault(t *testing.T) {
+	for _, marker := range []string{legacyLauncherExecutable, launcherExecutable} {
+		t.Run(marker, func(t *testing.T) {
+			_, previous, roots := previousVaultFixture(t)
+			pkg := filepath.Join(roots, "older-extraction")
+			vaultFile(t, pkg, marker, "")
+			vaultFile(t, pkg, profile.Config, `{"authorName":"from package"}`)
+			a := newLauncherShell()
+			if err := a.migrateOnFirstUse(roots, previous); err != nil {
+				t.Fatal(err)
+			}
+			if a.cfg == nil || a.cfg.AuthorName != "from package" {
+				t.Fatal("did not discover the package")
+			}
+		})
 	}
 }
 
@@ -357,7 +504,8 @@ func TestVaultManualImportKeepsLiveRoomAndStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Cancelled || !r.ConfigImported || !r.RestartRequired || !strings.Contains(r.Summary, "「manual」") || !strings.Contains(r.Summary, "应用并重启") {
+	if r.Cancelled || !r.ConfigImported || !r.RestartRequired ||
+		!strings.Contains(r.Summary, "已从旧版文件夹导入房主配置") || !strings.Contains(r.Summary, "应用并重启") {
 		t.Fatalf("wrong result: %+v", r)
 	}
 	requireVaultSecrets(t, readVaultFile(t, vault, profile.Config), map[string]string{"neteaseCookie": "host-fixture", "biliCookie": "bili-fixture", "adminPassword": "admin-fixture"})

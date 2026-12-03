@@ -1,4 +1,4 @@
-"""Build an offline Windows delta updater from released MusicParty archives."""
+"""Build an offline Windows delta updater for ListenTogether."""
 
 import argparse
 import hashlib
@@ -15,6 +15,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 XDELTA_SOURCE = "https://github.com/jmacd/xdelta/releases/tag/v3.2.2"
 XDELTA_ARCHIVE_SHA256 = "d48f7651d86b78fdca397057b46601f89131f37219675df736db70af44ec3379"
+LAUNCHER_NAMES = ("ListenTogether.exe", "MusicParty.exe")
 
 
 def sha(path):
@@ -30,14 +31,17 @@ def extract(archive, name, destination):
 def read_release(path, destination):
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read("build-manifest.json").decode("utf-8-sig"))
-        extract(archive, "MusicParty.exe", destination)
+        names = [name for name in archive.namelist() if name in LAUNCHER_NAMES]
+        if len(names) != 1:
+            raise ValueError(f"Expected exactly one launcher in {path.name}")
+        extract(archive, names[0], destination)
     if sha(destination) != manifest["launcher_sha256"]:
         raise ValueError(f"Launcher hash mismatch in {path.name}")
     if not re.fullmatch(r"[0-9.]+-integrated-webui\.[0-9]+", manifest["backend"]):
         raise ValueError(f"Invalid release version in {path.name}")
     if manifest.get("runtime_layout") not in (None, "split-v1"):
         raise ValueError(f"Unknown runtime layout in {path.name}")
-    return manifest
+    return manifest, names[0]
 
 
 def check_runtime_files(target, old, backend):
@@ -108,7 +112,7 @@ def build(options, scratch):
             extract(archive, name, destination)
 
     target = scratch / "target.exe"
-    release = read_release(options.target, target)
+    release, target_name = read_release(options.target, target)
     version = release["backend"]
     if options.launcher_label:
         version += f"（{options.launcher_label}）"
@@ -141,7 +145,7 @@ def build(options, scratch):
     exe_sizes = {target.stat().st_size}
     old = scratch / "base.exe"
     for path in options.base:
-        manifest = read_release(path, old)
+        manifest, base_name = read_release(path, old)
         base_hash = manifest["launcher_sha256"]
         if base_hash == release["launcher_sha256"] or base_hash in bases:
             raise ValueError(f"Base is the target or appears twice: {path.name}")
@@ -149,8 +153,11 @@ def build(options, scratch):
         target_version = release_number(release["backend"])
         if base_version > target_version:
             raise ValueError(f"Base must be older than the target: {path.name}")
-        if base_version == target_version and (not options.launcher_label or manifest["backend_sha256"] != backend_hash):
-            raise ValueError(f"Same-version updates require a launcher label and identical backend: {path.name}")
+        rename = base_name == LAUNCHER_NAMES[1] and target_name == LAUNCHER_NAMES[0]
+        if base_version == target_version and (
+            not options.launcher_label or (not rename and manifest["backend_sha256"] != backend_hash)
+        ):
+            raise ValueError(f"Same-version updates require a launcher label and identical backend, except for the rename: {path.name}")
         if runtime is not None:
             check_split_base(options.target, runtime, path, manifest, old)
         else:
@@ -163,7 +170,7 @@ def build(options, scratch):
         print(f"{manifest['backend']}: {delta.stat().st_size:,} bytes", flush=True)
 
     (payload / "release.json").write_text(json.dumps({
-        "Version": version, "ExeHash": release["launcher_sha256"],
+        "Version": version, "ExeHash": release["launcher_sha256"], "ExeName": target_name,
         "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": jar_size, "Bases": bases,
         "Runtime": runtime,
         "ExeSizes": sorted(exe_sizes),
@@ -171,24 +178,24 @@ def build(options, scratch):
     sources = [scratch / name for name in ("main_windows.go", "discovery_windows.go")]
     for source in sources:
         shutil.copyfile(ROOT / "scripts/update" / source.name, source)
-    updater = scratch / "MusicParty-Update.exe"
+    updater = scratch / "ListenTogether-Update.exe"
     subprocess.run([options.go, "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", updater, *sources],
                    cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
     versions = "、".join(dict.fromkeys(bases.values()))
     full_install = (
-        "备份原 MusicParty.exe 和 bin 目录，再用完整包替换这两项。"
+        "备份旧版启动器和 bin 目录，再用完整包替换这两项。"
         if runtime is not None else
-        "备份原 MusicParty.exe 和 bin 目录，把旧 bin 移开，再解压新版；启动时会释放配套组件。"
+        "备份旧版启动器和 bin 目录，把旧 bin 移开，再解压新版；启动时会释放配套组件。"
     )
-    readme = f"""MusicParty 离线更新包 · {version}
+    readme = f"""ListenTogether 离线更新包 · {version}
 
 支持的旧版：{versions}（按原发行文件校验）。
 1. 退出旧版启动器与播放窗口。
-2. 将 MusicParty-Update.exe 解压到任意本机目录并双击。更新程序会通过快捷方式和常见位置寻找旧版。
-3. 确认找到的目录。找到多份或没找到时，按提示选旧版 MusicParty.exe。更新完成后重新打开原来的程序。
+2. 将 ListenTogether-Update.exe 解压到任意本机目录并双击。更新程序会通过快捷方式和常见位置寻找旧版。
+3. 确认找到的目录。找到多份或没找到时，按提示选择旧版启动器。更新完成后打开目录中的新版启动器。若原快捷方式指向旧文件名，请为新版建立快捷方式。
 
-如需回退，把备份目录的 MusicParty.exe 放回原处；如有 server.jar，把它放回 bin 目录。
+如需回退，先退出程序并移走新版启动器，再把备份目录的旧版启动器放回原处；如有 server.jar，把它放回 bin 目录。
 新装、旧版校验不符、运行组件缺失或有变化时，使用完整包。若要在旧目录解压完整包，先退出程序，{full_install}不要复制试用目录里的个人设置和数据。
 本更新程序包含 Xdelta 3.2.2 解码器，许可证见 XDELTA-LICENSE.txt。
 来源：{XDELTA_SOURCE}
@@ -196,7 +203,7 @@ def build(options, scratch):
     options.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = scratch / "update.zip"
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        archive.write(updater, "MusicParty-Update.exe")
+        archive.write(updater, updater.name)
         archive.writestr("更新说明.txt", readme.encode("utf-8-sig"))
         archive.write(ROOT / "third-party/xdelta/LICENSE", "XDELTA-LICENSE.txt")
     # Publish only a complete archive, keeping any previous result if copying fails.
@@ -221,5 +228,5 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     options = parser.parse_args()
     # Keep the compiler and decoder staging files private and disposable.
-    with tempfile.TemporaryDirectory(prefix="musicparty-update-") as folder:
+    with tempfile.TemporaryDirectory(prefix="listentogether-update-") as folder:
         build(options, Path(folder))

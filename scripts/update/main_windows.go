@@ -27,16 +27,29 @@ var payload embed.FS
 var errChooseAnother = errors.New("choose another installation")
 
 const (
-	dialogYes = 6 // IDYES
-	dialogNo  = 7 // IDNO
+	dialogYes          = 6 // IDYES
+	dialogNo           = 7 // IDNO
+	launcherName       = "ListenTogether.exe"
+	legacyLauncherName = "MusicParty.exe"
 )
 
 type release struct {
-	Version, ExeHash, JarHash string
-	JarOffset, JarSize        int64
-	Bases                     map[string]string // old EXE SHA-256 -> version
-	ExeSizes                  []int64
-	Runtime                   map[string]string // split release: unchanged files under bin, excluding server.jar
+	Version, ExeHash, ExeName, JarHash string
+	JarOffset, JarSize                 int64
+	Bases                              map[string]string // old EXE SHA-256 -> version
+	ExeSizes                           []int64
+	Runtime                            map[string]string // split release: unchanged files under bin, excluding server.jar
+}
+
+func isLauncherName(name string) bool {
+	return strings.EqualFold(name, launcherName) || strings.EqualFold(name, legacyLauncherName)
+}
+
+func otherLauncherName(name string) string {
+	if name == launcherName {
+		return legacyLauncherName
+	}
+	return launcherName
 }
 
 func main() {
@@ -68,6 +81,9 @@ func run(quiet bool) (string, error) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return "", err
 	}
+	if manifest.ExeName != launcherName && manifest.ExeName != legacyLauncherName {
+		return "", errors.New("更新包的启动器文件名无效")
+	}
 	path, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -94,7 +110,7 @@ func run(quiet bool) (string, error) {
 func dialog(message string, flags uint32) int32 {
 	// Keep a useful message even if a file name contains a NUL.
 	text := windows.StringToUTF16Ptr(strings.ReplaceAll(message, "\x00", ""))
-	result, _ := windows.MessageBox(0, text, windows.StringToUTF16Ptr("MusicParty 更新"), flags)
+	result, _ := windows.MessageBox(0, text, windows.StringToUTF16Ptr("ListenTogether 更新"), flags)
 	return result
 }
 
@@ -103,15 +119,20 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	exe := filepath.Join(root, "MusicParty.exe")
+	destination := filepath.Join(root, manifest.ExeName)
+	exe := destination
 	oldHash, err := fileHash(exe)
+	if errors.Is(err, os.ErrNotExist) {
+		exe = filepath.Join(root, otherLauncherName(manifest.ExeName))
+		oldHash, err = fileHash(exe)
+	}
 	if err != nil {
-		return "", fmt.Errorf("无法读取所选目录的 MusicParty.exe：%w", err)
+		return "", fmt.Errorf("无法读取所选目录的启动器：%w", err)
 	}
 	oldVersion, supported := manifest.Bases[oldHash]
-	replaceExe := oldHash != manifest.ExeHash
-	if replaceExe && !supported {
-		return "", errors.New("当前 MusicParty.exe 与更新包支持的旧版不匹配，请使用完整包")
+	replaceExe := oldHash != manifest.ExeHash || exe != destination
+	if oldHash != manifest.ExeHash && !supported {
+		return "", errors.New("当前启动器与更新包支持的旧版不匹配，请使用完整包")
 	}
 	bin := filepath.Join(root, "bin")
 	jar := filepath.Join(bin, "server.jar")
@@ -165,7 +186,7 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		}
 	}
 
-	stage, err := os.MkdirTemp(root, ".musicparty-update-")
+	stage, err := os.MkdirTemp(root, ".listentogether-update-")
 	if err != nil {
 		return "", err
 	}
@@ -174,14 +195,18 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	var changes []change
 	targetExe := exe
 	if replaceExe {
-		targetExe = filepath.Join(stage, "MusicParty.exe")
-		if err := decodeLauncher(stage, oldHash, exe, targetExe); err != nil {
+		targetExe = filepath.Join(stage, manifest.ExeName)
+		build := func() error { return decodeLauncher(stage, oldHash, exe, targetExe) }
+		if oldHash == manifest.ExeHash {
+			build = func() error { return copyRange(exe, targetExe, 0, -1) }
+		}
+		if err := build(); err != nil {
 			return "", err
 		}
 		if err := verifyHash(targetExe, manifest.ExeHash); err != nil {
 			return "", err
 		}
-		changes = append(changes, change{exe, targetExe, "MusicParty.exe", oldHash})
+		changes = append(changes, change{exe, targetExe, filepath.Base(exe), oldHash})
 	}
 	if replaceJar {
 		stagedJar := filepath.Join(stage, "server.jar")
@@ -195,7 +220,7 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		changes = append([]change{{jar, stagedJar, "server.jar", oldJarHash}}, changes...)
 	}
 
-	backup, err := os.MkdirTemp(root, "MusicParty-backup-")
+	backup, err := os.MkdirTemp(root, "ListenTogether-backup-")
 	if err != nil {
 		return "", err
 	}
@@ -216,17 +241,36 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		}
 	}
 	for i, file := range changes {
-		if err := os.Rename(file.staged, file.target); err != nil {
+		apply := func() error { return os.Rename(file.staged, file.target) }
+		if file.target == exe && exe != destination {
+			apply = func() error { return replaceRenamedLauncher(exe, file.staged, destination, backup) }
+		}
+		if err := apply(); err != nil {
 			for j := i - 1; j >= 0; j-- {
 				previous := changes[j]
 				if rollbackErr := os.Rename(filepath.Join(backup, previous.backup), previous.target); rollbackErr != nil {
 					return "", fmt.Errorf("更新失败且自动回退未完成。请从备份目录恢复：%s\n%w", backup, rollbackErr)
 				}
 			}
-			return "", fmt.Errorf("更新失败，原版已保留。请退出一起听后重试：%w", err)
+			return "", fmt.Errorf("更新失败。请退出一起听后重试：%w", err)
 		}
 	}
-	return fmt.Sprintf("已更新到 %s，可以重新打开 MusicParty.exe。\n旧版备份：%s", manifest.Version, backup), nil
+	return fmt.Sprintf("已更新到 %s，可以打开目录中的新版启动器。\n旧版备份：%s", manifest.Version, backup), nil
+}
+
+func replaceRenamedLauncher(old, staged, destination, backup string) error {
+	retired := staged + ".previous"
+	if err := os.Rename(old, retired); err != nil {
+		return err
+	}
+	// MoveFile refuses to overwrite a new-name executable added during the update.
+	err := windows.MoveFile(windows.StringToUTF16Ptr(staged), windows.StringToUTF16Ptr(destination))
+	if err != nil {
+		if rollbackErr := os.Rename(retired, old); rollbackErr != nil {
+			return fmt.Errorf("启动器回退未完成，请从备份目录恢复：%s：%w", backup, errors.Join(err, rollbackErr))
+		}
+	}
+	return err
 }
 
 func stageBackend(manifest release, targetExe, stagedJar string) error {
@@ -328,9 +372,9 @@ func decodeLauncher(stage, baseHash, oldExe, output string) error {
 func requireStopped(root string) error {
 	return visitProcesses(func(pid uint32, name string) error {
 		switch name {
-		case "musicparty.exe", "java.exe", "cloudflared.exe", "netease-api.exe":
+		case "listentogether.exe", "musicparty.exe", "java.exe", "cloudflared.exe", "netease-api.exe":
 			path, err := processPath(pid)
-			if (name == "musicparty.exe" && errors.Is(err, windows.ERROR_ACCESS_DENIED)) ||
+			if (isLauncherName(name) && errors.Is(err, windows.ERROR_ACCESS_DENIED)) ||
 				strings.HasPrefix(strings.ToLower(path), strings.ToLower(root)+string(filepath.Separator)) {
 				return errors.New("一起听还在运行，请退出启动器和播放窗口后再更新")
 			}

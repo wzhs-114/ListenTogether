@@ -54,7 +54,11 @@ build/
 /.tools/
 /delivery/
 /launcher/bin/
-/launcher/build/
+!/launcher/build/
+/launcher/build/*
+!/launcher/build/windows/
+/launcher/build/windows/*
+!/launcher/build/windows/info.json
 /launcher/frontend/node_modules/
 /launcher/frontend/dist/
 /launcher/frontend/src/wailsjs/runtime/
@@ -69,3 +73,4 @@ build/
 **/player_nickname.json*
 **/vault_state.json*
 **/.musicparty-import-*/
+**/.listentogether-import-*/

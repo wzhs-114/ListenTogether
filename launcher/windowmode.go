@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -77,9 +80,9 @@ func parseLaunchMode(args []string, getenv func(string) string) (launchMode, pla
 // defaultPlayerWebviewUserDataPath keeps the desktop player's WebView2 profile
 // separate from the launcher UI. Room identity and admin state live in this
 // profile per loopback origin; the launcher shell never shares it.
-func defaultPlayerWebviewUserDataPath() string {
+func defaultPlayerWebviewUserDataPath() (string, error) {
 	if biliLoginQA {
-		return filepath.Join(config.GetBaseDir(), "qa-player-profile")
+		return filepath.Join(config.GetBaseDir(), "qa-player-profile"), nil
 	}
 	base := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
 	if base == "" {
@@ -87,14 +90,99 @@ func defaultPlayerWebviewUserDataPath() string {
 			base = dir
 		}
 	}
-	return playerWebviewUserDataPath(base)
+	return migratePlayerWebviewData(base)
 }
 
 func playerWebviewUserDataPath(base string) string {
 	if strings.TrimSpace(base) == "" {
 		base = os.TempDir()
 	}
-	return filepath.Join(base, "MusicParty", "player-window")
+	return filepath.Join(base, "ListenTogether", "player-window")
+}
+
+// WebView2 owns the files underneath player-window, including origin-scoped
+// room identity and preferences. Copy its data before WebView2 opens the path.
+func migratePlayerWebviewData(base string) (string, error) {
+	if strings.TrimSpace(base) == "" {
+		base = os.TempDir()
+	}
+	dir := playerWebviewUserDataPath(base)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if len(entries) != 0 {
+		return dir, nil
+	}
+	emptyDirExists := err == nil
+	previous := filepath.Join(base, "MusicParty", "player-window")
+	if _, err := os.Lstat(previous); os.IsNotExist(err) {
+		return dir, nil
+	} else if err != nil || !safeDirectory(previous) {
+		return "", errors.New("无法读取旧版播放窗口数据目录")
+	}
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(parent, ".listentogether-player-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	if err := filepath.WalkDir(previous, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == previous {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !ordinary(info) {
+			return fmt.Errorf("旧版播放窗口数据包含链接：%s", entry.Name())
+		}
+		relative, err := filepath.Rel(previous, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(stage, relative)
+		if entry.IsDir() {
+			return os.Mkdir(target, 0700)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("旧版播放窗口数据包含非普通文件：%s", entry.Name())
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, in)
+		return errors.Join(err, out.Close())
+	}); err != nil {
+		return "", err
+	}
+	if emptyDirExists {
+		// Windows cannot rename over a directory, even an empty one. Remove
+		// only an empty destination. A concurrent player's data wins.
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+			if entries, readErr := os.ReadDir(dir); readErr == nil && len(entries) != 0 {
+				return dir, nil
+			}
+			return "", err
+		}
+	}
+	if err := os.Rename(stage, dir); err != nil {
+		// A concurrent player may have published the same profile first.
+		if st, statErr := os.Lstat(dir); statErr != nil || !st.IsDir() || !ordinary(st) {
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // servePlayerShell serves the tiny loading document the player window shows
@@ -123,7 +211,7 @@ const playerShellHTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MusicParty 一起听</title>
+<title>ListenTogether · 一起听</title>
 <style>
 html, body { height: 100%; margin: 0; background: #f9fafb; color: #111827;
   font-family: system-ui, "Microsoft YaHei", "Noto Sans SC", sans-serif; }

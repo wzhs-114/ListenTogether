@@ -1,4 +1,6 @@
-# 整合版验证记录
+# ListenTogether 验证记录
+
+下文是更名前各版本的实测记录，保留当时的文件名和路径。当前构建及打包说明见 [Windows 整合版说明](../README-INTEGRATED.md)。
 
 ## webui.17：加入朋友房间跟随 Windows 手动代理
 

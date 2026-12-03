@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-This project (Music Party Launcher) bundles or interacts with the following third-party software:
+This project (ListenTogether) bundles or interacts with the following third-party software:
 
 ## 1. NeteaseCloudMusicApi (api-enhanced)
 - **Source**: [https://github.com/Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi)

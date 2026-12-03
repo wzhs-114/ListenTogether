@@ -43,14 +43,26 @@ func SharedDir() string {
 }
 
 func userProfileDir() string {
+	return profileDir("ListenTogether", ".listentogether")
+}
+
+// PreviousSharedDir is only a migration source for the default live profile.
+func PreviousSharedDir() string {
+	if Isolated() || os.Getenv("MUSICPARTY_PROFILE_DIR") != "" {
+		return ""
+	}
+	return profileDir("MusicParty", ".musicparty")
+}
+
+func profileDir(name, homeName string) string {
 	if dir := os.Getenv("LOCALAPPDATA"); runtime.GOOS == "windows" && dir != "" {
-		return filepath.Join(dir, "MusicParty", "profile")
+		return filepath.Join(dir, name, "profile")
 	}
 	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "MusicParty", "profile")
+		return filepath.Join(dir, name, "profile")
 	}
 	if dir, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(dir, ".musicparty", "profile")
+		return filepath.Join(dir, homeName, "profile")
 	}
 	return ""
 }

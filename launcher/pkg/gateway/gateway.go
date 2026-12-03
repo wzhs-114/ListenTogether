@@ -468,7 +468,7 @@ const bootstrapHopHTML = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>MusicParty 一起听</title>
+<title>ListenTogether · 一起听</title>
 <style>html,body{height:100%;margin:0;background:#f9fafb;color:#6b7280;font-family:system-ui,"Microsoft YaHei",sans-serif}body{display:flex;align-items:center;justify-content:center}main{text-align:center}p{margin:0;font-size:14px;font-weight:700}</style>
 </head><body><main><p>正在进入房间…</p></main><script>location.replace("/")</script></body></html>`
 

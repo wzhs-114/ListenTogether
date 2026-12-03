@@ -1,6 +1,6 @@
-# Listen Together · 一起听
+# ListenTogether · 一起听
 
-一起听是朋友发来链接后就能推门进的听歌房。普通模式把封面、歌词和朋友的点歌放在同一舞台；沉浸模式把界面退到封面背后。品牌字标用 **Listen Together**，中文用 **一起听** 胶囊；页首低调保留 [Based on MusicParty by PluvIIter](https://github.com/PluvIIter/MusicParty)。声波标记和线形图标使用本地资源，不依赖远程字体或图标。
+一起听是朋友发来链接后就能推门进的听歌房。普通模式把封面、歌词和朋友的点歌放在同一舞台；沉浸模式把界面退到封面背后。品牌字标用 **ListenTogether**，中文用 **一起听** 胶囊。声波标记和线形图标使用本地资源，不依赖远程字体或图标。
 
 ## 明暗主题与语义色
 

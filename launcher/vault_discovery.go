@@ -36,9 +36,17 @@ type legacyBundle struct {
 // Read only the four application records, never .bak, executable contents or
 // other data. Check the bytes once and retain the validated snapshot for import.
 func readLegacy(dir string) *legacyBundle {
+	b := readVaultRecords(dir, readRecord)
+	if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil {
+		return nil
+	}
+	return b
+}
+
+func readVaultRecords(dir string, read func(string) ([]byte, os.FileInfo)) *legacyBundle {
 	b := &legacyBundle{dir: dir, files: make(map[string][]byte)}
 	for _, name := range recordNames {
-		data, st := readRecord(filepath.Join(dir, name))
+		data, st := read(filepath.Join(dir, name))
 		if st == nil {
 			continue
 		}
@@ -80,9 +88,6 @@ func readLegacy(dir string) *legacyBundle {
 		}
 		b.files[name] = data
 	}
-	if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil {
-		return nil
-	}
 	return b
 }
 
@@ -116,7 +121,7 @@ func skipLegacyDir(name string) bool {
 		return true
 	}
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "$") || strings.HasPrefix(name, "qa-") || strings.Contains(name, "smoke") ||
-		strings.HasPrefix(name, "musicparty-backup-") || strings.HasPrefix(name, "pre-")
+		strings.HasPrefix(name, "musicparty-backup-") || strings.HasPrefix(name, "listentogether-backup-") || strings.HasPrefix(name, "pre-")
 }
 
 // Check root ancestors too: a directly specified root (or a bin selection)
@@ -274,10 +279,10 @@ func scanLegacyDir(ctx context.Context, r scanRoot, base string, descend bool, e
 				}
 				continue
 			}
-			switch name {
-			case profile.Config, profile.Personal, profile.Nickname:
+			switch {
+			case name == profile.Config || name == profile.Personal || name == profile.Nickname:
 				identity = true
-			case "musicparty.exe", "build-manifest.json", "readme-integrated.md", profile.Ports:
+			case isLauncherExecutable(name) || name == "build-manifest.json" || name == "readme-integrated.md" || name == profile.Ports:
 				if st, err := e.Info(); err == nil && st.Mode().IsRegular() && ordinary(st) {
 					marker = true
 				}

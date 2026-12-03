@@ -1,10 +1,7 @@
 <template>
   <div class="room-entry relative flex h-full flex-col overflow-y-auto bg-canvas">
-    <header class="flex min-h-12 shrink-0 flex-col justify-center gap-1 px-4 py-2 sm:px-6">
+    <header class="flex min-h-12 shrink-0 items-center px-4 py-2 sm:px-6">
       <RoomBrand />
-      <a class="text-[11px] text-muted sm:hidden" href="https://github.com/PluvIIter/MusicParty" target="_blank" rel="noopener noreferrer">
-        Based on MusicParty by PluvIIter
-      </a>
     </header>
     <main class="grid flex-1 place-items-center px-4 pb-8 pt-4 sm:pb-16">
       <section class="room-glass w-full max-w-[440px] rounded-2xl p-6 sm:p-8" aria-labelledby="entry-title">

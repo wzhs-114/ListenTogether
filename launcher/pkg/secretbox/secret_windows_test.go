@@ -11,6 +11,9 @@ import (
 )
 
 func TestCurrentUserDPAPI(t *testing.T) {
+	if string(entropy) != "ListenTogether.MusicParty.v1" {
+		t.Fatal("the original DPAPI entropy bytes are required to open older vaults")
+	}
 	for _, plain := range []string{"", "MUSIC_U=test-only", "管理密码 🌙", Prefix + "literal-password"} {
 		sealed, err := Seal(plain)
 		if err != nil {

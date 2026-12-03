@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
     steps:
       # A. 检出主仓库 (强制清理)
-      - name: Checkout MusicParty
+      - name: Checkout ListenTogether
         uses: actions/checkout@v4
         with:
           clean: true
@@ -179,8 +179,8 @@ jobs:
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MusicParty-windows-exe
-          path: launcher/build/bin/MusicParty.exe
+          name: ListenTogether-windows-exe
+          path: launcher/build/bin/ListenTogether.exe
 
   # ===================== 业务3：Android APK =====================
   build-apk:
@@ -220,7 +220,7 @@ jobs:
       - name: Upload debug APK (dev 测试用)
         uses: actions/upload-artifact@v4
         with:
-          name: music-party-debug
+          name: ListenTogether-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
       # 配置了签名 secrets 才签名（未配置则跳过，仅出未签名 release 包）
@@ -232,15 +232,15 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign \
             --ks keystore.jks \
             --ks-pass env:KS_PASS --key-pass env:KEY_PASS --ks-key-alias "$KEY_ALIAS" \
-            --out MusicParty.apk \
+            --out ListenTogether.apk \
             android/app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Upload signed APK (供发布/手动下载)
         if: env.KS_B64 != ''
         uses: actions/upload-artifact@v4
         with:
-          name: music-party-release
-          path: MusicParty.apk
+          name: ListenTogether-release
+          path: ListenTogether.apk
 
   # ===================== 发布：把 EXE + APK 合并进同一个 Release =====================
   publish:
@@ -261,14 +261,14 @@ jobs:
       - name: Download EXE
         uses: actions/download-artifact@v4
         with:
-          name: MusicParty-windows-exe
+          name: ListenTogether-windows-exe
           path: release-artifacts/
           merge-multiple: true   # v4 默认按 artifact 名建子目录，flatten 后 release-artifacts/* 才能匹配到文件
 
       - name: Download signed APK
         uses: actions/download-artifact@v4
         with:
-          name: music-party-release
+          name: ListenTogether-release
           path: release-artifacts/
           merge-multiple: true
         continue-on-error: true   # 未配置签名 secrets 时没有该 artifact，不阻塞发布 EXE
@@ -320,7 +320,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
-          name: ${{ github.ref_type == 'tag' && format('MusicParty {0}', github.ref_name) || inputs.release_name }}
+          name: ${{ github.ref_type == 'tag' && format('ListenTogether {0}', github.ref_name) || inputs.release_name }}
           body_path: release-body.md
           files: release-artifacts/*
         env:

@@ -11,8 +11,8 @@
 	<groupId>org.thornex</groupId>
 	<artifactId>MusicParty</artifactId>
 	<version>${revision}</version>
-	<name>MusicParty</name>
-	<description>MusicParty</description>
+	<name>ListenTogether</name>
+	<description>ListenTogether · 一起听</description>
 	<properties>
 		<java.version>21</java.version>
 		<revision>0.0.1-SNAPSHOT</revision>

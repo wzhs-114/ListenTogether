@@ -10,7 +10,7 @@ services:
     networks:
       - music-net
 
-  # 2. Music Party 主应用
+  # 2. ListenTogether 主应用
   music-party:
     image: thornex/music-party:latest
     container_name: music-party-app
@@ -27,7 +27,7 @@ services:
       # [基础配置]
       - BASE_URL=http://localhost:8848    #你的基础url，用于直播流链接的拼接
       - APP_AUTHOR_NAME=ThorNex      # 页面左上角显示的作者名
-      - APP_BACK_WORDS=MUSIC PARTY    # 中间背景装饰文字
+      - APP_BACK_WORDS=ListenTogether    # 中间背景装饰文字
       
       # [平台凭证]
       - NETEASE_ENABLED=true         # 是否开启网易云音乐源

@@ -34,6 +34,8 @@ type VaultImportResult struct {
 	RestartRequired bool   `json:"restartRequired"`
 }
 
+var vaultFiles = [...]string{profile.StateFile, profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.Config + ".bak"}
+
 func (a *App) GetVaultStatus() VaultStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -62,7 +64,7 @@ func (a *App) GetVaultStatus() VaultStatus {
 // Fail closed on an unreadable or malformed existing identity. In particular
 // an empty cookie after logout is not permission to look for another copy.
 func unusedVault(dir string) (bool, error) {
-	for _, name := range []string{profile.StateFile, profile.Config, profile.Personal, profile.Nickname, profile.Config + ".bak"} {
+	for _, name := range vaultFiles {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			if name != profile.StateFile {
 				// Seal a pre-populated profile too: removing the last identity
@@ -79,13 +81,19 @@ func unusedVault(dir string) (bool, error) {
 	return true, nil
 }
 
-func (a *App) migrateOnFirstUse(base string) error {
+func (a *App) migrateOnFirstUse(base, previousProfile string) error {
 	if !a.sharedProfile {
 		return nil
 	}
 	dir := filepath.Dir(a.configPath)
 	if unused, err := unusedVault(dir); err != nil || !unused {
 		return err
+	}
+	if previousProfile != "" && !profile.SamePath(previousProfile, dir) {
+		found, err := migratePreviousVault(dir, previousProfile)
+		if found || err != nil {
+			return err
+		}
 	}
 	b := discoverLegacy(base, dir)
 	if b == nil {
@@ -96,6 +104,109 @@ func (a *App) migrateOnFirstUse(base string) error {
 	}
 	_, err := a.applyLegacyLocked(b, true)
 	return err
+}
+
+func migratePreviousVault(dir, previous string) (bool, error) {
+	if _, err := os.Lstat(previous); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil || !safeDirectory(previous) {
+		return false, errors.New("无法读取旧版本机口令仓，请检查目录权限")
+	}
+	records := make(map[string]os.FileInfo, len(vaultFiles))
+	for _, name := range vaultFiles {
+		if st, err := os.Lstat(filepath.Join(previous, name)); err == nil {
+			records[name] = st
+		} else if !os.IsNotExist(err) {
+			return false, errors.New("无法检查旧版本机口令仓，请检查目录权限")
+		}
+	}
+	if len(records) == 0 {
+		return false, nil
+	}
+
+	var readErr error
+	read := func(path string) ([]byte, os.FileInfo) {
+		original := records[filepath.Base(path)]
+		if original == nil || !original.Mode().IsRegular() || !ordinary(original) || original.Size() > maxRecordBytes {
+			return nil, nil
+		}
+		data, st := readRecord(path)
+		if st == nil || !os.SameFile(original, st) {
+			readErr = errors.New("旧版本机口令仓正在使用或无法读取，请退出旧版后重试")
+			return nil, nil
+		}
+		return data, st
+	}
+	changes := readVaultRecords(previous, read).files
+	var state profile.State
+	data, st := read(filepath.Join(previous, profile.StateFile))
+	if st != nil && json.Unmarshal(data, &state) == nil && state.Initialized {
+		changes[profile.StateFile] = data
+	} else {
+		// Even a damaged marker on its own must suppress package discovery.
+		changes[profile.StateFile], _ = json.Marshal(profile.State{Initialized: true})
+	}
+	backupName := profile.Config + ".bak"
+	if data, st := read(filepath.Join(previous, backupName)); st != nil {
+		if _, err := config.Decode(data); err == nil || errors.Is(err, secretbox.ErrUnseal) {
+			changes[backupName] = data // Keep it as a restore point only.
+		}
+	}
+	if readErr != nil {
+		return true, readErr
+	}
+	if unused, err := unusedVault(dir); err != nil || !unused {
+		return true, err
+	}
+	return true, publishPreviousVault(dir, changes)
+}
+
+func publishPreviousVault(dir string, changes map[string][]byte) error {
+	var emptyDirExists bool
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() || !ordinary(info) {
+			return errors.New("本机口令仓不是普通目录，未导入")
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return errors.New("无法检查本机口令仓，请检查目录权限")
+		}
+		if len(entries) != 0 {
+			// Preserve unrelated files using the same rollback-protected
+			// writer as manual imports.
+			if unused, err := unusedVault(dir); err != nil || !unused {
+				return err
+			}
+			return replaceVaultFiles(dir, changes)
+		}
+		emptyDirExists = true
+	} else if !os.IsNotExist(err) {
+		return errors.New("无法检查本机口令仓，请检查目录权限")
+	}
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return errors.New("无法创建本机口令仓")
+	}
+	stage, err := os.MkdirTemp(parent, ".listentogether-import-*")
+	if err != nil {
+		return errors.New("无法暂存导入文件，请检查口令仓权限")
+	}
+	defer os.RemoveAll(stage)
+	for name, data := range changes {
+		if err := stageVaultRecord(filepath.Join(stage, name), name, data); err != nil {
+			return err
+		}
+	}
+	if emptyDirExists {
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+			return errors.New("无法更新空口令仓，请检查目录权限或文件占用")
+		}
+	}
+	// Publish the new directory and its tombstone in a single rename.
+	if err := os.Rename(stage, dir); err != nil {
+		return errors.New("无法迁入旧版本机口令仓，请检查目录权限或文件占用")
+	}
+	return nil
 }
 
 func (a *App) ImportLegacyCredentials() (VaultImportResult, error) {
@@ -133,7 +244,7 @@ func (a *App) openLegacyDirectory() (string, error) {
 	if a.ctx == nil {
 		return "", errors.New("启动器窗口尚未就绪")
 	}
-	return wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{Title: "选择旧版 MusicParty 解压文件夹"})
+	return wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{Title: "选择旧版解压文件夹"})
 }
 
 func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, error) {
@@ -265,7 +376,7 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 	} else {
 		a.autoImportedFrom = ""
 	}
-	result := VaultImportResult{ConfigImported: b.cfg != nil, Summary: fmt.Sprintf("已从「%s」导入%s。", source, strings.Join(labels, "、")), RestartRequired: running}
+	result := VaultImportResult{ConfigImported: b.cfg != nil, Summary: fmt.Sprintf("已从旧版文件夹导入%s。", strings.Join(labels, "、")), RestartRequired: running}
 	if len(skipped) > 0 {
 		result.Summary += "已跳过本机无法解密的" + strings.Join(skipped, "、") + "，对应的本机记录未更改。"
 	}
@@ -298,7 +409,7 @@ func replaceVaultFiles(dir string, changes map[string][]byte) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return errors.New("无法创建本机口令仓")
 	}
-	stage, err := os.MkdirTemp(dir, ".musicparty-import-*")
+	stage, err := os.MkdirTemp(dir, ".listentogether-import-*")
 	if err != nil {
 		return errors.New("无法暂存导入文件，请检查口令仓权限")
 	}

@@ -1,10 +1,10 @@
-# MusicParty 一起听整合版（Windows）
+# ListenTogether · 一起听（Windows）
 
-基于 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) 的 Windows 整合版。保留上游作者署名，本分支提供扫码启动器、远程房间和新版网页播放界面。
+ListenTogether 提供扫码启动器、远程房间和网页播放界面。
 
 ## 使用
 
-1. 将整个 ZIP 解压到独立、可写的文件夹，保留 `MusicParty.exe` 旁的 `bin/`，再双击启动。运行组件已随包提供，不需单独安装或在首次启动时释放。
+1. 将整个 ZIP 解压到独立、可写的文件夹，保留 `ListenTogether.exe` 旁的 `bin/`，再双击启动。运行组件已随包提供，不需单独安装或在首次启动时释放。
 2. 换新版时先退出旧启动器，再打开新包。若提示已继承旧版账号，可以直接使用；没有找到旧包时，到「接口与音质 → 从旧版文件夹导入…」选回旧目录。尚未登录或凭证已过期时，点「扫码登录」，在手机网易云音乐中确认。
 3. 在「我来开房」设置管理员密码，点击「启动本机听歌房」。服务就绪后默认打开最大化的独立播放窗口，保留 Windows 任务栏（可在「高级设置」关闭自动打开）。关闭播放窗口会保留房间服务；退出启动器才会停止其启动的服务与播放窗口。
 4. 在听歌页面设置房间密码。同一网络的朋友使用局域网地址；异地一起听时，点击“开启远程房间”，等待连接成功后复制邀请链接，把链接和房间密码发给朋友。无需自己申请公网 IP、域名或手动输入命令。
@@ -14,7 +14,7 @@
 
 **端口无法使用时**，启动器会显示查到的占用进程和 PID。确认是另一份仍在运行的整合包，可先退出提示中对应目录的启动器。要保留占用程序，或提示端口可能被 Windows 保留，请点右上角「高级设置」：房间改「服务端口」（例如 8081），网易云改「网易云接口端口」（例如 3001）。点弹窗底部的「保存配置」，再点「启动本机听歌房」或重试扫码。可确认是无主旧包的后台会被自动清理并继续启动，无需手动结束 Java。
 
-自己开不了房，先看“后端主服务”是否就绪；本机房间已开但邀请失败，再看“远程房间”。故障后打开 **MusicParty.exe 同目录的 `service-lifecycle.log`**，按出错时间找对应行：
+自己开不了房，先看“后端主服务”是否就绪；本机房间已开但邀请失败，再看“远程房间”。故障后打开 **ListenTogether.exe 同目录的 `service-lifecycle.log`**，按出错时间找对应行：
 - 开房：本机组件、端口或子进程在哪一步失败，还是用户点击了停止。
 - 远程邀请：申请链接、连接节点还是连接后中断；自动恢复也会留下记录。
 - 加入朋友房间：房间接口、媒体或实时连接握手遇到的连接错误、HTTP 429 或 5xx。相同网关错误一分钟只记一次。
@@ -77,9 +77,9 @@ Windows 版加入朋友的公网房间时，会读取当前用户的手动代理
 
 该功能采用官方 Cloudflare 临时隧道（https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/），不保证持续可用；受房主和访客网络影响。出现错误可关闭后重新开启。Cloudflare 组件版本及 SHA256 固定于 `cloudflared-release.json`，构建脚本核验后放入 `bin/`，无需另外安装。
 
-构建后运行 `scripts/package-integrated.ps1`，生成 `delivery/MusicParty-Integrated-Friends.zip`；可用 `-OutputPath` 指定其他 ZIP。打包脚本只归档启动器、配套组件和说明，不归档使用中的目录。在同一台电脑试新版时，先退出旧启动器，再从新解压的目录双击 `MusicParty.exe`；否则单实例机制会唤回旧版。独立目录不会覆盖现有安装。
+构建后运行 `scripts/package-integrated.ps1`，生成 `delivery/ListenTogether-Integrated-Friends.zip`。可用 `-OutputPath` 指定其他 ZIP。打包脚本只归档启动器、配套组件和说明。在同一台电脑试新版时，先退出旧启动器，再从新解压的目录双击 `ListenTogether.exe`。
 
-已有整合版的朋友可用对应的离线更新包。退出启动器和播放窗口，在任意本机目录解压并双击 `MusicParty-Update.exe`，然后确认找到的目录。找到多份或没找到时，可按提示选择旧版 `MusicParty.exe`。更新程序会先校验旧版和现成的运行组件，保留旧程序备份，只替换需要更新的启动器和后台。首次安装、旧版不匹配、组件不完整或有变化时使用完整包。
+已有整合版的朋友可用对应的离线更新包。退出启动器和播放窗口，在任意本机目录解压并双击 `ListenTogether-Update.exe`，然后确认找到的目录。找到多份或没找到时，可按提示选择旧版启动器。更新程序会先校验旧版和现成的运行组件，保留旧程序备份，只替换需要更新的启动器和后台。跨名称更新完成后，直接打开同目录的新 EXE。原快捷方式若仍指向旧文件名，请为新 EXE 建立快捷方式。首次安装、旧版不匹配、组件不完整或有变化时使用完整包。
 
 制作后续更新包时保留旧版完整 ZIP，并准备 [Xdelta 3.2.2 的 Windows x86-64 ZIP](https://github.com/jmacd/xdelta/releases/tag/v3.2.2)。使用 `python scripts/package-update.py --base <旧版完整包> --target <新版完整包> --xdelta-archive <Xdelta ZIP> --output <更新包 ZIP>`，可重复传入 `--base` 支持多个已保存的版本。
 
@@ -87,7 +87,7 @@ Windows 版加入朋友的公网房间时，会读取当前用户的手动代理
 
 ## 本地文件
 
-**换包保留账号，不搬房间。** Windows 正式版默认使用 `%LOCALAPPDATA%\MusicParty\profile`；「接口与音质 → 本机跨版本口令仓」显示实际路径。未设置 `LOCALAPPDATA` 时改用系统用户配置目录下的 `MusicParty/profile`，再回退到 `~/.musicparty/profile`。
+Windows 正式版默认使用 `%LOCALAPPDATA%\ListenTogether\profile`。「接口与音质 → 本机跨版本口令仓」显示实际路径。未设置 `LOCALAPPDATA` 时改用系统用户配置目录下的 `ListenTogether/profile`，再回退到 `~/.listentogether/profile`。
 
 **敏感登录凭证与管理员密码使用 [Windows DPAPI](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 绑定当前电脑与 Windows 账户加密存储；单独把文件拷到其他电脑无法解密，本机文件仍请勿外发。** 端口、音质等普通设置仍可直接查看。新版首次打开会原地加密口令仓内的旧明文及配置备份；从旧包导入时只加密目标副本，旧包原文件仍可能含明文。若提示本机无法解密，请重新扫码或重设管理员密码，其他设置不用重填。
 
@@ -97,7 +97,9 @@ Windows 版加入朋友的公网房间时，会读取当前用户的手动代理
 - `personal_account.json`：本机网易云个人红心账号；`player_nickname.json`：常用称呼；`localweb_ports.json`：每个房间的本机端口。
 - `vault_state.json`：初始化标记；自动继承时只记旧文件夹名和时间。退出账号或清除 Cookie 后，重启不会从旧包找回凭证。
 
-首次使用空口令仓时，启动器会短暂检查当前解压目录、相邻目录及桌面、下载、文档。找到多份旧版，优先选有账号、口令或称呼的一份，再比较房主配置和个人账号记录的修改时间。不改旧文件，也不导入旧包的 `.bak`。**确认继承成功后再删除旧包**；如需保留旧房间记录，另行备份旧目录中的 `data/`。
+新口令仓首次使用时会先继承旧版的本机口令仓，包括初始化与退号状态。已加密的凭证在同一 Windows 账户下可直接解密，旧目录原文件保留。只有找不到初始化过的旧口令仓时，启动器才会短暂检查当前解压目录、相邻目录及桌面、下载、文档。找到多份旧版，优先选有账号、口令或称呼的一份，再比较房主配置和个人账号记录的修改时间。配置备份只从旧口令仓继承。确认继承成功后再删除旧包。如需保留旧房间记录，另行备份旧目录中的 `data/`。
+
+播放窗口的数据保存在 `%LOCALAPPDATA%\ListenTogether\player-window`。首次打开播放窗口时会继承旧版的 WebView2 数据，保留原有的本机播放窗口偏好和房间身份。
 
 没自动找到，或想选另一份时，用「从旧版文件夹导入…」选旧解压目录（选中其 `bin` 也可以）。只导入能读取的项目，未提供的项目保留；已有房间的端口不会分给别的房间。运行中的房间不会被关闭，等朋友方便时再点「应用并重启」。
 
@@ -107,16 +109,20 @@ Windows 版加入朋友的公网房间时，会读取当前用户的手动代理
 
 本版网页及 Java 后台版本为 **1.3.9-integrated-webui.17**。网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。手动升级时，先退出程序并备份原 EXE 和 `bin/`，再用新版整套替换这两项；不要覆盖本机账号、设置或记录。
 
+## 上游项目与开源致谢
+
+ListenTogether 基于 PluvIIter 的 MusicParty 深度重构，后者源自 EveElseIf 的 MusicParty。感谢两位作者提供多人同步听歌的基础实现。上游采用 MIT License，第三方组件的许可见随包声明。 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) · [EveElseIf/MusicParty](https://github.com/EveElseIf/MusicParty) · [第三方许可声明](NOTICE-INTEGRATED.md)
+
 ## 构建启动器
 
-需要 Node.js、Go 1.24.x、Wails CLI v2.12.0，以及一套受信任的 MusicParty 配套组件。运行脚本会检查所需文件，再复制组件到已被 Git 忽略的 `launcher/bin`；不会复制账号配置。
+需要 Node.js、Go 1.24.x、Wails CLI v2.12.0，以及一套受信任的配套组件。运行脚本会检查所需文件，再复制组件到 `launcher/bin`。
 
 ```powershell
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 .\scripts\build-integrated.ps1 -RuntimeDirectory '你的原版目录\bin'
 ```
 
-构建输出：`launcher/build/bin/MusicParty.exe` 和旁边的 `bin/`。整合构建脚本使用 `split_runtime`；直接运行原版 Wails 构建及扫码验收脚本仍保持内嵌布局。每次修改 Go 绑定时必须运行 Wails 构建，不能只执行前端构建。`launcher/go.sum` 和前端 lockfile 已纳入版本管理。请用已验证的 Go 1.24.13；Go 1.27 与这版 Wails 的绑定生成器在本机不兼容。
+构建输出：`launcher/build/bin/ListenTogether.exe` 和旁边的 `bin/`。整合构建脚本使用 `split_runtime`；直接运行原版 Wails 构建及扫码验收脚本仍保持内嵌布局。每次修改 Go 绑定时必须运行 Wails 构建，不能只执行前端构建。`launcher/go.sum` 和前端 lockfile 已纳入版本管理。请用已验证的 Go 1.24.13；Go 1.27 与这版 Wails 的绑定生成器在本机不兼容。
 
 先设置 Java 21 JDK 的 `JAVA_HOME`，运行 `scripts/build-webui.ps1`，会安装网页依赖、生产构建、运行 Java 测试并将新后台写入 `launcher/bin/server.jar`；再用该目录运行启动器构建脚本。需要保留 FFmpeg、JRE 与网易云接口的上游声明及相应许可证；参见 `NOTICE-INTEGRATED.md`。
 
@@ -142,9 +148,9 @@ npm.cmd run check:ui
 真实组件冒烟测试应在独立目录运行，不加载个人配置。先将构建输出中 EXE 旁的整个 `bin/` 放到 `delivery/smoke/` 下，然后在 `launcher/` 中运行：
 
 ```powershell
-go test -tags split_runtime -c -o ..\delivery\smoke\musicparty-smoke.test.exe .
+go test -tags split_runtime -c -o ..\delivery\smoke\ListenTogether-smoke.test.exe .
 $env:MUSICPARTY_RUNTIME_SMOKE = '1'
-& '..\delivery\smoke\musicparty-smoke.test.exe' '-test.run=^TestRuntimeSmoke$' '-test.v' '-test.timeout=120s'
+& '..\delivery\smoke\ListenTogether-smoke.test.exe' '-test.run=^TestRuntimeSmoke$' '-test.v' '-test.timeout=120s'
 ```
 
 冒烟测试使用 18730 / 18780 端口、合成设置，验证实际服务、真实网易云二维码生成、取消和退出清理；不会扫码登录任何账号。成功授权后写入配置的异常分支使用合成接口测试。网易云启动器另经用户手机扫码确认、显示账号并保存成功；网页个人扫码、会员歌曲音质和异地双人同步仍需试用确认。

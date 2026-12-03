@@ -96,7 +96,6 @@
   .brand-mark { @apply grid size-7 place-items-center rounded-lg bg-accent/15 text-accent-ink; }
   .brand-mark svg, .privacy svg { @apply size-4; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .brand-badge, .quality { @apply rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold text-accent-ink; }
-  .credit { @apply ml-2 text-xs text-muted; }
   .tool, .small, .quiet, .action, .stop, .cta { @apply inline-flex items-center justify-center gap-1.5 rounded-full font-semibold; }
   .tool, .small { @apply border border-line bg-surface/80 px-3 py-1.5 text-xs text-content hover:border-line-strong hover:bg-surface-2; }
   .tool { min-height: 31px; }
@@ -206,7 +205,7 @@
   .qr-message { @apply whitespace-pre-line font-semibold text-title; overflow-wrap:anywhere; }
 }
 @keyframes appear { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
-@media (max-width:1100px) { .credit { display:none; } .stage { width:calc(100% - 40px); } }
+@media (max-width:1100px) { .stage { width:calc(100% - 40px); } }
 @media (max-width:1023px) { .stage { max-width:700px; } .guest-head,.host-head { padding-block:12px; } }
 @media (max-height:720px) and (min-width:1024px) {
   .stage { padding-block:12px; } .intro { margin-bottom:12px; }

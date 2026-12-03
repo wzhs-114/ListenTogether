@@ -144,7 +144,7 @@ func (v *portSnapshot) loadProcessInventory() map[uint32]processEntry {
 	entries, err := processEntries()
 	v.inventoryOK = err == nil
 	for pid, e := range entries {
-		if !strings.EqualFold(e.name, "MusicParty.exe") {
+		if !isLauncherExecutable(e.name) {
 			continue
 		}
 		p := systemProcess{pid: pid, name: e.name}
@@ -190,7 +190,7 @@ func inspectPort(port uint16) (portSnapshot, error) {
 		// A known unrelated executable needs only image + PID. Reserve the
 		// system-wide snapshot for package/parent checks or unreadable names.
 		switch strings.ToLower(p.name) {
-		case "", "java.exe", "netease-api.exe", "musicparty.exe", "ffmpeg.exe", "cloudflared.exe":
+		case "", "java.exe", "netease-api.exe", "listentogether.exe", "musicparty.exe", "ffmpeg.exe", "cloudflared.exe":
 			if !scanned {
 				entries = v.loadProcessInventory()
 				scanned = true

@@ -19,7 +19,7 @@ foreach ($file in 'bin/netease-api.exe', 'bin/ffmpeg.exe', 'bin/jre/bin/java.exe
     }
 }
 
-$exe = if ($Playback) { 'MusicParty-Playback-QA.exe' } else { 'MusicParty-Bilibili-QA.exe' }
+$exe = if ($Playback) { 'ListenTogether-Playback-QA.exe' } else { 'ListenTogether-Bilibili-QA.exe' }
 Push-Location $launcher
 try {
     wails build -platform windows/amd64 -tags bililogin_qa -o $exe -nocolour

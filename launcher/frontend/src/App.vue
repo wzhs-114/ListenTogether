@@ -35,10 +35,9 @@ async function refreshVault(announce=false){
  if(typeof window.go?.main?.App?.GetVaultStatus!=='function')return;
  vaultStatus.value=await GetVaultStatus();
  if(announce && vaultStatus.value.autoImportedFrom && !vaultStatus.value.credentialWarning){
-  const source=vaultStatus.value.autoImportedFrom;
   notice.value=(config.neteaseCookie || bili.configured || vaultStatus.value.hasPersonalAccount)
-   ? `已自动继承旧版「${source}」的账号口令与配置，今后更新版本将自动沿用本机口令仓，无需重新扫码。`
-   : `已自动继承旧版「${source}」的本机设置，今后更新版本将自动沿用。`;
+   ? '已自动继承旧版账号口令与配置，今后更新版本将自动沿用本机口令仓，无需重新扫码。'
+   : '已自动继承旧版本机设置，今后更新版本将自动沿用。';
  }
 }
 const onLauncherFocus=()=>{refreshVault().catch(report);};
@@ -244,8 +243,7 @@ async function logoutAccount(){
     <header class="topbar" :inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined" :aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined">
       <div class="brand">
         <span class="brand-mark"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 10v4m4-7v10m4-14v18m4-13v10m4-13v14m4-9v4"/></svg></span>
-        <b>Listen Together</b><span class="brand-badge">一起听</span>
-        <span class="credit">Based on MusicParty by PluvIIter</span>
+        <b>ListenTogether</b><span class="brand-badge">一起听</span>
       </div>
       <nav aria-label="启动器工具">
         <button v-if="isJavaReady" class="tool" :disabled="!!busy || restartRequired" @click="openWeb">↗ 打开播放窗口</button>

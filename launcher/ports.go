@@ -106,6 +106,13 @@ func regularFile(path string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+const launcherExecutable = "ListenTogether.exe"
+const legacyLauncherExecutable = "MusicParty.exe"
+
+func isLauncherExecutable(name string) bool {
+	return strings.EqualFold(name, launcherExecutable) || strings.EqualFold(name, legacyLauncherExecutable)
+}
+
 func bundleFor(image string) (root string, service portService) {
 	if !filepath.IsAbs(image) {
 		return "", 0
@@ -119,7 +126,8 @@ func bundleFor(image string) (root string, service portService) {
 		}
 	case "netease-api.exe":
 		root = filepath.Dir(dir)
-		if strings.EqualFold(image, filepath.Join(root, "bin", "netease-api.exe")) && (regularFile(filepath.Join(root, "MusicParty.exe")) || regularFile(filepath.Join(dir, "server.jar"))) {
+		if strings.EqualFold(image, filepath.Join(root, "bin", "netease-api.exe")) &&
+			(regularFile(filepath.Join(root, launcherExecutable)) || regularFile(filepath.Join(root, legacyLauncherExecutable)) || regularFile(filepath.Join(dir, "server.jar"))) {
 			return root, neteasePort
 		}
 	}
@@ -205,10 +213,10 @@ func (g portGuard) classify(s portService, host netip.Addr, v portSnapshot) (des
 	}
 	owners := strings.Join(labels, "、")
 	if otherInstance {
-		return "另一个 Listen Together / MusicParty 实例正在运行。监听进程：" + owners + "。请先退出对应的启动器窗口；要保留它，请改用不同端口。", false
+		return "另一个 ListenTogether 实例正在运行。监听进程：" + owners + "。请先退出对应的启动器窗口；要保留它，请改用不同端口。", false
 	}
 	if currentInstance {
-		return "监听进程：" + owners + "。当前 Listen Together / MusicParty 实例仍在运行，请先停止相应服务或改用不同端口。", false
+		return "监听进程：" + owners + "。当前 ListenTogether 实例仍在运行，请先停止相应服务或改用不同端口。", false
 	}
 	if len(labels) != 0 {
 		if !matchingAddress {

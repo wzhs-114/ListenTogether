@@ -68,7 +68,14 @@ func GetBaseDir() string {
 		return filepath.Dir(exePath)
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".musicparty")
+	dir := filepath.Join(home, ".listentogether")
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		previous := filepath.Join(home, ".musicparty")
+		if info, err := os.Stat(previous); err == nil && info.IsDir() {
+			return previous // Retain the existing fallback if the executable cannot be located.
+		}
+	}
+	return dir
 }
 
 func GetConfigPath() string {

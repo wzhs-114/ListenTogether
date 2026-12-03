@@ -28,7 +28,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 /**
- * MusicParty 安卓壳。
+ * ListenTogether 安卓壳。
  *  - 起始页：输入服务器地址（域名或 IP），连接后进入主页。
  *  - 主页：WebView 加载站点。返回键从主页回到起始页（可换服务器）。
  *  - WebView 配置：无手势自动播放；退后台/锁屏不暂停（音频持续）。
@@ -127,7 +127,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         page.addView(TextView(this).apply {
-            text = "MUSIC PARTY"
+            text = "ListenTogether"
             setTextColor(Color.WHITE)
             textSize = 28f
             typeface = Typeface.DEFAULT_BOLD

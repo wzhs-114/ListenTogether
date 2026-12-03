@@ -1,6 +1,6 @@
-# music-party-web
+# ListenTogether 网页端
 
-Music Party 的 Vue 3 + Vite 前端（`music-party-web/**`）。
+ListenTogether 的 Vue 3 + Vite 前端（`music-party-web/**`）。
 
 ## 开发与构建
 

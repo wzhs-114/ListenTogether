@@ -1,6 +1,6 @@
 {
-  "name": "Music Party",
-  "short_name": "MusicParty",
+  "name": "ListenTogether",
+  "short_name": "ListenTogether",
   "description": "和朋友同步听歌的音乐派对",
   "start_url": "/",
   "scope": "/",

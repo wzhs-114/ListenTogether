@@ -27,7 +27,10 @@ import (
 // manager: its only job is to display the trusted loopback page the launcher
 // points it at, and to close cleanly when that launcher goes away.
 func runPlayerWindow(spec playerWindowSpec) error {
-	dataPath := defaultPlayerWebviewUserDataPath()
+	dataPath, err := defaultPlayerWebviewUserDataPath()
+	if err != nil {
+		return fmt.Errorf("无法继承播放窗口数据：%w", err)
+	}
 	if err := os.MkdirAll(dataPath, 0700); err != nil {
 		return fmt.Errorf("无法创建播放窗口数据目录")
 	}
@@ -61,7 +64,7 @@ func runPlayerWindow(spec playerWindowSpec) error {
 // and the window remains resizable; the in-page chrome replaces min/max/close.
 func buildPlayerWindowOptions(dataPath string) *options.App {
 	return &options.App{
-		Title:            "MusicParty 一起听 · 播放窗口",
+		Title:            "ListenTogether · 一起听 · 播放窗口",
 		Width:            1280,
 		Height:           860,
 		MinWidth:         900,
@@ -296,7 +299,7 @@ func (p *playerWindowApp) loop(ctx context.Context) {
 				p.lyrics.navigate(page.Scheme + "://" + page.Host)
 			}
 			runtime.ExecJS("window.location.replace(" + string(quoted) + ");")
-			runtime.SetTitle("MusicParty 一起听 · 播放窗口")
+			runtime.SetTitle("ListenTogether · 一起听 · 播放窗口")
 			navigated = true
 		case "focus":
 			if runtime := p.windowRuntime(); runtime != nil {

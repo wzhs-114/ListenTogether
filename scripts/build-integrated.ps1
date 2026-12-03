@@ -37,7 +37,7 @@ try {
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         Copy-Item -LiteralPath $file.Path -Destination $destination -Force
     }
-    $exe = Join-Path $output 'MusicParty.exe'
+    $exe = Join-Path $output 'ListenTogether.exe'
     (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash | Set-Content -LiteralPath (Join-Path $output '.split-runtime-exe') -Encoding ascii
     Write-Host "构建完成：$exe（请保留同目录的 bin）"
 } finally { Pop-Location }

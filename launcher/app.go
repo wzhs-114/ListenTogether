@@ -112,7 +112,7 @@ func newLauncherShell() *App {
 }
 
 func (a *App) loadVaultConfig() {
-	migrationErr := a.migrateOnFirstUse(config.GetBaseDir())
+	migrationErr := a.migrateOnFirstUse(config.GetBaseDir(), profile.PreviousSharedDir())
 	a.cfg, a.configErr = config.Read(a.configPath)
 	if errors.Is(a.configErr, secretbox.ErrUnseal) {
 		// The usable fields are present; keep the form and QR recovery open.

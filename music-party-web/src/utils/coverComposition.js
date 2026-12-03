@@ -1,6 +1,6 @@
 // Independent CSS composition of a cover and its regional color.
 //
-// The soft near-white-edge background below is MusicParty visual policy, not a
+// The soft near-white-edge background below is ListenTogether visual policy, not a
 // recovered CDN rule; it does not copy or reproduce Netease's hidden engine or
 // shader. Policy rationale: a pale cover edge can have a nearly neutral "domain"
 // color while its "custom" color still carries the artwork's atmosphere, so the

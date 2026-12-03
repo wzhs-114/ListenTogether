@@ -62,7 +62,7 @@ object MediaSessionManager {
             })
             isActive = true
         }
-        notification = buildNotification("Music Party", "", false, null)
+        notification = buildNotification("ListenTogether", "", false, null)
     }
 
     /** 前台服务启动时需要的当前通知 */
@@ -73,7 +73,7 @@ object MediaSessionManager {
     fun update(json: String) {
         val s = session ?: return
         val o = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
-        val title = o.optString("title", "Music Party")
+        val title = o.optString("title", "ListenTogether")
         val artist = o.optString("artist", "")
         val positionSec = o.optLong("position", 0L)
         val durationSec = o.optLong("duration", 0L)

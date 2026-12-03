@@ -153,9 +153,6 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
 @media (max-width: 399px) {
   .room-header :deep(.room-brand-badge) { display: none; }
 }
-@media (min-width: 640px) and (max-width: 900px) {
-  .room-header :deep(.room-credit) { display: none; }
-}
 .slide-fade-enter-active, .slide-fade-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
 .slide-fade-enter-from, .slide-fade-leave-to { transform: translateX(8px); opacity: 0; }
 @media (prefers-reduced-motion: reduce) {

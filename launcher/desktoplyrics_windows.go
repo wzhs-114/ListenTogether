@@ -121,8 +121,8 @@ func (w *nativeLyrics) run(done chan struct{}) {
 		return
 	}
 	defer w.surface.close()
-	title, _ := windows.UTF16PtrFromString("MusicParty · 桌面歌词")
-	class, _ := windows.UTF16PtrFromString("MusicPartyDesktopLyrics")
+	title, _ := windows.UTF16PtrFromString("ListenTogether · 桌面歌词")
+	class, _ := windows.UTF16PtrFromString("ListenTogetherDesktopLyrics")
 	var module windows.Handle
 	if windows.GetModuleHandleEx(2, nil, &module) != nil {
 		return

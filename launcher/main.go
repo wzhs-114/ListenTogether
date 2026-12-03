@@ -69,7 +69,7 @@ func runLauncherWindow() error {
 
 	// Create application with options
 	opts := &options.App{
-		Title:     "Listen Together · 一起听",
+		Title:     "ListenTogether · 一起听",
 		Width:     1280,
 		MinWidth:  960,
 		MinHeight: 600,

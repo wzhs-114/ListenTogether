@@ -25,7 +25,7 @@ import (
 
 const (
 	biliProfileEnv    = "MUSICPARTY_BILIBILI_LOGIN_PROFILE"
-	biliProfilePrefix = "MusicParty-Bilibili-login-"
+	biliProfilePrefix = "ListenTogether-Bilibili-login-"
 )
 
 type biliWindowEvent struct {
@@ -267,8 +267,8 @@ func showBiliWindow(profile string, parent io.Reader, output func(any) error, pa
 	if windows.GetModuleHandleEx(0x2, nil, &module) != nil { // GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
 		return errBiliWindow
 	}
-	class, _ := windows.UTF16PtrFromString("MusicPartyBilibiliLogin")
-	title, _ := windows.UTF16PtrFromString("MusicParty · B 站官方扫码登录")
+	class, _ := windows.UTF16PtrFromString("ListenTogetherBilibiliLogin")
+	title, _ := windows.UTF16PtrFromString("ListenTogether · B 站官方扫码登录")
 	cursor, _, _ := biliLoadCursor.Call(0, 32512) // IDC_ARROW
 	wc := biliWindowClass{
 		size: uint32(unsafe.Sizeof(biliWindowClass{})), proc: windows.NewCallback(w.windowProc),

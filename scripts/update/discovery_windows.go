@@ -29,7 +29,7 @@ type searchRoot struct {
 
 func chooseInstall(beside string, manifest release) (string, error) {
 	// Keeping the updater beside the old executable is also an explicit choice.
-	if match, ok := identifyInstall(filepath.Join(beside, "MusicParty.exe"), manifest); ok {
+	if match, ok := identifyInstall(beside, manifest); ok {
 		return match.root, nil
 	}
 
@@ -41,13 +41,13 @@ func chooseInstall(beside string, manifest release) (string, error) {
 		{knownFolder(windows.FOLDERID_Documents), 4},
 	}
 	if programsRoot := knownFolder(windows.FOLDERID_ProgramFiles); programsRoot != "" {
-		roots = append(roots, searchRoot{filepath.Join(programsRoot, "MusicParty"), 1})
+		roots = append(roots, searchRoot{filepath.Join(programsRoot, "ListenTogether"), 1}, searchRoot{filepath.Join(programsRoot, "MusicParty"), 1})
 	}
 	roots = append(roots, driveRoots()...)
 
 	var hints []string
 	_ = visitProcesses(func(pid uint32, name string) error {
-		if name == "musicparty.exe" {
+		if isLauncherName(name) {
 			if path, err := processPath(pid); err == nil {
 				hints = append(hints, path)
 			}
@@ -63,7 +63,7 @@ func chooseInstall(beside string, manifest release) (string, error) {
 		return matches[0].root, nil
 	}
 	for _, match := range matches {
-		message := fmt.Sprintf("找到多份 MusicParty。要选择这份吗？\n\n%s\n%s\n\n选“否”查看下一份或手动选择。",
+		message := fmt.Sprintf("找到多份 ListenTogether 安装。要选择这份吗？\n\n%s\n%s\n\n选“否”查看下一份或手动选择。",
 			match.version, match.root)
 		switch dialog(message, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION) {
 		case dialogYes:
@@ -110,15 +110,27 @@ func driveRoots() []searchRoot {
 	return roots
 }
 
-func identifyInstall(executable string, manifest release) (install, bool) {
-	if !strings.EqualFold(filepath.Base(executable), "MusicParty.exe") || !localPath(executable) {
+func identifyInstall(root string, manifest release) (install, bool) {
+	if !localPath(root) {
 		return install{}, false
 	}
-	root, err := filepath.EvalSymlinks(filepath.Dir(executable))
+	root, err := filepath.EvalSymlinks(root)
 	if err != nil || !localPath(root) {
 		return install{}, false
 	}
-	executable = filepath.Join(root, "MusicParty.exe")
+	for _, name := range []string{manifest.ExeName, otherLauncherName(manifest.ExeName)} {
+		executable := filepath.Join(root, name)
+		if match, ok := identifyLauncher(executable, manifest); ok {
+			return match, true
+		}
+		if _, err := os.Lstat(executable); name == manifest.ExeName && !os.IsNotExist(err) {
+			break // The expected filename is already occupied by another file.
+		}
+	}
+	return install{}, false
+}
+
+func identifyLauncher(executable string, manifest release) (install, bool) {
 	info, err := os.Stat(executable)
 	if err != nil || !info.Mode().IsRegular() || !acceptedSize(info.Size(), manifest.ExeSizes) {
 		return install{}, false
@@ -128,10 +140,10 @@ func identifyInstall(executable string, manifest release) (install, bool) {
 		return install{}, false
 	}
 	if sum == manifest.ExeHash {
-		return install{root: root, version: manifest.Version, current: true}, true
+		return install{root: filepath.Dir(executable), version: manifest.Version, current: true}, true
 	}
 	if version, ok := manifest.Bases[sum]; ok {
-		return install{root: root, version: version}, true
+		return install{root: filepath.Dir(executable), version: version}, true
 	}
 	return install{}, false
 }
@@ -162,7 +174,7 @@ func findInstalls(hints []string, roots []searchRoot, manifest release) []instal
 			return
 		}
 		seen[key] = true
-		match, ok := identifyInstall(filepath.Join(canonical, filepath.Base(path)), manifest)
+		match, ok := identifyInstall(canonical, manifest)
 		if !ok {
 			return
 		}
@@ -177,8 +189,9 @@ func findInstalls(hints []string, roots []searchRoot, manifest release) []instal
 	}
 	walkFolders(roots, 1400, 2*time.Second, func(folder string, entries []os.DirEntry) {
 		for _, entry := range entries {
-			if !entry.IsDir() && strings.EqualFold(entry.Name(), "MusicParty.exe") {
+			if !entry.IsDir() && isLauncherName(entry.Name()) {
 				add(filepath.Join(folder, entry.Name()))
+				break
 			}
 		}
 	})
@@ -192,6 +205,7 @@ func findInstalls(hints []string, roots []searchRoot, manifest release) []instal
 func isBackupPath(path string) bool {
 	for _, part := range strings.Split(strings.ToLower(path), string(filepath.Separator)) {
 		if strings.HasPrefix(part, "musicparty-backup-") || strings.HasPrefix(part, ".musicparty-update-") ||
+			strings.HasPrefix(part, "listentogether-backup-") || strings.HasPrefix(part, ".listentogether-update-") ||
 			strings.HasPrefix(part, "pre-webui") {
 			return true
 		}
@@ -277,7 +291,7 @@ func shortcutTargets(roots []searchRoot) []string {
 				continue
 			}
 			checked++
-			if target := shortcutTarget(shell, link); strings.EqualFold(filepath.Base(target), "MusicParty.exe") {
+			if target := shortcutTarget(shell, link); isLauncherName(filepath.Base(target)) {
 				matches = append(matches, target)
 			}
 		}
@@ -325,13 +339,13 @@ func pickInstall(initialDir string) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	dll := windows.NewLazySystemDLL("comdlg32.dll")
-	filter := utf16.Encode([]rune("MusicParty.exe\x00MusicParty.exe\x00\x00"))
+	filter := utf16.Encode([]rune("ListenTogether 启动器\x00" + launcherName + ";" + legacyLauncherName + "\x00\x00"))
 	var filename [32768]uint16
 	options := openFileName{
 		size: uint32(unsafe.Sizeof(openFileName{})), filter: &filter[0], index: 1,
 		file: &filename[0], maxFile: uint32(len(filename)),
 		initialDir: windows.StringToUTF16Ptr(initialDir),
-		title:      windows.StringToUTF16Ptr("选择旧版 MusicParty.exe"),
+		title:      windows.StringToUTF16Ptr("选择旧版启动器"),
 		// Explorer dialog, existing path/file, no working-directory or Recent change.
 		flags: 0x00080000 | 0x00001800 | 0x00000008 | 0x02000000,
 	}
@@ -345,8 +359,8 @@ func pickInstall(initialDir string) (string, error) {
 		return "", fmt.Errorf("无法打开文件选择窗口（0x%x）", code)
 	}
 	path := windows.UTF16ToString(filename[:])
-	if !localPath(path) || !strings.EqualFold(filepath.Base(path), "MusicParty.exe") {
-		return "", fmt.Errorf("请选择本机的 MusicParty.exe 文件")
+	if !localPath(path) || !isLauncherName(filepath.Base(path)) {
+		return "", fmt.Errorf("请选择本机的旧版启动器")
 	}
 	return filepath.Dir(path), nil
 }

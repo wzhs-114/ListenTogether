@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -76,7 +78,7 @@ func TestParseLaunchMode(t *testing.T) {
 }
 
 func TestBuildPlayerWindowOptionsUsesIsolatedNativeWindow(t *testing.T) {
-	dataPath := `C:\Temp\MusicParty\player-window`
+	dataPath := `C:\Temp\ListenTogether\player-window`
 	opts := buildPlayerWindowOptions(dataPath)
 	if opts.WindowStartState != options.Maximised {
 		t.Fatalf("start state = %v", opts.WindowStartState)
@@ -105,7 +107,7 @@ func TestBuildPlayerWindowOptionsUsesIsolatedNativeWindow(t *testing.T) {
 	if opts.AssetServer == nil || opts.AssetServer.Handler == nil {
 		t.Fatal("player window shell handler missing")
 	}
-	if !strings.Contains(opts.Title, "播放窗口") {
+	if opts.Title != "ListenTogether · 一起听 · 播放窗口" {
 		t.Fatalf("title = %q", opts.Title)
 	}
 }
@@ -153,7 +155,7 @@ func TestDispatchPlayerModeNeverBuildsLauncherApp(t *testing.T) {
 func TestPlayerWebviewDataPathIsSeparateFromLauncher(t *testing.T) {
 	base := `C:\Users\synthetic\AppData\Local`
 	got := playerWebviewUserDataPath(base)
-	if !strings.Contains(got, "MusicParty") || !strings.Contains(got, "player-window") {
+	if got != filepath.Join(base, "ListenTogether", "player-window") {
 		t.Fatalf("player profile path = %q", got)
 	}
 	if !strings.HasPrefix(got, base) {
@@ -161,6 +163,33 @@ func TestPlayerWebviewDataPathIsSeparateFromLauncher(t *testing.T) {
 	}
 	if playerWebviewUserDataPath("") == got {
 		t.Fatal("empty base did not fall back")
+	}
+}
+
+func TestPlayerWebviewMigrationKeepsExistingState(t *testing.T) {
+	base := t.TempDir()
+	previous := filepath.Join(base, "MusicParty", "player-window")
+	path := filepath.Join("EBWebView", "Default", "Local Storage", "leveldb")
+	vaultFile(t, filepath.Join(previous, path), "000003.log", "old room preferences")
+	if err := os.MkdirAll(playerWebviewUserDataPath(base), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := migratePlayerWebviewData(base)
+	if err != nil || dir != filepath.Join(base, "ListenTogether", "player-window") {
+		t.Fatalf("player data path: %s, %v", dir, err)
+	}
+	if string(readVaultFile(t, filepath.Join(dir, path), "000003.log")) != "old room preferences" {
+		t.Fatal("did not inherit WebView2 data")
+	}
+	file := vaultFile(t, filepath.Join(dir, path), "000003.log", "new room preferences")
+	if _, err := migratePlayerWebviewData(base); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "new room preferences" {
+		t.Fatal("overwrote the new profile")
+	}
+	if string(readVaultFile(t, filepath.Join(previous, path), "000003.log")) != "old room preferences" {
+		t.Fatal("changed the old profile")
 	}
 }
 

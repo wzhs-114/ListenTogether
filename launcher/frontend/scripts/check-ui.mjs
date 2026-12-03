@@ -28,6 +28,11 @@ await postcss([tailwindcss('./tailwind.config.js'), autoprefixer()])
   .process(read('src/assets/css/style.css'), { from: 'src/assets/css/style.css' });
 
 const app = read('src/App.vue');
+assert.match(read('index.html'), /<title>ListenTogether · 一起听<\/title>/);
+assert.match(app, /<b>ListenTogether<\/b>/);
+for (const filename of views) {
+  assert.doesNotMatch(read(filename), /music\s*party|listen together|pluviiter/i, filename);
+}
 for (const cls of ['topbar','workspace','statusbar']) {
   const shell = app.match(new RegExp('<(?:header|main|footer) class="' + cls + '"[^>]+>'))?.[0];
   assert.ok(shell?.includes(`:inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined"`) &&

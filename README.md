@@ -1,17 +1,12 @@
-> 本分支增加了 Windows 扫码登录与一键启动整合功能，使用和构建说明见 [README-INTEGRATED.md](README-INTEGRATED.md)。
+# ListenTogether · 一起听
 
-#  Music Party 
-> 一个高颜值的实时在线听歌Web应用。
->
-> *本项目参考自 [EveElseIf/MusicParty](https://github.com/EveElseIf/MusicParty)，85%的代码通过vibe coding完成开发。*
-> 
-> [演示地址](https://music.thornex.uk/)  [视频演示](https://www.bilibili.com/video/BV1LCVJ6QEmk)
+Windows 安装、扫码登录与构建见 [Windows 整合版说明](README-INTEGRATED.md)。
 
 ***
 
 ![Java](https://img.shields.io/badge/Java-21-orange) ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.2.5-green) ![Vue](https://img.shields.io/badge/Vue.js-3-4FC08D) ![Docker](https://img.shields.io/badge/Docker-Ready-blue)
 
-**Music Party** 是一个开源的、私有化部署的多人实时在线WEB听歌平台。
+**ListenTogether** 是一个开源、自托管的多人实时听歌平台。
 
 它允许你和朋友在一个虚拟房间内，通过 **网易云音乐** 或 **Bilibili** 搜索并点播歌曲。系统实现了播放进度同步，无论是在 PC 端还是移动端，所有人听到的都是同一秒的旋律。
 
@@ -44,8 +39,7 @@
 下载项目自带的 `docker-compose.yml` 并根据需要修改其中的环境变量，compose中带有NeteaseCloudMusicApi。
 
 ```bash
-# 下载配置
-curl -sSL https://raw.githubusercontent.com/pluviiter/MusicParty/main/docker-compose.yml > docker-compose.yml
+# 在仓库根目录使用自带的 docker-compose.yml
 
 # 修改配置（填写密码、Cookie 等）
 vi docker-compose.yml
@@ -66,7 +60,7 @@ docker run -d \
   -e NETEASE_API_URL=http://your-api-ip:3000 \
   -e BASE_URL=http://localhost:8848 \
   -e APP_AUTHOR_NAME="ThorNex" \
-  -e APP_BACK_WORDS="MUSIC PARTY" \
+  -e APP_BACK_WORDS="ListenTogether" \
   -e NETEASE_COOKIE="" \
   -e BILIBILI_COOKIE="" \
   -e QUEUE_MAX_SIZE=1000 \
@@ -85,7 +79,7 @@ docker run -d \
 | 变量名                       | 必填 | 说明                                                                          |
 |:--------------------------|:---|:----------------------------------------------------------------------------|
 | `APP_AUTHOR_NAME`         | 否  | 页面显示的作者名字，地点在左上角标题后面。默认为 `ThorNex`。                                         |
-| `APP_BACK_WORDS`          | 否  | 中间专辑封面后方的装饰性背景字，强制大写。默认为 `MUSIC PARTY`。                                     |
+| `APP_BACK_WORDS`          | 否  | 中间专辑封面后方的装饰文字。自托管示例使用 `ListenTogether`。                                     |
 | `ADMIN_PASSWORD`          | 是  | 管理员密码，用于打开管理员面板。                                                            |
 | `NETEASE_ENABLED`         | 是  | 网易云源是否开启。                                                                   |
 | `NETEASE_API_URL`         | 是  | NeteaseCloudMusicApi 的地址，Docker 部署时默认为 `http://netease-api:3000`。           |
@@ -111,19 +105,7 @@ docker run -d \
 
 ## Windows 启动器
 
-如果你想在 Windows 上快速运行，而不想折腾 Docker、Java 或 Node.js 环境，可以使用 **一键启动器**。
-<img width="1010" height="713" alt="Snipaste_2026-05-21_10-45-11" src="https://github.com/user-attachments/assets/2402f66e-4a52-423f-a32c-c0478c84a283" />
-
-### 获取与使用
-1.  前往 [GitHub Releases](https://github.com/pluviiter/MusicParty/releases) 下载最新的 `MusicParty.exe`。
-2.  将 `MusicParty.exe` 放置在你喜欢的文件夹中。
-3.  **直接双击运行**：
-    *   启动器会自动释放内置的 JRE 环境、网易云 API 服务以及 Java 核心程序。
-    *   所有的配置、运行环境、缓存都保存在 EXE 同级目录下。
-4.  在 UI 界面上修改端口、密码、网易云 Cookie 等配置，点击“启动系统”即可。
-5.  系统就绪后，点击界面上的“打开网页”即可。
-6. 如果你需要公网部署，请保持监听地址为0.0.0.0，并使用你的公网IP:端口的形式访问网页。（推荐使用Cloudflare Tunnel来进行内网穿透）
-7. 更新时，删除bin文件夹，覆盖exe文件后再启动。
+解压完整 ZIP，保留 `ListenTogether.exe` 旁边的 `bin/`，双击启动器。配套运行组件已随包提供。开房、赴约和旧版资料继承详见 [Windows 整合版说明](README-INTEGRATED.md)。
 
 ---
 

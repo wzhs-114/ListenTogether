@@ -1,4 +1,4 @@
-# Music Party Local Build Script
+# ListenTogether Local Build Script
 # Requirements: Node.js, Java 21, Go, Wails CLI, pkg (npm install -g pkg)
 
 echo "--- 1. Building Frontend ---"
@@ -23,11 +23,11 @@ cd $PSScriptRoot
 
 echo "--- 4. Preparing Launcher Assets ---"
 if (-Not (Test-Path "launcher/bin")) { mkdir launcher/bin }
-cp target/music-party-*.jar launcher/bin/server.jar
+cp target/MusicParty-*.jar launcher/bin/server.jar
 
 echo "--- 5. Building Wails Launcher ---"
 cd launcher
 wails build -platform windows/amd64
 cd ..
 
-echo "DONE! Your EXE is at: launcher/build/bin/MusicParty.exe"
+echo "DONE! Your EXE is at: launcher/build/bin/ListenTogether.exe"

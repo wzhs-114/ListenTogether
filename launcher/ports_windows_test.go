@@ -24,12 +24,17 @@ type guardFixture struct {
 
 func legacyPort(t *testing.T, kind portService) *guardFixture {
 	t.Helper()
+	return bundledPort(t, kind, legacyLauncherExecutable)
+}
+
+func bundledPort(t *testing.T, kind portService, executable string) *guardFixture {
+	t.Helper()
 	f := &guardFixture{root: filepath.Join(t.TempDir(), "MusicParty-webui.17-friend-proxy-Windows-x64")}
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(filepath.Join(bin, "jre", "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	image, marker := filepath.Join(bin, "netease-api.exe"), filepath.Join(f.root, "MusicParty.exe")
+	image, marker := filepath.Join(bin, "netease-api.exe"), filepath.Join(f.root, executable)
 	if kind == roomPort {
 		image, marker = filepath.Join(bin, "jre", "bin", "java.exe"), filepath.Join(bin, "server.jar")
 	}
@@ -54,6 +59,28 @@ func legacyPort(t *testing.T, kind portService) *guardFixture {
 		report: func(msg string) { f.logs = append(f.logs, msg) },
 	}
 	return f
+}
+
+func TestLauncherNamesProtectActiveBundlesAndRecognizeOrphans(t *testing.T) {
+	for _, marker := range []string{launcherExecutable, legacyLauncherExecutable} {
+		for _, process := range []string{launcherExecutable, legacyLauncherExecutable} {
+			t.Run(marker+"/"+process, func(t *testing.T) {
+				f := bundledPort(t, neteasePort, marker)
+				if !isLauncherExecutable(strings.ToUpper(process)) {
+					t.Fatal("launcher is invisible to process inventory")
+				}
+				f.view.launchers = []systemProcess{{pid: 702, name: process, image: filepath.Join(f.root, process)}}
+				if err := f.check(neteasePort, "127.0.0.1", "3000"); err == nil ||
+					!strings.Contains(err.Error(), "另一个 ListenTogether 实例正在运行") || f.stops != 0 {
+					t.Fatalf("running launcher was not protected: %v, stops=%d", err, f.stops)
+				}
+				f.view.launchers = nil
+				if err := f.check(neteasePort, "127.0.0.1", "3000"); err != nil || f.stops != 1 {
+					t.Fatalf("orphan was not recovered: %v, stops=%d", err, f.stops)
+				}
+			})
+		}
+	}
 }
 
 func TestOrphanRecoveryRechecksAllPIDsAndRebinds(t *testing.T) {
@@ -83,7 +110,7 @@ func TestNeverReapAmbiguousOrActiveListeners(t *testing.T) {
 	}{
 		{"active launcher", func(f *guardFixture) {
 			f.view.launchers = []systemProcess{{pid: 702, image: filepath.Join(f.root, "MusicParty.exe")}}
-		}, []string{"Listen Together / MusicParty", "MusicParty-webui.17-friend-proxy-Windows-x64", "PID 702", "PID 401", "退出"}},
+		}, []string{"另一个 ListenTogether 实例", "MusicParty-webui.17-friend-proxy-Windows-x64", "PID 702", "PID 401", "退出"}},
 		{"current installation", func(f *guardFixture) { f.home = f.root }, []string{"当前启动器", "PID 401"}},
 		{"managed by this launcher", func(f *guardFixture) { f.owned = func(pid uint32) bool { return pid == 401 } }, []string{"当前启动器"}},
 		{"mixed owners", func(f *guardFixture) {
