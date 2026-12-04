@@ -304,7 +304,12 @@ public class NeteaseMusicApiService implements IMusicApiService {
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, response -> handleApiError("get playlist tracks", response))
                 .bodyToMono(JsonNode.class)
+                .switchIfEmpty(Mono.error(new ApiRequestException("网易云歌单接口没有返回数据，请重试")))
                 .map(jsonNode -> {
+                    int code = jsonNode.path("code").asInt(200);
+                    if (code != 200 || !jsonNode.path("songs").isArray()) {
+                        throw new ApiRequestException("网易云歌单加载失败（" + code + "）");
+                    }
                     List<Music> musicList = new ArrayList<>();
                     jsonNode.path("songs").forEach(song -> {
                         JsonNode artistNode = song.has("artists") ? song.path("artists") : song.path("ar");

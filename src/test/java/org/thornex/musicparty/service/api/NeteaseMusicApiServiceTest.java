@@ -56,6 +56,22 @@ class NeteaseMusicApiServiceTest {
     }
 
     @Test
+    void distinguishesPlaylistBusinessErrorFromAnEmptyPage() {
+        props.getNetease().setBaseUrl("http://localhost");
+        props.getNetease().setCookie("MUSIC_U=fixture");
+        WebClient client = WebClient.builder().exchangeFunction(request -> {
+            String body = request.url().getQuery().contains("offset=50") ? RESET : """
+                    {"code":200,"songs":[]}
+                    """;
+            return Mono.just(response(HttpStatus.OK, body));
+        }).build();
+        NeteaseMusicApiService api = new NeteaseMusicApiService(client, props);
+
+        assertFalse(api.getPlaylistPage("123", 0, 50).block().hasMore());
+        assertThrows(ApiRequestException.class, () -> api.getPlaylistPage("123", 50, 50).block());
+    }
+
+    @Test
     void retriesFallbackOnceWhenBothSongUrlEndpointsReset() {
         AtomicInteger details = new AtomicInteger();
         AtomicInteger primary = new AtomicInteger();

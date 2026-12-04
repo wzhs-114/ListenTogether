@@ -80,11 +80,14 @@ public class ApiController {
     }
 
     @GetMapping("/playlist/songs/{platform}/{playlistId}")
-    public Mono<List<Music>> getPlaylistSongs(@PathVariable String platform,
-                                              @PathVariable String playlistId,
-                                              @RequestParam(defaultValue = "0") int offset,
-                                              @RequestParam(defaultValue = "20") int limit) {
-        return getService(platform).getPlaylistMusics(playlistId, offset, limit);
+    public Mono<?> getPlaylistSongs(@PathVariable String platform,
+                                    @PathVariable String playlistId,
+                                    @RequestParam(defaultValue = "0") int offset,
+                                    @RequestParam(defaultValue = "20") int limit,
+                                    @RequestParam(defaultValue = "false") boolean pageInfo) {
+        IMusicApiService service = getService(platform);
+        return pageInfo ? service.getPlaylistPage(playlistId, offset, limit)
+                : service.getPlaylistMusics(playlistId, offset, limit);
     }
 
     @GetMapping("/user/search/{platform}/{keyword}")

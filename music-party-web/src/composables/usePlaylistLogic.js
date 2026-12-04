@@ -25,26 +25,33 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
     let activePlaylist;
 
     const bindings = computed(() => userStore.bindings);
+    const boundUserId = computed(() => bindings.value[platformRef.value]);
+    let playlistsRequest = 0;
 
     // 获取用户歌单
     const fetchPlaylists = async () => {
-        const uid = bindings.value[platformRef.value];
+        const requestId = ++playlistsRequest;
+        const platform = platformRef.value;
+        const uid = boundUserId.value;
         if (!uid) {
             playlists.value = [];
+            isPlaylistsLoading.value = false;
             return;
         }
         isPlaylistsLoading.value = true;
         try {
-            const data = await musicApi.getUserPlaylists(platformRef.value, uid);
+            const data = await musicApi.getUserPlaylists(platform, uid);
+            if (requestId !== playlistsRequest) return;
             playlists.value = data;
         } catch (e) {
+            if (requestId !== playlistsRequest) return;
             console.error(e);
             playlists.value = [];
             if (e.response?.data?.message) {
                 error(e.response.data.message);
             }
         } finally {
-            isPlaylistsLoading.value = false;
+            if (requestId === playlistsRequest) isPlaylistsLoading.value = false;
         }
     };
 
@@ -73,7 +80,6 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
         playerStore.bindAccount(platformRef.value, user.id);
         userSearchResults.value = [];
         searchUserKeyword.value = '';
-        fetchPlaylists(); // 立即刷新
     };
 
     const isCurrent = (playlist) => playlist && activePlaylist === playlist
@@ -87,7 +93,7 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
         let added = 0;
         do {
             try {
-                const rawSongs = await request().catch((e) => {
+                const page = await request().catch((e) => {
                     const { status, data } = e.response || {};
                     if (isCurrent(playlist) && playlist.platform === 'netease'
                         && status === 502 && typeof data?.message === 'string' && data.message.includes('ECONNRESET')) {
@@ -96,10 +102,13 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
                     throw e;
                 });
                 if (!isCurrent(playlist)) return;
+                // 旧房间仍可能只返回数组。
+                const rawSongs = Array.isArray(page) ? page : page.songs;
                 const validSongs = rawSongs.filter(song => song.id !== 'INVALID_SKIP');
                 songsRef.value.push(...validSongs);
                 playlist.offset += playlist.limit;
-                hasMore.value = playlist.platform === 'bilibili' ? rawSongs.length > 0 : rawSongs.length >= playlist.limit;
+                hasMore.value = typeof page.hasMore === 'boolean' ? page.hasMore
+                    : playlist.platform === 'bilibili' ? rawSongs.length > 0 : rawSongs.length >= playlist.limit;
                 added += validSongs.length;
             } catch (e) {
                 if (isCurrent(playlist)) {
@@ -161,9 +170,7 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
     });
 
     // 监听平台切换 -> 刷新歌单列表
-    watch([platformRef, bindings], () => {
-        fetchPlaylists();
-    }, { immediate: true });
+    watch([platformRef, boundUserId], fetchPlaylists, { immediate: true, flush: 'sync' });
 
     return {
         playlists,

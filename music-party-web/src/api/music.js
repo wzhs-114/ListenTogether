@@ -2,7 +2,7 @@ import client from './client';
 
 export const musicApi = {
     // 搜索歌曲
-    search: (platform, keyword) => client.get(`/api/search/${platform}/${keyword}`),
+    search: (platform, keyword, signal) => client.get(`/api/search/${platform}/${encodeURIComponent(keyword)}`, { signal }),
 
     // 新版结构化歌词：{ original, translated, instrumental? }
     getLyrics: (platform, musicId, signal) => client.get(`/api/music/lyrics/${platform}/${musicId}`, { signal }),
@@ -15,7 +15,7 @@ export const musicApi = {
 
     // 获取歌单详情 (分页)
     getPlaylistSongs: (platform, playlistId, offset, limit) =>
-        client.get(`/api/playlist/songs/${platform}/${playlistId}`, { params: { offset, limit } }),
+        client.get(`/api/playlist/songs/${platform}/${playlistId}`, { params: { offset, limit, pageInfo: true } }),
 
     // 搜索用户
     searchUser: (platform, keyword) => client.get(`/api/user/search/${platform}/${keyword}`)

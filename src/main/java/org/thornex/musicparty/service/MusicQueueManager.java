@@ -45,6 +45,12 @@ public class MusicQueueManager {
             return null;
         }
 
+        // 上游取歌是异步的。并发点歌和导入必须在实际插入时共用额度。
+        long userCount = queue.stream().filter(item -> item.enqueuedBy().token().equals(enqueuedBy.token())).count();
+        if (userCount >= appProperties.getQueue().getMaxUserSongs()) {
+            return null;
+        }
+
         // 防止重复添加
         if (isMusicInQueue(music.id())) {
             return null;

@@ -12,6 +12,7 @@ import org.thornex.musicparty.config.AppProperties;
 import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
+import org.thornex.musicparty.dto.PlaylistPage;
 import org.thornex.musicparty.dto.UserSearchResult;
 import org.thornex.musicparty.enums.CacheStatus;
 import org.thornex.musicparty.exception.ApiRequestException;
@@ -443,7 +444,15 @@ public class BilibiliMusicApiService implements IMusicApiService {
 
     @Override
     public Mono<List<Music>> getPlaylistMusics(String playlistId, int offset, int limit) {
+        return getPlaylistPage(playlistId, offset, limit).map(PlaylistPage::songs);
+    }
+
+    @Override
+    public Mono<PlaylistPage> getPlaylistPage(String playlistId, int offset, int limit) {
         ensureConfigured();
+        if (limit <= 0 || offset < 0) {
+            return Mono.error(new ApiRequestException("收藏夹分页参数无效"));
+        }
         int safeLimit = Math.min(limit, 20);
 
         int pageNumber = (offset / safeLimit) + 1;
@@ -460,18 +469,20 @@ public class BilibiliMusicApiService implements IMusicApiService {
 
         return buildBilibiliRequest(uri)
                 .flatMap(spec -> spec.retrieve().bodyToMono(JsonNode.class))
+                .switchIfEmpty(Mono.error(new ApiRequestException("B 站收藏夹接口没有返回数据，请重试")))
                 .map(jsonNode -> {
                     List<Music> musicList = new ArrayList<>();
 
-                    int code = jsonNode.path("code").asInt();
+                    int code = jsonNode.path("code").asInt(-1);
                     if (code != 0) {
-                        // -404 通常表示空页或没有权限，视为正常结束
-                        if (code == -404) return musicList;
-                        log.error("Failed to get Bilibili favorite details: {}", jsonNode.path("message").asText());
-                        return musicList;
+                        throw new ApiRequestException("B 站收藏夹加载失败（" + code + "）");
                     }
 
-                    JsonNode medias = jsonNode.path("data").path("medias");
+                    JsonNode data = jsonNode.path("data");
+                    if (!data.isObject()) {
+                        throw new ApiRequestException("B 站收藏夹响应缺少数据，请重试");
+                    }
+                    JsonNode medias = data.path("medias");
                     // 注意：如果是空文件夹，medias可能是 null
                     if (medias.isArray()) {
                         medias.forEach(media -> {
@@ -500,8 +511,28 @@ public class BilibiliMusicApiService implements IMusicApiService {
                             ));
                         });
                     }
-                    return musicList;
-                });
+                    return new PlaylistPage(musicList, data.path("has_more").asBoolean(musicList.size() >= safeLimit));
+                })
+                .onErrorResume(BilibiliMusicApiService::isRiskControlChallenge, BilibiliMusicApiService::riskControlFallback)
+                .onErrorResume(BilibiliMusicApiService::isNetworkFailure, BilibiliMusicApiService::networkFailureFallback);
+    }
+
+    @Override
+    public Mono<List<Music>> getPlaylistImportTracks(String playlistId, int limit) {
+        if (limit <= 0) return Mono.just(List.of());
+        int pageSize = Math.min(limit, 20);
+        return Mono.defer(() -> collectImportTracks(playlistId, 0, pageSize, limit, new ArrayList<>()));
+    }
+
+    private Mono<List<Music>> collectImportTracks(String playlistId, int offset, int pageSize, int limit, List<Music> tracks) {
+        return getPlaylistPage(playlistId, offset, pageSize).flatMap(page -> {
+            page.songs().stream()
+                    .filter(song -> !"INVALID_SKIP".equals(song.id()))
+                    .limit(limit - tracks.size())
+                    .forEach(tracks::add);
+            if (!page.hasMore() || tracks.size() >= limit) return Mono.just(tracks);
+            return collectImportTracks(playlistId, offset + pageSize, pageSize, limit, tracks);
+        });
     }
 
     @Override

@@ -171,8 +171,9 @@
                 <div class="font-bold text-lg">{{ currentPlaylistId }}</div>
                 <div class="text-xs text-muted font-mono">{{ songs.length }} 首已加载</div>
               </div>
-              <button @click="handleImportPlaylist" class="room-secondary gap-2" aria-label="导入全部">
-                <ListPlus class="w-4 h-4"/> <span class="hidden sm:inline">导入全部</span>
+              <button @click="handleImportPlaylist" class="room-secondary gap-2" aria-label="导入歌单"
+                      :disabled="!playerStore.connected">
+                <ListPlus class="w-4 h-4"/> <span class="hidden sm:inline">导入歌单</span>
               </button>
             </div>
 
@@ -248,15 +249,15 @@ const isPlatformEnabled = (p) => {
 
 // 1. 引入搜索逻辑
 const {
-  platform, keyword, songs, loading, listMode, doSearch
-} = useSearchLogic(emit);
+  platform, keyword, songs, loading, listMode, doSearch, cancelSearch
+} = useSearchLogic();
 
 const handleSearchAction = async () => {
   // LIKESONG 模式下搜索针对本地点赞记录（列表已按关键词实时过滤），不触发平台搜索
-  if (mode.value === 'likesong') return;
-  await doSearch();
+  if (mode.value === 'likesong' || !keyword.value.trim()) return;
   // 无论 listMode 之前是不是 search，只要用户手动搜索了，就切到列表视图
   mobileView.value = 'songs';
+  await doSearch();
 };
 
 // LikeSong 标签：'search' = 平台搜索 / 歌单，'likesong' = 本地点赞列表
@@ -308,8 +309,7 @@ const handleSelectPlaylist = (pid) => {
 };
 
 const handleImportPlaylist = () => {
-  playerStore.enqueuePlaylist(platform.value, currentPlaylistId.value);
-  emit('close');
+  if (playerStore.enqueuePlaylist(platform.value, currentPlaylistId.value)) emit('close');
 };
 
 // 本地维护正在添加中的歌曲 ID 集合
@@ -364,5 +364,6 @@ watch(listMode, (m) => {
 
 watch(() => props.isOpen, (val) => {
   if (val) mobileView.value = 'playlists';
+  else cancelSearch();
 });
 </script>

@@ -4,6 +4,7 @@ import org.thornex.musicparty.dto.LyricsResponse;
 import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
+import org.thornex.musicparty.dto.PlaylistPage;
 import org.thornex.musicparty.dto.UserSearchResult;
 import reactor.core.publisher.Mono;
 
@@ -15,6 +16,16 @@ public interface IMusicApiService {
     Mono<PlayableMusic> getPlayableMusic(String musicId);
     Mono<List<Playlist>> getUserPlaylists(String userId);
     Mono<List<Music>> getPlaylistMusics(String playlistId, int offset, int limit);
+
+    default Mono<PlaylistPage> getPlaylistPage(String playlistId, int offset, int limit) {
+        return getPlaylistMusics(playlistId, offset, limit)
+                .map(songs -> new PlaylistPage(songs, songs.size() >= limit));
+    }
+
+    default Mono<List<Music>> getPlaylistImportTracks(String playlistId, int limit) {
+        return getPlaylistMusics(playlistId, 0, limit);
+    }
+
     Mono<List<UserSearchResult>> searchUsers(String keyword);
     Mono<String> getLyric(String musicId);
 

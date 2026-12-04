@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -1084,25 +1085,50 @@ public class MusicPlayerService {
         int importLimit = Math.min(appProperties.getPlayer().getMaxPlaylistImportSize(), remainingQuota);
 
         IMusicApiService service = getApiService(request.platform());
-        Mono.defer(() -> service.getPlaylistMusics(request.playlistId(), 0, importLimit))
+        if (importLimit <= 0) {
+            eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR,
+                    PlayerAction.SYSTEM_MESSAGE, enqueuer.getToken(), "导入失败：本次可导入曲目上限为 0"));
+            return;
+        }
+
+        Mono.defer(() -> service.getPlaylistImportTracks(request.playlistId(), importLimit))
                 .timeout(Duration.ofSeconds(15))
+                .switchIfEmpty(Mono.error(new ApiRequestException("歌单接口没有返回数据")))
                 .subscribe(musics -> {
                     int count = 0;
-                    QueueItemStatus initialStatus = "bilibili".equals(request.platform()) ? QueueItemStatus.PENDING : QueueItemStatus.READY;
-
+                    boolean bilibili = "bilibili".equals(request.platform());
+                    QueueItemStatus initialStatus = bilibili ? QueueItemStatus.PENDING : QueueItemStatus.READY;
+                    UserSummary summary = new UserSummary(enqueuer.getToken(), enqueuer.getSessionId(), enqueuer.getName(), enqueuer.isGuest());
                     for (Music music : musics) {
-                        if ("bilibili".equals(request.platform())) {
-                            service.prefetchMusic(music.id());
+                        if (count >= importLimit) break;
+                        if ("INVALID_SKIP".equals(music.id())) continue;
+                        MusicQueueItem item = queueManager.add(music, summary, initialStatus);
+                        if (item == null) continue;
+                        if (bilibili) {
+                            try {
+                                service.prefetchMusic(music.id());
+                            } catch (RuntimeException ex) {
+                                queueManager.remove(item.queueId());
+                                log.warn("Playlist track prefetch could not start: {}", ex.getClass().getSimpleName());
+                                continue;
+                            }
                         }
-                        MusicQueueItem newItem = queueManager.add(music, new UserSummary(enqueuer.getToken(), enqueuer.getSessionId(), enqueuer.getName(), enqueuer.isGuest()), initialStatus);
-                        if (newItem != null) {
-                            count++;
-                        }
+                        count++;
                     }
 
+                    if (count == 0) {
+                        eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.WARN,
+                                PlayerAction.SYSTEM_MESSAGE, enqueuer.getToken(), "未导入歌曲，请检查歌单内容、重复曲目或队列额度"));
+                        return;
+                    }
                     log.info("{} enqueued {} songs from playlist", enqueuer.getName(), count);
                     broadcastQueueUpdate();
                     eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.SUCCESS, PlayerAction.IMPORT_PLAYLIST, enqueuer.getToken(), String.valueOf(count)));
+                }, error -> {
+                    log.warn("Playlist import failed for {}: {}", request.platform(), error.getClass().getSimpleName());
+                    String message = error instanceof TimeoutException ? "获取歌单超时，请稍后重试" : "无法获取歌单，请稍后重试";
+                    eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR,
+                            PlayerAction.SYSTEM_MESSAGE, enqueuer.getToken(), "导入失败：" + message));
                 });
     }
 
