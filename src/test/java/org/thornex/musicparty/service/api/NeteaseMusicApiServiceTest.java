@@ -2,12 +2,27 @@ package org.thornex.musicparty.service.api;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.thornex.musicparty.config.AppProperties;
+import org.thornex.musicparty.exception.ApiRequestException;
+import reactor.core.publisher.Mono;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class NeteaseMusicApiServiceTest {
+
+    private static final String RESET = """
+            {"code":502,"msg":"read ECONNRESET"}
+            """;
+    private static final String PLAYABLE_URL = "https://example.test/song.mp3";
 
     private AppProperties props;
     private NeteaseMusicApiService service;
@@ -38,5 +53,76 @@ class NeteaseMusicApiServiceTest {
         assertEquals(999_000, service.resolveBr("hires"));
         assertEquals(320_000, service.resolveBr("unknown"));
         assertEquals(320_000, service.resolveBr(null));
+    }
+
+    @Test
+    void retriesFallbackOnceWhenBothSongUrlEndpointsReset() {
+        AtomicInteger details = new AtomicInteger();
+        AtomicInteger primary = new AtomicInteger();
+        AtomicInteger fallback = new AtomicInteger();
+        NeteaseMusicApiService api = withSongUrlResponses(details, primary, fallback,
+                response(HttpStatus.BAD_GATEWAY, RESET),
+                response(HttpStatus.OK, """
+                        {"data":[{"url":"%s"}]}
+                        """.formatted(PLAYABLE_URL)));
+
+        assertEquals(PLAYABLE_URL, api.getPlayableMusic("123").block().url());
+        assertEquals(1, details.get());
+        assertEquals(1, primary.get());
+        assertEquals(2, fallback.get());
+    }
+
+    @Test
+    void surfacesResetIfFallbackRetryAlsoResets() {
+        AtomicInteger fallback = new AtomicInteger();
+        NeteaseMusicApiService api = withSongUrlResponses(new AtomicInteger(), new AtomicInteger(), fallback,
+                response(HttpStatus.BAD_GATEWAY, RESET), response(HttpStatus.BAD_GATEWAY, RESET));
+
+        ApiRequestException error = assertThrows(ApiRequestException.class, () -> api.getPlayableMusic("123").block());
+        assertTrue(error.getMessage().contains("502"));
+        assertTrue(error.getMessage().contains("ECONNRESET"));
+        assertEquals(2, fallback.get());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"BAD_GATEWAY, ETIMEDOUT", "INTERNAL_SERVER_ERROR, ECONNRESET", "FORBIDDEN, Forbidden"})
+    void doesNotRetryOtherFallbackErrors(HttpStatus status, String message) {
+        AtomicInteger fallback = new AtomicInteger();
+        NeteaseMusicApiService api = withSongUrlResponses(new AtomicInteger(), new AtomicInteger(), fallback,
+                response(status, message), response(HttpStatus.BAD_GATEWAY, RESET));
+
+        ApiRequestException error = assertThrows(ApiRequestException.class, () -> api.getPlayableMusic("123").block());
+        assertTrue(error.getMessage().contains(message));
+        assertEquals(1, fallback.get());
+    }
+
+    private NeteaseMusicApiService withSongUrlResponses(
+            AtomicInteger details, AtomicInteger primary, AtomicInteger fallback,
+            ClientResponse firstFallback, ClientResponse retryFallback) {
+        props.getNetease().setBaseUrl("http://localhost");
+        props.getNetease().setCookie("MUSIC_U=fixture");
+        WebClient client = WebClient.builder().exchangeFunction(request -> switch (request.url().getPath()) {
+            case "/song/detail" -> {
+                details.incrementAndGet();
+                yield Mono.just(response(HttpStatus.OK, """
+                        {"songs":[{"id":123,"name":"Test Song","ar":[{"name":"Artist"}],"dt":60000,
+                                   "al":{"picUrl":"https://example.test/cover.png"}}]}
+                        """));
+            }
+            case "/song/url/v1" -> {
+                primary.incrementAndGet();
+                yield Mono.just(response(HttpStatus.BAD_GATEWAY, RESET));
+            }
+            case "/song/url" -> Mono.just(fallback.incrementAndGet() == 1 ? firstFallback : retryFallback);
+            default -> throw new AssertionError("Unexpected request: " + request.url().getPath());
+        }).build();
+        return new NeteaseMusicApiService(client, props);
+    }
+
+    private static ClientResponse response(HttpStatus status, String body) {
+        return ClientResponse.create(status)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .body(body)
+                .build();
     }
 }

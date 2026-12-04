@@ -2,6 +2,7 @@ package org.thornex.musicparty.service.api;
 
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -133,9 +134,20 @@ public class NeteaseMusicApiService implements IMusicApiService {
 
     private Mono<ApiRequestException> handleApiError(String apiName, org.springframework.web.reactive.function.client.ClientResponse response) {
         return response.bodyToMono(String.class)
-                .flatMap(errorBody -> Mono.error(new ApiRequestException(
-                        String.format("Netease API '%s' failed with status %d: %s", apiName, response.statusCode().value(), errorBody)
-                )));
+                .map(errorBody -> {
+                    String message = String.format("Netease API '%s' failed with status %d: %s",
+                            apiName, response.statusCode().value(), errorBody);
+                    if (response.statusCode().isSameCodeAs(HttpStatus.BAD_GATEWAY) && errorBody.contains("ECONNRESET")) {
+                        return new UpstreamConnectionResetException(message);
+                    }
+                    return new ApiRequestException(message);
+                });
+    }
+
+    private static final class UpstreamConnectionResetException extends ApiRequestException {
+        private UpstreamConnectionResetException(String message) {
+            super(message);
+        }
     }
 
     // UPDATED: All API calls now use the raw cookie from getCookie()
@@ -205,7 +217,11 @@ public class NeteaseMusicApiService implements IMusicApiService {
     private Mono<String> resolveSongUrl(String musicId) {
         return songUrl("/song/url/v1?id={id}&level={quality}&cookie={cookie}", musicId, quality)
                 .timeout(Duration.ofSeconds(5))
-                .onErrorResume(e -> songUrl("/song/url?id={id}&br={quality}&cookie={cookie}", musicId, resolveBr(quality)));
+                .onErrorResume(error -> {
+                    Mono<String> fallback = songUrl("/song/url?id={id}&br={quality}&cookie={cookie}",
+                            musicId, resolveBr(quality));
+                    return fallback.onErrorResume(UpstreamConnectionResetException.class, reset -> fallback);
+                });
     }
 
     private Mono<String> songUrl(String endpoint, String id, Object level) {
