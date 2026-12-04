@@ -38,7 +38,8 @@ func TestNativeDesktopLyricsVisibleAndClickThroughOffscreen(t *testing.T) {
 		}
 		t.Fatal("native lyric window did not reach the expected state")
 	}
-	w.Update(desktopLyricsFrame{Visible: true, Text: "银河在窗外流过"})
+	presented := make(chan bool, 1)
+	w.Update(desktopLyricsFrame{Visible: true, Text: "银河在窗外流过"}, func(ok bool) { presented <- ok })
 	var initial lyricRect
 	wait(func(h uintptr) bool {
 		shown, _, _ := visible.Call(h)
@@ -47,7 +48,15 @@ func TestNativeDesktopLyricsVisibleAndClickThroughOffscreen(t *testing.T) {
 		getRect.Call(h, uintptr(unsafe.Pointer(&initial)))
 		return shown != 0 && style&lyricWindowStyle == lyricWindowStyle && style&lyricTransparent == 0 && hit == 2
 	})
-	w.Update(desktopLyricsFrame{Visible: true, Locked: true, Text: "下一行", Translation: "The next line"})
+	select {
+	case ok := <-presented:
+		if !ok {
+			t.Fatal("native presentation did not succeed")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing native presentation result")
+	}
+	w.Update(desktopLyricsFrame{Visible: true, Locked: true, Text: "下一行", Translation: "The next line"}, nil)
 	wait(func(h uintptr) bool {
 		shown, _, _ := visible.Call(h)
 		style, _, _ := getStyle.Call(h, ^uintptr(19))
@@ -56,12 +65,12 @@ func TestNativeDesktopLyricsVisibleAndClickThroughOffscreen(t *testing.T) {
 		getRect.Call(h, uintptr(unsafe.Pointer(&got)))
 		return shown != 0 && style&lyricTransparent != 0 && hit == ^uintptr(0) && got == initial
 	})
-	w.Update(desktopLyricsFrame{})
+	w.Update(desktopLyricsFrame{}, nil)
 	wait(func(h uintptr) bool {
 		shown, _, _ := visible.Call(h)
 		return shown == 0
 	})
-	w.Update(desktopLyricsFrame{Visible: true, Tint: 0xe97668, Text: "再见，昨天"})
+	w.Update(desktopLyricsFrame{Visible: true, Tint: 0xe97668, Text: "再见，昨天"}, nil)
 	wait(func(h uintptr) bool {
 		shown, _, _ := visible.Call(h)
 		style, _, _ := getStyle.Call(h, ^uintptr(19))

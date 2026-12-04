@@ -41,7 +41,14 @@ func runPlayerWindow(spec playerWindowSpec) error {
 	opts := buildPlayerWindowOptions(dataPath)
 	if overlay := newDesktopLyricsOverlay(); overlay != nil {
 		defer overlay.Close()
-		app.lyrics = &desktopLyricsRelay{overlay: overlay}
+		app.lyrics = &desktopLyricsRelay{
+			overlay: overlay,
+			publishResult: func(script string) {
+				if runtime := app.windowRuntime(); runtime != nil {
+					runtime.ExecJS(script)
+				}
+			},
+		}
 		opts.OnStartup = func(ctx context.Context) {
 			wails_runtime.EventsOn(ctx, desktopLyricsEvent, app.lyrics.receive)
 		}

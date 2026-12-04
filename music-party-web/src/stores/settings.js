@@ -51,6 +51,8 @@ export const useSettingsStore = defineStore('settings', () => {
     // whenever that window changes room or is reopened.
     const desktopLyricsEnabled = ref(false);
     const desktopLyricsLocked = ref(false);
+    const desktopLyricsStatus = ref('off');
+    const desktopLyricsRetry = ref(0);
 
     // === 设置面板 ===
     const isOpen = ref(false);
@@ -142,6 +144,8 @@ export const useSettingsStore = defineStore('settings', () => {
         desktopLyricsAvailable,
         desktopLyricsEnabled,
         desktopLyricsLocked,
+        desktopLyricsStatus,
+        desktopLyricsRetry,
         isOpen,
         activeTab,
         initTheme,

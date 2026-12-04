@@ -31,6 +31,7 @@ var (
 	lyricPost      = lyricUser32.NewProc("PostMessageW")
 	lyricQuit      = lyricUser32.NewProc("PostQuitMessage")
 	lyricPosition  = lyricUser32.NewProc("SetWindowPos")
+	lyricVisible   = lyricUser32.NewProc("IsWindowVisible")
 	lyricStyle     = lyricUser32.NewProc("SetWindowLongPtrW")
 	lyricLayer     = lyricUser32.NewProc("UpdateLayeredWindow")
 	lyricSPI       = lyricUser32.NewProc("SystemParametersInfoW")
@@ -55,6 +56,7 @@ type nativeLyrics struct {
 	mu                         sync.Mutex
 	hwnd                       uintptr
 	frame                      desktopLyricsFrame
+	presented                  func(bool)
 	scheduled, started, closed bool
 	done                       chan struct{}
 	offscreen                  bool // opt-in native smoke test, never activates or appears on the desktop
@@ -65,21 +67,35 @@ type nativeLyrics struct {
 
 func newDesktopLyricsOverlay() desktopLyricsOverlay { return &nativeLyrics{} }
 
-func (w *nativeLyrics) Update(frame desktopLyricsFrame) {
+func (w *nativeLyrics) Update(frame desktopLyricsFrame, presented func(bool)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed || w.frame == frame {
+	if w.closed {
+		if presented != nil {
+			presented(false)
+		}
 		return
 	}
-	w.frame = frame
+	w.frame, w.presented = frame, presented
 	if !w.started {
 		if frame.Visible {
 			w.started, w.done = true, make(chan struct{})
 			go w.run(w.done)
+		} else {
+			w.presented = nil
+			if presented != nil {
+				presented(true)
+			}
 		}
 	} else if w.hwnd != 0 && !w.scheduled {
-		w.scheduled = true
-		lyricPost.Call(w.hwnd, lyricMessageUpdate, 0, 0)
+		posted, _, _ := lyricPost.Call(w.hwnd, lyricMessageUpdate, 0, 0)
+		w.scheduled = posted != 0
+		if !w.scheduled {
+			w.presented = nil
+			if presented != nil {
+				presented(false)
+			}
+		}
 	}
 }
 
@@ -105,9 +121,15 @@ func (w *nativeLyrics) run(done chan struct{}) {
 	defer close(done)
 	defer func() {
 		w.mu.Lock()
+		presented := w.presented
+		w.presented = nil
 		w.started, w.hwnd, w.scheduled = false, 0, false
 		w.mu.Unlock()
+		if presented != nil {
+			presented(false)
+		}
 	}()
+	w.display = desktopLyricsFrame{}
 	dpi, _, _ := lyricDPI.Call()
 	if dpi == 0 {
 		dpi = 96
@@ -163,24 +185,36 @@ func (w *nativeLyrics) run(done chan struct{}) {
 
 func (w *nativeLyrics) applyFrame(hwnd uintptr) {
 	w.mu.Lock()
-	next, closed := w.frame, w.closed
-	w.scheduled = false
+	next, closed, presented := w.frame, w.closed, w.presented
+	w.scheduled, w.presented = false, nil
 	w.mu.Unlock()
+	ok := false
+	if presented != nil {
+		defer func() { presented(ok) }()
+	}
 	if closed {
 		lyricQuit.Call(0)
-		return
-	}
-	if next == w.display {
 		return
 	}
 	old := w.display
 	if next.Visible && (!old.Visible || old.Text != next.Text || old.Translation != next.Translation || old.Tint != next.Tint) {
 		w.surface.draw(next)
 		if !w.surface.present(hwnd) {
-			next.Visible = false
+			return
 		}
 	}
-	w.display = next
+	visible, _, _ := lyricVisible.Call(hwnd)
+	if next.Visible != (visible != 0) {
+		var changed uintptr
+		if next.Visible {
+			changed, _, _ = lyricPosition.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, 0x53) // TOPMOST, SHOWWINDOW, NOACTIVATE/NOMOVE/NOSIZE
+		} else {
+			changed, _, _ = lyricPosition.Call(hwnd, 0, 0, 0, 0, 0, 0x97) // HIDEWINDOW, keep position and z-order, no activation
+		}
+		if changed == 0 {
+			return
+		}
+	}
 	if old.Locked != next.Locked {
 		style := uintptr(lyricWindowStyle)
 		if next.Locked {
@@ -188,13 +222,8 @@ func (w *nativeLyrics) applyFrame(hwnd uintptr) {
 		}
 		lyricStyle.Call(hwnd, ^uintptr(19), style) // GWL_EXSTYLE (-20)
 	}
-	if next.Visible {
-		if !old.Visible {
-			lyricPosition.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, 0x53) // TOPMOST, SHOWWINDOW, NOACTIVATE/NOMOVE/NOSIZE
-		}
-	} else {
-		lyricPosition.Call(hwnd, 0, 0, 0, 0, 0, 0x97) // HIDEWINDOW, keep position and z-order, no activation
-	}
+	w.display = next
+	ok = true
 }
 
 func (w *nativeLyrics) windowProc(hwnd, message, wParam, lParam uintptr) uintptr {

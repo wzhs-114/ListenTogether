@@ -20,7 +20,7 @@ type desktopLyricsFrame struct {
 }
 
 type desktopLyricsOverlay interface {
-	Update(desktopLyricsFrame)
+	Update(desktopLyricsFrame, func(bool))
 	Close()
 }
 
@@ -30,6 +30,7 @@ type desktopLyricsOverlay interface {
 type desktopLyricsRelay struct {
 	mu            sync.Mutex
 	overlay       desktopLyricsOverlay
+	publishResult func(string)
 	origin, token string
 	sequence      float64
 }
@@ -38,7 +39,7 @@ func (r *desktopLyricsRelay) navigate(origin string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.origin, r.token, r.sequence = origin, "", 0
-	r.overlay.Update(desktopLyricsFrame{})
+	r.overlay.Update(desktopLyricsFrame{}, nil)
 }
 
 func (r *desktopLyricsRelay) script() string {
@@ -52,15 +53,20 @@ func (r *desktopLyricsRelay) script() string {
 		return ""
 	}
 	r.token, r.sequence = token, 0
-	r.overlay.Update(desktopLyricsFrame{})
+	r.overlay.Update(desktopLyricsFrame{}, nil)
 	parameters, _ := json.Marshal([]string{r.origin, token, desktopLyricsEvent})
 	return `(function ([origin, token, event]) {
   if (location.origin !== origin || location.pathname.startsWith('/__mp/')) return;
   let sequence = 0;
   window.MusicPartyDesktopLyrics = function (frame) {
     if (!window.chrome?.webview) return false;
-    window.chrome.webview.postMessage('EE' + JSON.stringify({name: event, data: [token, ++sequence, frame]}));
-    return true;
+    const id = ++sequence;
+    window.chrome.webview.postMessage('EE' + JSON.stringify({name: event, data: [token, id, frame]}));
+    return id;
+  };
+  window.MusicPartyDesktopLyrics.acknowledge = function ([replyToken, id, ok]) {
+    if (replyToken !== token) return;
+    window.dispatchEvent(new CustomEvent('mp:desktop-lyrics-result', {detail: {id, ok}}));
   };
   window.dispatchEvent(new Event('mp:desktop-lyrics-ready'));
 })(` + string(parameters) + `)`
@@ -96,12 +102,17 @@ func (r *desktopLyricsRelay) receive(args ...any) {
 		return
 	}
 	r.sequence = seq
-	if !visible {
-		r.overlay.Update(desktopLyricsFrame{})
-		return
+	next := desktopLyricsFrame{}
+	if visible {
+		next = desktopLyricsFrame{
+			Visible: true, Locked: locked, Text: singleLyricLine(text), Translation: singleLyricLine(translation), Tint: tint,
+		}
 	}
-	r.overlay.Update(desktopLyricsFrame{
-		Visible: true, Locked: locked, Text: singleLyricLine(text), Translation: singleLyricLine(translation), Tint: tint,
+	r.overlay.Update(next, func(ok bool) {
+		if r.publishResult != nil {
+			result, _ := json.Marshal([]any{token, seq, ok})
+			r.publishResult(`window.MusicPartyDesktopLyrics?.acknowledge?.(` + string(result) + `)`)
+		}
 	})
 }
 

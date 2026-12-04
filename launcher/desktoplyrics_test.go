@@ -27,10 +27,16 @@ func TestDesktopLyricsInkMaintainsReadingContrast(t *testing.T) {
 	}
 }
 
-type lyricTestSink struct{ frames []desktopLyricsFrame }
+type lyricTestSink struct {
+	frames    []desktopLyricsFrame
+	presented func(bool)
+}
 
-func (s *lyricTestSink) Update(frame desktopLyricsFrame) { s.frames = append(s.frames, frame) }
-func (*lyricTestSink) Close()                            {}
+func (s *lyricTestSink) Update(frame desktopLyricsFrame, presented func(bool)) {
+	s.frames = append(s.frames, frame)
+	s.presented = presented
+}
+func (*lyricTestSink) Close() {}
 
 func TestDesktopLyricsOnlyAcceptsCurrentDocumentAndLatestFrame(t *testing.T) {
 	sink := &lyricTestSink{}
@@ -56,5 +62,26 @@ func TestDesktopLyricsOnlyAcceptsCurrentDocumentAndLatestFrame(t *testing.T) {
 	r.receive(r.token, float64(2), map[string]any{"visible": false})
 	if sink.frames[len(sink.frames)-1].Visible {
 		t.Fatal("closing desktop lyrics did not hide the overlay")
+	}
+}
+
+func TestDesktopLyricsWaitsForNativePresentationBeforeAcknowledging(t *testing.T) {
+	sink := &lyricTestSink{}
+	var javascript string
+	r := desktopLyricsRelay{overlay: sink, publishResult: func(js string) { javascript = js }}
+	r.navigate("http://127.0.0.1:48452")
+	r.script()
+	r.receive(r.token, float64(3), map[string]any{"visible": true, "text": "Waiting for a track"})
+	if javascript != "" || sink.presented == nil {
+		t.Fatal("presentation was acknowledged before the native overlay responded")
+	}
+	sink.presented(false)
+	if !strings.Contains(javascript, `acknowledge?.(["`+r.token+`",3,false])`) {
+		t.Fatalf("missing failure for the current document and frame: %s", javascript)
+	}
+	r.receive(r.token, float64(4), map[string]any{"visible": true, "text": "Waiting for a track"})
+	sink.presented(true)
+	if !strings.Contains(javascript, `acknowledge?.(["`+r.token+`",4,true])`) {
+		t.Fatalf("missing success for the retried frame: %s", javascript)
 	}
 }

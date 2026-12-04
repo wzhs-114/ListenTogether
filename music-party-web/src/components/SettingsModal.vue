@@ -168,6 +168,12 @@
                     </span>
                     <input type="checkbox" v-model="settings.desktopLyricsLocked" class="h-4 w-4 accent-accent" />
                   </label>
+                  <p v-if="settings.desktopLyricsStatus === 'pending'" class="text-sm text-muted" role="status">正在打开桌面歌词…</p>
+                  <p v-else-if="settings.desktopLyricsStatus === 'visible'" class="text-sm text-muted" role="status">桌面歌词已显示</p>
+                  <div v-else-if="settings.desktopLyricsStatus === 'error'" class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="text-sm text-danger-ink" role="status">Windows 未能更新桌面歌词</p>
+                    <button type="button" class="room-secondary" @click="settings.desktopLyricsRetry++">重试桌面歌词</button>
+                  </div>
                 </div>
               </section>
 
