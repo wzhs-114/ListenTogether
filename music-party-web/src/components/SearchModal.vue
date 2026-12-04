@@ -178,7 +178,7 @@
 
             <!-- 歌曲列表渲染 -->
             <div class="space-y-1">
-              <div v-if="songs.length === 0 && !loading" class="text-center py-10 text-muted text-xs">{{ keyword.trim() || listMode === 'playlist' ? '没找到歌曲' : '输入歌名、歌手或链接，找一首想听的歌' }}</div>
+              <div v-if="songs.length === 0 && !loading && !isLoadingMore && !pageFailed" class="text-center py-10 text-muted text-xs">{{ keyword.trim() || listMode === 'playlist' ? '没找到歌曲' : '输入歌名、歌手或链接，找一首想听的歌' }}</div>
               <div v-for="song in songs" :key="song.id" class="flex items-center rounded-xl p-3 border border-transparent transition-all group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:border-line-strong hover:shadow-sm'">
                 <div class="flex-1 w-0 flex items-center gap-3">
                   <div class="w-8 h-8 rounded-lg bg-surface-3 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
@@ -215,6 +215,7 @@
             <!-- 加载更多 -->
             <div v-if="listMode === 'playlist' && !loading" class="py-4 text-center">
               <div v-if="isLoadingMore" class="flex justify-center text-accent"><Loader2 class="w-6 h-6 animate-spin" /></div>
+              <button v-else-if="pageFailed" type="button" class="room-secondary" @click="loadMore">歌单加载失败 · 重试</button>
               <div v-else-if="!hasMore && songs.length > 0" class="text-xs text-muted">已显示全部歌曲</div>
             </div>
           </div>
@@ -288,8 +289,8 @@ const selectPlatform = async (p) => {
 // 2. 引入歌单逻辑 (注入依赖)
 const {
   playlists, currentPlaylistId, searchUserKeyword, userSearchResults,
-  isSearchingUser, isPlaylistsLoading, hasMore, isLoadingMore, bindings,
-  searchUser, bindUser, loadPlaylist, handleScroll
+  isSearchingUser, isPlaylistsLoading, hasMore, isLoadingMore, pageFailed, bindings,
+  searchUser, bindUser, loadPlaylist, loadMore, handleScroll
 } = usePlaylistLogic(platform, songs, listMode, loading);
 
 // 3. UI 状态

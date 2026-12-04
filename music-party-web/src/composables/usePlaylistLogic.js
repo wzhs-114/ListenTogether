@@ -19,10 +19,10 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
     const isPlaylistsLoading = ref(false);
 
     // Pagination
-    const offset = ref(0);
     const hasMore = ref(true);
     const isLoadingMore = ref(false);
-    const limit = computed(() => platformRef.value === 'bilibili' ? 20 : 50);
+    const pageFailed = ref(false);
+    let activePlaylist;
 
     const bindings = computed(() => userStore.bindings);
 
@@ -76,74 +76,89 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
         fetchPlaylists(); // 立即刷新
     };
 
-    // 分页获取歌单歌曲 (核心复杂逻辑)
-    const fetchSongsPage = async () => {
-        if (!currentPlaylistId.value) return;
-        try {
-            const rawSongs = await musicApi.getPlaylistSongs(
-                platformRef.value,
-                currentPlaylistId.value,
-                offset.value,
-                limit.value
-            );
+    const isCurrent = (playlist) => playlist && activePlaylist === playlist
+        && platformRef.value === playlist.platform && listModeRef.value === 'playlist';
 
-            // B站特殊的分页判定
-            if (platformRef.value === 'bilibili') {
-                if (rawSongs.length === 0) hasMore.value = false;
-            } else {
-                if (rawSongs.length < limit.value) hasMore.value = false;
+    const fetchSongsPage = async (playlist) => {
+        pageFailed.value = false;
+        const request = () => musicApi.getPlaylistSongs(
+            playlist.platform, playlist.id, playlist.offset, playlist.limit
+        );
+        let added = 0;
+        do {
+            try {
+                const rawSongs = await request().catch((e) => {
+                    const { status, data } = e.response || {};
+                    if (isCurrent(playlist) && playlist.platform === 'netease'
+                        && status === 502 && typeof data?.message === 'string' && data.message.includes('ECONNRESET')) {
+                        return request();
+                    }
+                    throw e;
+                });
+                if (!isCurrent(playlist)) return;
+                const validSongs = rawSongs.filter(song => song.id !== 'INVALID_SKIP');
+                songsRef.value.push(...validSongs);
+                playlist.offset += playlist.limit;
+                hasMore.value = playlist.platform === 'bilibili' ? rawSongs.length > 0 : rawSongs.length >= playlist.limit;
+                added += validSongs.length;
+            } catch (e) {
+                if (isCurrent(playlist)) {
+                    console.error('Fetch songs failed', e);
+                    pageFailed.value = true;
+                }
+                return;
             }
-
-            const validSongs = rawSongs.filter(s => s.id !== 'INVALID_SKIP');
-            songsRef.value.push(...validSongs);
-
-            // 贪婪加载：如果有效数据太少，自动加载下一页
-            if (hasMore.value && rawSongs.length > 0 && validSongs.length < 10) {
-                offset.value += limit.value;
-                setTimeout(fetchSongsPage, 50);
-            }
-
-            // 兜底
-            if (rawSongs.length === 0) isLoadingMore.value = false;
-
-        } catch (e) {
-            console.error("Fetch songs failed", e);
-            hasMore.value = false;
-        }
+        } while (hasMore.value && added < 10);
     };
 
     // 点击歌单
     const loadPlaylist = async (pid) => {
         listModeRef.value = 'playlist';
         currentPlaylistId.value = pid;
+        const platform = platformRef.value;
+        const playlist = { id: pid, platform, offset: 0, limit: platform === 'bilibili' ? 20 : 50 };
+        activePlaylist = playlist;
         songsRef.value = [];
-        offset.value = 0;
         hasMore.value = true;
+        isLoadingMore.value = false;
         loadingRef.value = true;
 
         try {
-            await fetchSongsPage();
+            await fetchSongsPage(playlist);
         } finally {
-            loadingRef.value = false;
+            if (isCurrent(playlist)) loadingRef.value = false;
+        }
+    };
+
+    const loadMore = async () => {
+        const playlist = activePlaylist;
+        if (!isCurrent(playlist) || !hasMore.value || isLoadingMore.value || loadingRef.value) return;
+        isLoadingMore.value = true;
+        try {
+            await fetchSongsPage(playlist);
+        } finally {
+            if (isCurrent(playlist)) isLoadingMore.value = false;
         }
     };
 
     // 滚动加载
-    const handleScroll = useDebounceFn(async (e) => {
-        if (listModeRef.value !== 'playlist') return;
-        const el = e.target;
+    const handleScroll = useDebounceFn((el, playlist) => {
+        if (!isCurrent(playlist) || pageFailed.value) return;
         const bottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-
-        if (bottom < 100 && hasMore.value && !isLoadingMore.value && !loadingRef.value) {
-            isLoadingMore.value = true;
-            offset.value += limit.value;
-            try {
-                await fetchSongsPage();
-            } finally {
-                isLoadingMore.value = false;
-            }
-        }
+        if (bottom < 100) return loadMore();
     }, 200);
+
+    watch([platformRef, listModeRef], () => {
+        if (!activePlaylist || isCurrent(activePlaylist)) return;
+        activePlaylist = undefined;
+        currentPlaylistId.value = null;
+        pageFailed.value = false;
+        isLoadingMore.value = false;
+        if (listModeRef.value === 'playlist') {
+            listModeRef.value = 'search';
+            loadingRef.value = false;
+        }
+    });
 
     // 监听平台切换 -> 刷新歌单列表
     watch([platformRef, bindings], () => {
@@ -159,10 +174,12 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
         isPlaylistsLoading,
         hasMore,
         isLoadingMore,
+        pageFailed,
         bindings,
         searchUser,
         bindUser,
         loadPlaylist,
-        handleScroll
+        loadMore,
+        handleScroll: (event) => handleScroll(event.currentTarget, activePlaylist)
     };
 }
