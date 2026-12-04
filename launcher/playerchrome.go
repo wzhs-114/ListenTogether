@@ -79,14 +79,14 @@ const playerChromeScript = `(function () {
 
   var ICONS = {
     minimise: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
-      '<path d="M4 8.5h8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+      '<path d="M3.5 8.5h9"/></svg>',
     maximise: '<svg class="mp-window-chrome-icon-maximise" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
-      '<rect x="4" y="4" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+      '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/></svg>',
     restore: '<svg class="mp-window-chrome-icon-restore" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
-      '<path d="M6 6V4.8c0-.44.36-.8.8-.8h4.4c.44 0 .8.36.8.8v4.4c0 .44-.36.8-.8.8H10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>' +
-      '<rect x="4" y="6" width="6" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+      '<path d="M6 6V4.5a1 1 0 0 1 1-1h4.5a1 1 0 0 1 1 1V9a1 1 0 0 1-1 1H10"/>' +
+      '<rect x="3.5" y="6" width="6.5" height="6.5" rx="1.3"/></svg>',
     close: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
-      '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>'
+      '<path d="m4 4 8 8m0-8-8 8"/></svg>'
   };
 
   var STYLE_ID = CHROME_ID + '-style';
@@ -140,10 +140,14 @@ const playerChromeScript = `(function () {
     '.mp-window-chrome-button:focus-visible {',
     '  outline: 2px solid var(--mp-chrome-ring); outline-offset: -2px;',
     '}',
-    '.mp-window-chrome-close:hover { background: rgb(232 17 35 / 0.92); color: #fff; }',
+    '.mp-window-chrome-close:hover { background: #b93445; color: #fff; }',
+    '.mp-window-chrome-close:active { background: #982736; color: #fff; }',
     '.mp-window-chrome-icon { display: inline-flex; align-items: center; justify-content: center; }',
-    '.mp-window-chrome-icon svg { width: 14px; height: 14px; display: block; }',
-    '.mp-window-chrome-icon-restore { display: none; }',
+    '.mp-window-chrome-icon svg {',
+    '  width: 17px; height: 17px; display: block; fill: none;',
+    '  stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round;',
+    '}',
+    '.mp-window-chrome-icon .mp-window-chrome-icon-restore { display: none; }',
     '.mp-window-chrome-button.is-maximised .mp-window-chrome-icon-maximise { display: none; }',
     '.mp-window-chrome-button.is-maximised .mp-window-chrome-icon-restore { display: inline-flex; }',
     'html.mp-window-chrome-inset #app {',
@@ -230,10 +234,12 @@ const playerChromeScript = `(function () {
     return fallback;
   }
 
-  function isLightTriplet(triplet, threshold) {
-    var parts = triplet.split(' ').map(Number);
-    var luminance = 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2];
-    return luminance > (typeof threshold === 'number' ? threshold : 150);
+  function isLightTriplet(triplet) {
+    var channels = triplet.split(' ').map(function (channel) {
+      var srgb = Number(channel) / 255;
+      return srgb <= 0.04045 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2] > 0.28;
   }
 
   function setVar(name, value) {
@@ -244,8 +250,7 @@ const playerChromeScript = `(function () {
     if (bar.style.color !== value) bar.style.color = value;
   }
 
-  function applyContrast(triplet, threshold) {
-    var lightBackground = isLightTriplet(triplet, threshold);
+  function applyContrast(lightBackground) {
     bar.classList.toggle('is-light', lightBackground);
     setVar('--mp-chrome-hover',
       lightBackground ? 'rgba(15, 17, 21, 0.10)' : 'rgba(255, 255, 255, 0.16)');
@@ -275,9 +280,9 @@ const playerChromeScript = `(function () {
       /* 沉浸：原生 chrome 真正透明，不再铺 48px 独立色带；按钮只叠在画布上，
          按控件区域（画布右端）的明暗选深/浅图标，保持 hover/focus 可读。 */
       setVar('--mp-chrome-alpha', '0');
-      var lightControls = isLightTriplet(right, 128);
-      setColor(lightControls ? 'rgba(15, 17, 21, 0.78)' : 'rgba(255, 255, 255, 0.94)');
-      applyContrast(right, 128);
+      var lightControls = isLightTriplet(right);
+      setColor(lightControls ? 'rgb(15, 17, 21)' : 'rgb(255, 255, 255)');
+      applyContrast(lightControls);
     } else if (mode === 'normal') {
       var surface = readTriplet('--mp-surface', '255 255 255');
       var title = readTriplet('--mp-title', '17 24 39');
@@ -285,13 +290,13 @@ const playerChromeScript = `(function () {
       setVar('--mp-chrome-right', surface);
       setVar('--mp-chrome-alpha', '0.94');
       setColor('rgb(' + title + ')');
-      applyContrast(surface);
+      applyContrast(isLightTriplet(surface));
     } else {
       setVar('--mp-chrome-left', '15 17 21');
       setVar('--mp-chrome-right', '15 17 21');
       setVar('--mp-chrome-alpha', '0.55');
       setColor('rgb(255 255 255)');
-      applyContrast('15 17 21');
+      applyContrast(false);
     }
     /* 正常布局保留最小顶部安全区；沉浸模式只做透明覆盖，不挤封面顶部。 */
     var inset = mode === 'normal';

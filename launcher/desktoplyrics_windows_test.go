@@ -15,6 +15,75 @@ import (
 	"unsafe"
 )
 
+func TestNativeDesktopLyricsCompositesOnScreen(t *testing.T) {
+	if os.Getenv("MUSICPARTY_DESKTOP_LYRICS_VISIBLE_TEST") != "1" {
+		t.Skip("requires an interactive Windows desktop")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	screen, _, _ := lyricUser32.NewProc("GetDC").Call(0)
+	if screen == 0 {
+		t.Fatal("cannot capture the desktop")
+	}
+	defer lyricUser32.NewProc("ReleaseDC").Call(0, screen)
+	bitBlt := lyricGDI.NewProc("BitBlt")
+	getRect := lyricUser32.NewProc("GetWindowRect")
+	flush := lyricGDI.NewProc("GdiFlush")
+
+	w := &nativeLyrics{}
+	defer w.Close()
+	for _, frame := range []desktopLyricsFrame{
+		{Visible: true, Text: "桌面歌词显示测试", Tint: 0x3e0099},
+		{Visible: true, Text: "桌面歌词刷新测试", Tint: 0x047b25},
+	} {
+		presented := make(chan bool, 1)
+		w.Update(frame, func(ok bool) { presented <- ok })
+		select {
+		case ok := <-presented:
+			if !ok {
+				t.Fatal("Windows rejected the lyric frame")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing native presentation result")
+		}
+		w.mu.Lock()
+		hwnd := w.hwnd
+		w.mu.Unlock()
+		var rect lyricRect
+		if ok, _, _ := getRect.Call(hwnd, uintptr(unsafe.Pointer(&rect))); ok == 0 {
+			t.Fatal("cannot locate the lyric window")
+		}
+		capture := newLyricSurface(int(rect.right-rect.left), int(rect.bottom-rect.top), 96)
+		if capture == nil {
+			t.Fatal("cannot allocate screen capture")
+		}
+		defer capture.close()
+		want := desktopLyricInk(frame.Tint).primary
+		var matches int
+		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); time.Sleep(30 * time.Millisecond) {
+			ok, _, _ := bitBlt.Call(capture.dc, 0, 0, uintptr(capture.width), uintptr(capture.height),
+				screen, uintptr(rect.left), uintptr(rect.top), 0x40cc0020) // CAPTUREBLT | SRCCOPY
+			if ok == 0 {
+				t.Fatal("cannot read the composited lyric rectangle")
+			}
+			flush.Call()
+			matches = 0
+			for p := 0; p < len(capture.pixels); p += 4 {
+				pixel := capture.pixels[p : p+3]
+				if uint32(pixel[2])<<16|uint32(pixel[1])<<8|uint32(pixel[0]) == want {
+					matches++
+				}
+			}
+			if matches >= 80 {
+				break
+			}
+		}
+		if matches < 80 {
+			t.Fatalf("Windows accepted %q but only %d lyric-colored pixels reached the desktop", frame.Text, matches)
+		}
+	}
+}
+
 func TestNativeDesktopLyricsVisibleAndClickThroughOffscreen(t *testing.T) {
 	w := &nativeLyrics{offscreen: true}
 	t.Cleanup(w.Close)

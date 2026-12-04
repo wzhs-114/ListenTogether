@@ -373,9 +373,11 @@ func (s *lyricSurface) draw(frame desktopLyricsFrame) {
 
 func (s *lyricSurface) present(hwnd uintptr) bool {
 	source := lyricPoint{}
+	size := lyricPoint{x: int32(s.width), y: int32(s.height)}
 	blend := [4]byte{0, 0, 255, 1} // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
-	result, _, _ := lyricLayer.Call(hwnd, 0, 0, 0, s.dc, uintptr(unsafe.Pointer(&source)), 0,
-		uintptr(unsafe.Pointer(&blend)), 2) // ULW_ALPHA, keep size and position
+	// Passing no size can return success without submitting any pixels.
+	result, _, _ := lyricLayer.Call(hwnd, 0, 0, uintptr(unsafe.Pointer(&size)), s.dc, uintptr(unsafe.Pointer(&source)), 0,
+		uintptr(unsafe.Pointer(&blend)), 2) // ULW_ALPHA; keep the user's dragged position
 	return result != 0
 }
 

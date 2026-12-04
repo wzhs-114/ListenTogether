@@ -140,6 +140,7 @@
               <div v-if="isPlaylistsLoading" class="flex justify-center py-8">
                 <Loader2 class="w-6 h-6 animate-spin text-accent" />
               </div>
+              <button v-else-if="playlistsFailed" type="button" class="room-secondary" @click="fetchPlaylists">歌单列表加载失败 · 重试</button>
               
               <div v-else v-for="pl in playlists" :key="pl.id" @click="handleSelectPlaylist(pl.id)" class="flex items-center gap-3 rounded-xl p-2 hover:bg-surface-2 cursor-pointer group">
                 <div class="w-10 h-10 rounded-lg bg-surface-3 flex-shrink-0 overflow-hidden"><CoverImage :src="pl.coverImgUrl" class="w-full h-full" :scanline="false" /></div>
@@ -290,7 +291,7 @@ const selectPlatform = async (p) => {
 // 2. 引入歌单逻辑 (注入依赖)
 const {
   playlists, currentPlaylistId, searchUserKeyword, userSearchResults,
-  isSearchingUser, isPlaylistsLoading, hasMore, isLoadingMore, pageFailed, bindings,
+  isSearchingUser, isPlaylistsLoading, playlistsFailed, fetchPlaylists, hasMore, isLoadingMore, pageFailed, bindings,
   searchUser, bindUser, loadPlaylist, loadMore, handleScroll
 } = usePlaylistLogic(platform, songs, listMode, loading);
 

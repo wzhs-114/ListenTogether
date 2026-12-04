@@ -15,6 +15,7 @@ import org.thornex.musicparty.dto.Playlist;
 import org.thornex.musicparty.dto.UserSearchResult;
 import org.thornex.musicparty.exception.ApiRequestException;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.net.URI;
@@ -34,6 +35,13 @@ public class NeteaseMusicApiService implements IMusicApiService {
     private final String quality;
     private volatile String currentCookie;
     private static final String PLATFORM = "netease";
+    private static final int RESET_RETRIES = 3;
+    private static final Retry RETRY_CONNECTION_RESET = Retry.backoff(RESET_RETRIES, Duration.ofMillis(300))
+            .maxBackoff(Duration.ofMillis(1200))
+            .jitter(0.2)
+            .filter(UpstreamConnectionResetException.class::isInstance)
+            .onRetryExhaustedThrow((spec, signal) -> new ApiRequestException(
+                    "网易云连接不稳定，已自动重试 " + RESET_RETRIES + " 次，请稍后重试", signal.failure()));
 
     public NeteaseMusicApiService(WebClient webClient, AppProperties appProperties) {
         this.webClient = webClient;
@@ -134,6 +142,7 @@ public class NeteaseMusicApiService implements IMusicApiService {
 
     private Mono<ApiRequestException> handleApiError(String apiName, org.springframework.web.reactive.function.client.ClientResponse response) {
         return response.bodyToMono(String.class)
+                .defaultIfEmpty("")
                 .map(errorBody -> {
                     String message = String.format("Netease API '%s' failed with status %d: %s",
                             apiName, response.statusCode().value(), errorBody);
@@ -141,6 +150,22 @@ public class NeteaseMusicApiService implements IMusicApiService {
                         return new UpstreamConnectionResetException(message);
                     }
                     return new ApiRequestException(message);
+                });
+    }
+
+    private Mono<JsonNode> getJson(String apiName, String endpoint, Object... uriVariables) {
+        return webClient.get()
+                .uri(baseUrl + endpoint, uriVariables)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, response -> handleApiError(apiName, response))
+                .bodyToMono(JsonNode.class)
+                .doOnNext(json -> {
+                    if (json.path("code").asInt() == 502
+                            && (json.path("msg").asText().contains("ECONNRESET")
+                            || json.path("message").asText().contains("ECONNRESET"))) {
+                        throw new UpstreamConnectionResetException(
+                                "Netease API '" + apiName + "' returned code 502: ECONNRESET");
+                    }
                 });
     }
 
@@ -217,20 +242,13 @@ public class NeteaseMusicApiService implements IMusicApiService {
     private Mono<String> resolveSongUrl(String musicId) {
         return songUrl("/song/url/v1?id={id}&level={quality}&cookie={cookie}", musicId, quality)
                 .timeout(Duration.ofSeconds(5))
-                .onErrorResume(error -> {
-                    Mono<String> fallback = songUrl("/song/url?id={id}&br={quality}&cookie={cookie}",
-                            musicId, resolveBr(quality));
-                    return fallback.onErrorResume(UpstreamConnectionResetException.class, reset -> fallback);
-                });
+                .onErrorResume(error -> songUrl("/song/url?id={id}&br={quality}&cookie={cookie}",
+                        musicId, resolveBr(quality)).retryWhen(RETRY_CONNECTION_RESET));
     }
 
     private Mono<String> songUrl(String endpoint, String id, Object level) {
         ensureConfigured();
-        return webClient.get()
-                .uri(baseUrl + endpoint, id, level, getCookie())
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, response -> handleApiError("get song URL", response))
-                .bodyToMono(JsonNode.class)
+        return getJson("get song URL", endpoint, id, level, getCookie())
                 .map(json -> json.path("data").path(0).path("url").asText("").trim())
                 .filter(url -> {
                     try {
@@ -254,11 +272,8 @@ public class NeteaseMusicApiService implements IMusicApiService {
 
     private Mono<Music> getMusicDetails(String musicId) {
         ensureConfigured();
-        return webClient.get()
-                .uri(baseUrl + "/song/detail?ids={musicId}&cookie={cookie}", musicId, getCookie())
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, response -> handleApiError("get song detail", response))
-                .bodyToMono(JsonNode.class)
+        return getJson("get song detail", "/song/detail?ids={musicId}&cookie={cookie}", musicId, getCookie())
+                .retryWhen(RETRY_CONNECTION_RESET)
                 .map(jsonNode -> {
                     JsonNode song = jsonNode.path("songs").get(0);
                     List<String> artists = new ArrayList<>();
@@ -278,12 +293,14 @@ public class NeteaseMusicApiService implements IMusicApiService {
     @Override
     public Mono<List<Playlist>> getUserPlaylists(String userId) {
         ensureConfigured();
-        return webClient.get()
-                .uri(baseUrl + "/user/playlist?uid={userId}&cookie={cookie}", userId, getCookie())
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, response -> handleApiError("get user playlists", response))
-                .bodyToMono(JsonNode.class)
+        return getJson("get user playlists", "/user/playlist?uid={userId}&cookie={cookie}", userId, getCookie())
+                .retryWhen(RETRY_CONNECTION_RESET)
+                .switchIfEmpty(Mono.error(new ApiRequestException("网易云歌单列表没有返回数据，请重试")))
                 .map(jsonNode -> {
+                    int code = jsonNode.path("code").asInt(200);
+                    if (code != 200 || !jsonNode.path("playlist").isArray()) {
+                        throw new ApiRequestException("网易云歌单列表加载失败（" + code + "）");
+                    }
                     List<Playlist> playlists = new ArrayList<>();
                     jsonNode.path("playlist").forEach(pl -> playlists.add(new Playlist(
                             pl.path("id").asText(),
@@ -299,11 +316,9 @@ public class NeteaseMusicApiService implements IMusicApiService {
     @Override
     public Mono<List<Music>> getPlaylistMusics(String playlistId, int offset, int limit) {
         ensureConfigured();
-        return webClient.get()
-                .uri(baseUrl + "/playlist/track/all?id={playlistId}&limit={limit}&offset={offset}&cookie={cookie}", playlistId, limit, offset, getCookie())
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, response -> handleApiError("get playlist tracks", response))
-                .bodyToMono(JsonNode.class)
+        return getJson("get playlist tracks", "/playlist/track/all?id={playlistId}&limit={limit}&offset={offset}&cookie={cookie}",
+                playlistId, limit, offset, getCookie())
+                .retryWhen(RETRY_CONNECTION_RESET)
                 .switchIfEmpty(Mono.error(new ApiRequestException("网易云歌单接口没有返回数据，请重试")))
                 .map(jsonNode -> {
                     int code = jsonNode.path("code").asInt(200);

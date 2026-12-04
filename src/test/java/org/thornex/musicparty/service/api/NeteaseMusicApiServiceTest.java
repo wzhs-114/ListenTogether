@@ -14,6 +14,7 @@ import org.thornex.musicparty.exception.ApiRequestException;
 import reactor.core.publisher.Mono;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -60,7 +61,9 @@ class NeteaseMusicApiServiceTest {
         props.getNetease().setBaseUrl("http://localhost");
         props.getNetease().setCookie("MUSIC_U=fixture");
         WebClient client = WebClient.builder().exchangeFunction(request -> {
-            String body = request.url().getQuery().contains("offset=50") ? RESET : """
+            String body = request.url().getQuery().contains("offset=50") ? """
+                    {"code":403,"msg":"access denied"}
+                    """ : """
                     {"code":200,"songs":[]}
                     """;
             return Mono.just(response(HttpStatus.OK, body));
@@ -72,32 +75,29 @@ class NeteaseMusicApiServiceTest {
     }
 
     @Test
-    void retriesFallbackOnceWhenBothSongUrlEndpointsReset() {
+    void recoversSongUrlAfterTwoConsecutiveFallbackResets() {
         AtomicInteger details = new AtomicInteger();
         AtomicInteger primary = new AtomicInteger();
         AtomicInteger fallback = new AtomicInteger();
-        NeteaseMusicApiService api = withSongUrlResponses(details, primary, fallback,
-                response(HttpStatus.BAD_GATEWAY, RESET),
-                response(HttpStatus.OK, """
-                        {"data":[{"url":"%s"}]}
-                        """.formatted(PLAYABLE_URL)));
+        NeteaseMusicApiService api = withSongUrlResponses(details, primary, fallback, attempt ->
+                attempt <= 2 ? response(HttpStatus.BAD_GATEWAY, RESET) : playableResponse());
 
         assertEquals(PLAYABLE_URL, api.getPlayableMusic("123").block().url());
         assertEquals(1, details.get());
         assertEquals(1, primary.get());
-        assertEquals(2, fallback.get());
+        assertEquals(3, fallback.get());
     }
 
     @Test
-    void surfacesResetIfFallbackRetryAlsoResets() {
+    void capsFallbackRetriesAndPreservesTheOriginalFailure() {
         AtomicInteger fallback = new AtomicInteger();
         NeteaseMusicApiService api = withSongUrlResponses(new AtomicInteger(), new AtomicInteger(), fallback,
-                response(HttpStatus.BAD_GATEWAY, RESET), response(HttpStatus.BAD_GATEWAY, RESET));
+                attempt -> response(HttpStatus.BAD_GATEWAY, RESET));
 
         ApiRequestException error = assertThrows(ApiRequestException.class, () -> api.getPlayableMusic("123").block());
-        assertTrue(error.getMessage().contains("502"));
-        assertTrue(error.getMessage().contains("ECONNRESET"));
-        assertEquals(2, fallback.get());
+        assertTrue(error.getMessage().contains("已自动重试 3 次"));
+        assertTrue(error.getCause().getMessage().contains("ECONNRESET"));
+        assertEquals(4, fallback.get());
     }
 
     @ParameterizedTest
@@ -105,18 +105,47 @@ class NeteaseMusicApiServiceTest {
     void doesNotRetryOtherFallbackErrors(HttpStatus status, String message) {
         AtomicInteger fallback = new AtomicInteger();
         NeteaseMusicApiService api = withSongUrlResponses(new AtomicInteger(), new AtomicInteger(), fallback,
-                response(status, message), response(HttpStatus.BAD_GATEWAY, RESET));
+                attempt -> response(status, message));
 
         ApiRequestException error = assertThrows(ApiRequestException.class, () -> api.getPlayableMusic("123").block());
         assertTrue(error.getMessage().contains(message));
         assertEquals(1, fallback.get());
     }
 
+    @Test
+    void retriesPlaylistListAndRequestedPageAfterConsecutiveResets() {
+        AtomicInteger listAttempts = new AtomicInteger();
+        AtomicInteger pageAttempts = new AtomicInteger();
+        configureFixture();
+        WebClient client = WebClient.builder().exchangeFunction(request -> {
+            switch (request.url().getPath()) {
+                case "/user/playlist" -> {
+                    if (listAttempts.incrementAndGet() <= 2) return Mono.just(response(HttpStatus.BAD_GATEWAY, RESET));
+                    return Mono.just(response(HttpStatus.OK, """
+                            {"code":200,"playlist":[{"id":8,"name":"Fixture","trackCount":51}]}
+                            """));
+                }
+                case "/playlist/track/all" -> {
+                    assertTrue(request.url().getQuery().contains("offset=50"));
+                    if (pageAttempts.incrementAndGet() <= 2) return Mono.just(response(HttpStatus.OK, RESET));
+                    return Mono.just(response(HttpStatus.OK, """
+                            {"code":200,"songs":[{"id":51,"name":"Track 51"}]}
+                            """));
+                }
+                default -> throw new AssertionError("Unexpected request: " + request.url().getPath());
+            }
+        }).build();
+        var api = new NeteaseMusicApiService(client, props);
+        assertEquals("8", api.getUserPlaylists("1").block().getFirst().id());
+        assertEquals("51", api.getPlaylistPage("8", 50, 50).block().songs().getFirst().id());
+        assertEquals(3, listAttempts.get());
+        assertEquals(3, pageAttempts.get());
+    }
+
     private NeteaseMusicApiService withSongUrlResponses(
             AtomicInteger details, AtomicInteger primary, AtomicInteger fallback,
-            ClientResponse firstFallback, ClientResponse retryFallback) {
-        props.getNetease().setBaseUrl("http://localhost");
-        props.getNetease().setCookie("MUSIC_U=fixture");
+            IntFunction<ClientResponse> fallbackResult) {
+        configureFixture();
         WebClient client = WebClient.builder().exchangeFunction(request -> switch (request.url().getPath()) {
             case "/song/detail" -> {
                 details.incrementAndGet();
@@ -129,10 +158,21 @@ class NeteaseMusicApiServiceTest {
                 primary.incrementAndGet();
                 yield Mono.just(response(HttpStatus.BAD_GATEWAY, RESET));
             }
-            case "/song/url" -> Mono.just(fallback.incrementAndGet() == 1 ? firstFallback : retryFallback);
+            case "/song/url" -> Mono.just(fallbackResult.apply(fallback.incrementAndGet()));
             default -> throw new AssertionError("Unexpected request: " + request.url().getPath());
         }).build();
         return new NeteaseMusicApiService(client, props);
+    }
+
+    private void configureFixture() {
+        props.getNetease().setBaseUrl("http://localhost");
+        props.getNetease().setCookie("MUSIC_U=fixture");
+    }
+
+    private static ClientResponse playableResponse() {
+        return response(HttpStatus.OK, """
+                {"data":[{"url":"%s"}]}
+                """.formatted(PLAYABLE_URL));
     }
 
     private static ClientResponse response(HttpStatus status, String body) {
