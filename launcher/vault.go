@@ -34,7 +34,7 @@ type VaultImportResult struct {
 	RestartRequired bool   `json:"restartRequired"`
 }
 
-var vaultFiles = [...]string{profile.StateFile, profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.Config + ".bak"}
+var vaultFiles = [...]string{profile.StateFile, profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.Volume, profile.Config + ".bak"}
 
 func (a *App) GetVaultStatus() VaultStatus {
 	a.mu.Lock()
@@ -263,7 +263,7 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 			skipped = append(skipped, "个人红心账号")
 			delete(b.files, profile.Personal)
 		}
-		if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil {
+		if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil && b.files[profile.Volume] == nil {
 			return VaultImportResult{}, secretbox.ErrUnseal
 		}
 	}
@@ -272,7 +272,7 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 	for i, name := range recordNames {
 		if data, ok := b.files[name]; ok {
 			changes[name] = data
-			labels = append(labels, [...]string{"房主配置", "个人红心账号记录", "常用称呼", "房间端口记录"}[i])
+			labels = append(labels, [...]string{"房主配置", "个人红心账号记录", "常用称呼", "房间端口记录", "播放音量"}[i])
 		}
 	}
 	if b.cfg != nil && !auto {
@@ -368,6 +368,10 @@ func (a *App) applyLegacyLocked(b *legacyBundle, auto bool) (VaultImportResult, 
 		next := commit
 		commit = func() error { return s.ImportRecord(changes[profile.Nickname], next) }
 	}
+	if s := a.volumeStore; s != nil && changes[profile.Volume] != nil {
+		next := commit
+		commit = func() error { return s.ImportRecord(changes[profile.Volume], next) }
+	}
 	if err := commit(); err != nil {
 		return VaultImportResult{}, err
 	}
@@ -422,7 +426,7 @@ func replaceVaultFiles(dir string, changes map[string][]byte) error {
 	var names []string
 	var repairLast string
 	previous := map[string]bool{}
-	for _, name := range []string{profile.Config + ".bak", profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.StateFile} {
+	for _, name := range []string{profile.Config + ".bak", profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.Volume, profile.StateFile} {
 		data, ok := changes[name]
 		if !ok {
 			continue

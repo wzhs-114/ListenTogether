@@ -58,6 +58,7 @@ type App struct {
 	nicknamePath    string
 	portBook        *gateway.PortBook
 	nicknameStore   *gateway.NicknameStore
+	volumeStore     *profile.VolumeStore
 	gateway         *gateway.Gateway
 	gatewayKey      string
 	gatewayGen      uint64

@@ -14,8 +14,8 @@ export const musicApi = {
     getUserPlaylists: (platform, userId) => client.get(`/api/user/playlists/${platform}/${userId}`),
 
     // 获取歌单详情 (分页)
-    getPlaylistSongs: (platform, playlistId, offset, limit) =>
-        client.get(`/api/playlist/songs/${platform}/${playlistId}`, { params: { offset, limit, pageInfo: true } }),
+    getPlaylistSongs: (platform, playlistId, offset, limit, signal) =>
+        client.get(`/api/playlist/songs/${platform}/${playlistId}`, { params: { offset, limit, pageInfo: true }, signal }),
 
     // 搜索用户
     searchUser: (platform, keyword) => client.get(`/api/user/search/${platform}/${keyword}`)

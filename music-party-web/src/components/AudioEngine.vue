@@ -20,7 +20,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useUiStore } from '../stores/ui';
 import { useAudio } from '../composables/useAudio';
@@ -70,20 +70,13 @@ watch(isErrorState, (val) => {
 });
 
 // 监听音量
-watch(() => ui.volume, (newVol) => {
-  if (audioRef.value) {
-    audioRef.value.volume = newVol;
-  }
-}, { immediate: true });
+watch([audioRef, () => ui.volume], ([audio, volume]) => {
+  if (audio) audio.volume = volume;
+}, { flush: 'sync' });
 
 const onCanPlay = () => {
   player.isBuffering = false;
   checkAutoPlay();
 };
 
-onMounted(() => {
-  if (audioRef.value) {
-    audioRef.value.volume = ui.volume;
-  }
-});
 </script>

@@ -15,6 +15,7 @@ const (
 	Config    = "launcher_config.json"
 	Personal  = "personal_account.json"
 	Nickname  = "player_nickname.json"
+	Volume    = "player_volume.json"
 	Ports     = "localweb_ports.json"
 	StateFile = "vault_state.json"
 )
@@ -75,8 +76,7 @@ func SamePath(a, b string) bool {
 	return a == b
 }
 
-// Replace writes one of the four live records. All writers, including the web
-// player's first personal login/nickname, establish the same no-reimport marker.
+// Replace writes a live record. All writers establish the same no-reimport marker.
 // Explicit paths outside the shared profile keep their original local behavior.
 func Replace(path string, data []byte) error {
 	dir := filepath.Dir(path)

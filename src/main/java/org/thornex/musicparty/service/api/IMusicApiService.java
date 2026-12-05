@@ -14,6 +14,7 @@ public interface IMusicApiService {
     String getPlatformName();
     Mono<List<Music>> searchMusic(String keyword);
     Mono<PlayableMusic> getPlayableMusic(String musicId);
+    default Mono<PlayableMusic> getMusicForQueue(String musicId) { return getPlayableMusic(musicId); }
     Mono<List<Playlist>> getUserPlaylists(String userId);
     Mono<List<Music>> getPlaylistMusics(String playlistId, int offset, int limit);
 

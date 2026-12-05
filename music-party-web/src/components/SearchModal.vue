@@ -43,7 +43,7 @@
           <input
               v-model="keyword"
               @keyup.enter="handleSearchAction"
-              :placeholder="mode === 'likesong' ? '搜索点赞的歌曲...' : '搜索音乐...'"
+              :placeholder="mode === 'likesong' ? '搜索点赞的歌曲…' : '全平台搜索歌曲或粘贴链接…'"
               class="room-input flex-1 min-w-0" aria-label="搜索关键词"
           />
           <button
@@ -162,26 +162,43 @@
             <span class="font-bold text-sm text-content">{{ listMode === 'search' ? '搜索结果' : '歌单曲目' }}</span>
           </div>
 
-          <div @scroll="handleScroll" class="flex-1 overflow-y-auto overscroll-contain p-2 md:p-4">
-            <div v-if="loading" class="text-center py-10 font-mono text-sync-ink">正在查找歌曲…</div>
-
-            <!-- 歌单操作头 -->
-            <div v-else-if="currentPlaylistId && listMode === 'playlist'" class="mb-4 rounded-xl p-4 bg-surface border border-line flex justify-between items-center shadow-sm">
-              <div>
-                <div class="text-xs font-sans text-muted">用户歌单</div>
-                <div class="font-bold text-lg">{{ currentPlaylistId }}</div>
-                <div class="text-xs text-muted font-mono">{{ songs.length }} 首已加载</div>
+          <div v-if="currentPlaylistId && listMode === 'playlist'" class="shrink-0 px-2 pt-2 md:px-4 md:pt-4">
+            <div class="space-y-3 rounded-xl border border-line bg-surface p-3 md:p-4">
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <h3 class="truncate text-base font-bold text-title" :title="currentPlaylistInfo?.name || currentPlaylistId">
+                    {{ currentPlaylistInfo?.name || currentPlaylistId }}
+                  </h3>
+                  <div class="text-xs text-muted tabular-nums">
+                    <template v-if="searching">匹配 {{ visibleSongs.length }} 首（已扫描 {{ songs.length }} 首）</template>
+                    <template v-else>已加载 {{ songs.length }} 首<span v-if="currentPlaylistInfo?.trackCount > 0"> / 共 {{ currentPlaylistInfo.trackCount }} 首</span></template>
+                  </div>
+                </div>
+                <button type="button" @click="handleImportPlaylist" class="room-secondary shrink-0 gap-2" aria-label="导入歌单"
+                        :disabled="!playerStore.connected">
+                  <ListPlus class="w-4 h-4"/> <span class="hidden sm:inline">导入歌单</span>
+                </button>
               </div>
-              <button @click="handleImportPlaylist" class="room-secondary gap-2" aria-label="导入歌单"
-                      :disabled="!playerStore.connected">
-                <ListPlus class="w-4 h-4"/> <span class="hidden sm:inline">导入歌单</span>
-              </button>
+              <div class="relative">
+                <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                <input ref="playlistInput" v-model="playlistKeyword" class="room-input w-full pl-9 pr-10"
+                       placeholder="在当前歌单内搜索歌名或歌手…" aria-label="在当前歌单内搜索歌名或歌手"
+                       @keydown.esc="handlePlaylistEscape" />
+                <button v-if="playlistKeyword" type="button" class="room-icon absolute right-1 top-1/2 size-8 -translate-y-1/2"
+                        aria-label="清空歌单内搜索" @click="clearPlaylistSearch">
+                  <X class="size-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
+          </div>
 
+          <div @scroll="handleScroll" class="flex-1 overflow-y-auto overscroll-contain p-2 md:p-4">
+            <div v-if="loading && !autoLoading" class="text-center py-10 text-sync-ink">正在查找歌曲…</div>
             <!-- 歌曲列表渲染 -->
             <div class="space-y-1">
-              <div v-if="songs.length === 0 && !loading && !isLoadingMore && !pageFailed" class="text-center py-10 text-muted text-xs">{{ keyword.trim() || listMode === 'playlist' ? '没找到歌曲' : '输入歌名、歌手或链接，找一首想听的歌' }}</div>
-              <div v-for="song in songs" :key="song.id" class="flex items-center rounded-xl p-3 border border-transparent transition-all group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:border-line-strong hover:shadow-sm'">
+              <div v-if="visibleSongs.length === 0 && !loading && !isLoadingMore && !pageFailed && (listMode !== 'playlist' || !hasMore)"
+                   class="text-center py-10 text-muted text-xs">{{ emptySongsText }}</div>
+              <div v-for="song in visibleSongs" :key="song.id" class="flex items-center rounded-xl p-3 border border-transparent transition-all group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:border-line-strong hover:shadow-sm'">
                 <div class="flex-1 w-0 flex items-center gap-3">
                   <div class="w-8 h-8 rounded-lg bg-surface-3 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
                   <div class="min-w-0 flex-1">
@@ -215,10 +232,16 @@
             </div>
 
             <!-- 加载更多 -->
-            <div v-if="listMode === 'playlist' && !loading" class="py-4 text-center">
-              <div v-if="isLoadingMore" class="flex justify-center text-accent"><Loader2 class="w-6 h-6 animate-spin" /></div>
+            <div v-if="listMode === 'playlist' && (!loading || autoLoading)" class="py-4 text-center">
+              <div v-if="autoLoading" role="status" class="flex items-center justify-center gap-2 text-xs text-muted">
+                <Loader2 class="size-4 motion-safe:animate-spin text-accent" aria-hidden="true" />
+                正在加载歌单剩余曲目以匹配搜索…
+              </div>
+              <div v-else-if="isLoadingMore" class="flex justify-center text-accent"><Loader2 class="w-6 h-6 animate-spin" /></div>
               <button v-else-if="pageFailed" type="button" class="room-secondary" @click="loadMore">歌单加载失败 · 重试</button>
-              <div v-else-if="!hasMore && songs.length > 0" class="text-xs text-muted">已显示全部歌曲</div>
+              <button v-else-if="limitReached" type="button" class="room-secondary" @click="continueSearch">继续搜索剩余曲目</button>
+              <button v-else-if="hasMore && !searching" type="button" class="room-secondary" @click="loadMore">加载更多歌曲</button>
+              <div v-else-if="!hasMore && !searching && songs.length > 0" class="text-xs text-muted">已显示全部歌曲</div>
             </div>
           </div>
         </div>
@@ -290,10 +313,23 @@ const selectPlatform = async (p) => {
 
 // 2. 引入歌单逻辑 (注入依赖)
 const {
-  playlists, currentPlaylistId, searchUserKeyword, userSearchResults,
+  playlists, currentPlaylistId, currentPlaylistInfo, playlistKeyword, searching, visibleSongs, autoLoading, limitReached,
+  searchUserKeyword, userSearchResults,
   isSearchingUser, isPlaylistsLoading, playlistsFailed, fetchPlaylists, hasMore, isLoadingMore, pageFailed, bindings,
-  searchUser, bindUser, loadPlaylist, loadMore, handleScroll
-} = usePlaylistLogic(platform, songs, listMode, loading);
+  searchUser, bindUser, loadPlaylist, loadMore, continueSearch, handleScroll
+} = usePlaylistLogic(platform, songs, listMode, loading, computed(() => props.isOpen && mode.value !== 'likesong'));
+const playlistInput = ref(null);
+const clearPlaylistSearch = () => {
+  playlistKeyword.value = '';
+  playlistInput.value?.focus();
+};
+const handlePlaylistEscape = (event) => {
+  if (!playlistKeyword.value) return;
+  event.stopPropagation();
+  clearPlaylistSearch();
+};
+const emptySongsText = computed(() => searching.value ? '当前歌单中没有匹配的歌曲'
+  : keyword.value.trim() || listMode.value === 'playlist' ? '没找到歌曲' : '输入歌名、歌手或链接，找一首想听的歌');
 
 // 3. UI 状态
 const mobileView = ref('playlists');

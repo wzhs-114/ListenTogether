@@ -17,6 +17,7 @@ import org.thornex.musicparty.enums.QueueItemStatus;
 import org.thornex.musicparty.enums.TopResult;
 import org.thornex.musicparty.event.*;
 import org.thornex.musicparty.exception.ApiRequestException;
+import org.thornex.musicparty.exception.BilibiliLoadFailure;
 import org.thornex.musicparty.service.api.IMusicApiService;
 import org.thornex.musicparty.service.api.NeteaseMusicApiService;
 import org.thornex.musicparty.service.stream.LiveStreamService;
@@ -110,6 +111,8 @@ public class MusicPlayerService {
     private static final long IDLE_RESET_TIMEOUT_MS = Duration.ofMinutes(20).toMillis();
 
     private final AtomicLong playHeadVersion = new AtomicLong(0);
+    private record QueueLoad(long version, MusicQueueItem item) {}
+    private volatile QueueLoad queueLoad;
 
     // 私人FM/DJ 播放失败指数退避（5s→10s→20s→40s→80s，封顶 80s）
     private final AtomicLong fmDjRetryAt = new AtomicLong(0);
@@ -277,7 +280,7 @@ public class MusicPlayerService {
             // 兜底也失败时再由下方 getPlayableMusic 的错误处理器跳过该曲。
             if (!"bilibili".equalsIgnoreCase(nextItem.music().platform())) {
                 log.warn("Skipping failed song: {}", nextItem.music().name());
-                eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR, PlayerAction.ERROR_LOAD, "SYSTEM", nextItem.music().name()));
+                publishLoadNotice("《" + nextItem.music().name() + "》加载失败，已跳过：音源暂不可用");
                 playNextInQueue(); // Recursively try next
                 return;
             }
@@ -288,6 +291,7 @@ public class MusicPlayerService {
         long currentVersion;
         synchronized (playbackLock) {
             currentVersion = playHeadVersion.incrementAndGet();
+            queueLoad = new QueueLoad(currentVersion, nextItem);
             isLoading.set(true);
         }
         broadcastFullPlayerState();
@@ -295,13 +299,15 @@ public class MusicPlayerService {
 
         log.info("Playing next: {}", nextItem.music().name());
 
+        var failedCache = "bilibili".equals(nextItem.music().platform())
+                ? localCacheService.getCacheEntry(nextItem.music().id()) : null;
         try {
             IMusicApiService service = getApiService(nextItem.music().platform());
             requirePlayable(service.getPlayableMusic(nextItem.music().id()))
                     .subscribe(song -> applyNewSong(song, nextItem, null, currentVersion),
-                            error -> failQueueLoad(currentVersion, nextItem, error));
+                            error -> failQueueLoad(currentVersion, nextItem, failedCache, error));
         } catch (Exception e) {
-            failQueueLoad(currentVersion, nextItem, e);
+            failQueueLoad(currentVersion, nextItem, failedCache, e);
         }
     }
 
@@ -310,10 +316,18 @@ public class MusicPlayerService {
                 .timeout(Duration.ofSeconds(10), Mono.error(new IllegalStateException("获取音源超时，请稍后重试")));
     }
 
-    private void failQueueLoad(long version, MusicQueueItem item, Throwable error) {
+    private void failQueueLoad(long version, MusicQueueItem item, LocalCacheService.CacheEntry cached, Throwable error) {
         if (!clearLoadingIfCurrent(version)) return;
         log.warn("Play failed for {}: {}", item.music().name(), error.getClass().getSimpleName());
-        eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR, PlayerAction.ERROR_LOAD, "SYSTEM", item.music().name()));
+        if ("bilibili".equals(item.music().platform())) {
+            if (cached == null || cached.getStatus() != CacheStatus.FAILED) {
+                publishLoadNotice("《" + item.music().name() + "》加载失败，已跳过：" + BilibiliLoadFailure.classify(error).explanation());
+            } else if (cached.claimFailureNotice()) {
+                publishLoadNotice("《" + item.music().name() + "》加载失败，已跳过：" + cached.getFailureReason().explanation());
+            }
+        } else {
+            publishLoadNotice("《" + item.music().name() + "》加载失败，已跳过：音源暂不可用");
+        }
         broadcastFullPlayerState();
         playNextInQueue();
     }
@@ -994,26 +1008,25 @@ public class MusicPlayerService {
         }
 
         IMusicApiService service = getApiService(request.platform());
-        requirePlayable(Mono.defer(() -> service.getPlayableMusic(request.musicId())))
+        boolean bilibili = "bilibili".equalsIgnoreCase(request.platform());
+        requirePlayable(Mono.defer(() -> bilibili ? service.getMusicForQueue(request.musicId()) : service.getPlayableMusic(request.musicId())))
                 .subscribe(playableMusic -> {
                             Music music = new Music(playableMusic.id(), playableMusic.name(), playableMusic.artists(), playableMusic.duration(), playableMusic.platform(), playableMusic.coverUrl());
 
-                            QueueItemStatus initialStatus = "bilibili".equals(request.platform()) ? QueueItemStatus.PENDING : QueueItemStatus.READY;
-                            if ("bilibili".equals(request.platform())) {
-                                service.prefetchMusic(music.id());
-                            }
+                            QueueItemStatus initialStatus = bilibili ? QueueItemStatus.PENDING : QueueItemStatus.READY;
 
                             MusicQueueItem newItem = queueManager.add(music, new UserSummary(enqueuer.getToken(), enqueuer.getSessionId(), enqueuer.getName(), enqueuer.isGuest()), initialStatus);
 
                             if (newItem != null) {
+                                if (bilibili) service.prefetchMusic(music.id());
                                 log.info("{} enqueued: {}", enqueuer.getName(), music.name());
                                 broadcastQueueUpdate();
                                 eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.SUCCESS, PlayerAction.ADD, enqueuer.getToken(), music.name()));
                             }
                         },
                         error -> {
-                            log.error("Enqueue failed for musicId: {}", request.musicId(), error);
-                            String msg = String.valueOf(error.getMessage()).contains("Could not get Bilibili video info") ? "无效资源或API受限" : error.getMessage();
+                            log.warn("Enqueue failed for musicId {}: {}", request.musicId(), error.getClass().getSimpleName());
+                            String msg = bilibili ? BilibiliLoadFailure.classify(error).explanation() : error.getMessage();
                             eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR, PlayerAction.SYSTEM_MESSAGE, enqueuer.getToken(), "添加失败: " + msg));
                         });
     }
@@ -1642,16 +1655,34 @@ public class MusicPlayerService {
 
     @EventListener
     public void handleDownloadEvent(DownloadStatusEvent event) {
-        boolean existsInQueue = queueManager.getQueueSnapshot().stream()
-                .anyMatch(item -> item.music().id().equals(event.getMusicId()));
-
-        if (existsInQueue) {
-            log.debug("Download status changed for {}, updating queue UI.", event.getMusicId());
+        String id = event.getMusicId();
+        MusicQueueItem queued = queueManager.getQueueSnapshot().stream()
+                .filter(item -> "bilibili".equals(item.music().platform()) && item.music().id().equals(id))
+                .findFirst().orElse(null);
+        QueueLoad preparing = queueLoad;
+        MusicQueueItem affected = queued;
+        if (affected == null && preparing != null && isLoading.get() && preparing.version() == playHeadVersion.get()
+                && "bilibili".equals(preparing.item().music().platform()) && preparing.item().music().id().equals(id)) {
+            affected = preparing.item();
+        }
+        if (affected != null) {
+            var entry = localCacheService.getCacheEntry(id);
+            if (entry != null && entry.claimFailureNotice()) {
+                String outcome = entry.getRetryCount() > 0 ? "自动重试后仍加载失败：" : "加载失败：";
+                publishLoadNotice("《" + affected.music().name() + "》" + outcome + entry.getFailureReason().explanation());
+            }
+        }
+        if (queued != null) {
             broadcastQueueUpdate();
             if (currentMusic.get() == null) {
                 playNextInQueue();
             }
         }
+    }
+
+    private void publishLoadNotice(String message) {
+        eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.ERROR,
+                PlayerAction.ERROR_LOAD, "SYSTEM", message));
     }
 
     /**
@@ -1763,6 +1794,7 @@ public class MusicPlayerService {
     // --- Broadcasting and Helper Methods ---
 
     public void broadcastQueueUpdate() {
+        localCacheService.cancelUnqueuedDownloads(queueManager::isMusicInQueue);
         eventPublisher.publishEvent(new QueueUpdateEvent(this, getQueueWithUpdatedStatus()));
     }
 
@@ -1787,6 +1819,14 @@ public class MusicPlayerService {
             if ("bilibili".equals(item.music().platform())) {
                 CacheStatus cacheStatus = localCacheService.getStatus(item.music().id());
                 QueueItemStatus newStatus = mapCacheStatusToEnum(cacheStatus);
+                if (newStatus == QueueItemStatus.FAILED) {
+                    var entry = localCacheService.getCacheEntry(item.music().id());
+                    var reason = entry != null ? entry.getFailureReason() : null;
+                    if (reason != null) {
+                        return new MusicQueueItem(item.queueId(), item.music(), item.enqueuedBy(), newStatus, item.priority(),
+                                reason.label(), reason.explanation());
+                    }
+                }
                 if (item.status() != newStatus) {
                     return item.withStatus(newStatus);
                 }

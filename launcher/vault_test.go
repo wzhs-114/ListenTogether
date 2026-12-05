@@ -83,6 +83,7 @@ func TestVaultAutoImportChoosesLatestRealIdentity(t *testing.T) {
 	}
 	vaultFile(t, chosen, profile.Nickname, syntheticNick)
 	vaultFile(t, chosen, profile.Ports, syntheticPorts)
+	vaultFile(t, chosen, profile.Volume, `{"version":1,"volume":0,"lastVolume":0.27}`)
 	vaultFile(t, chosen, profile.Config+".bak", "must-not-travel")
 	for _, name := range []string{"qa-login", "musicparty-BACKUP-17", "listentogether-backup-18", "pre-upgrade", ".musicparty-update-old", ".listentogether-update-old", ".hidden", "test-smoke", "build", "target", "node_modules", "Windows", "AppData", "ProgramData"} {
 		hostFixture(t, filepath.Join(roots, name, "nested"), syntheticHost, time.Now())
@@ -536,6 +537,41 @@ func TestVaultManualImportKeepsLiveRoomAndStores(t *testing.T) {
 	}
 	if st := a.GetVaultStatus(); !st.HasPersonalAccount || st.AutoImportedFrom != "" || st.VaultDir != vault {
 		t.Fatal("manual import masquerades as automatic migration")
+	}
+}
+
+func TestVaultImportsStandaloneVolumeIntoOpenStore(t *testing.T) {
+	vault, roots := vaultFixture(t)
+	a := NewApp()
+	volume := a.volumeStoreLocked()
+	previous := 0.8
+	if _, err := volume.Set(&previous, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	nickname := a.nicknameStoreLocked()
+	if err := nickname.Set("Before"); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(roots, "volume-only")
+	vaultFile(t, old, profile.Volume, `{"version":1,"volume":0,"lastVolume":0.27}`)
+	a.pickLegacyDirectory = func() (string, error) { return old, nil }
+	result, err := a.ImportLegacyCredentials()
+	if err != nil || !strings.Contains(result.Summary, "播放音量") {
+		t.Fatalf("volume-only import: %+v %v", result, err)
+	}
+	want := profile.VolumePreference{Volume: 0, LastVolume: 0.27}
+	disk, err := profile.DecodeVolume(readVaultFile(t, vault, profile.Volume))
+	if got := volume.Get(); err != nil || disk != want || got == nil || *got != want || nickname.Get() != "Before" {
+		t.Fatalf("volume import not applied independently: disk=%+v live=%+v %v", disk, got, err)
+	}
+	old = filepath.Join(roots, "previous-version")
+	vaultFile(t, old, profile.Nickname, syntheticNick)
+	a.pickLegacyDirectory = func() (string, error) { return old, nil }
+	if _, err := a.ImportLegacyCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	if *volume.Get() != want || nickname.Get() != "海盐" {
+		t.Fatal("old nickname import overwrote volume")
 	}
 }
 

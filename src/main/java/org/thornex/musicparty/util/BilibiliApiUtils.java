@@ -2,7 +2,7 @@ package org.thornex.musicparty.util;
 
 import org.springframework.web.reactive.function.client.WebClient;
 import org.thornex.musicparty.dto.Music;
-import org.thornex.musicparty.exception.ApiRequestException;
+import org.thornex.musicparty.exception.BilibiliLoadFailure;
 import reactor.core.publisher.Mono;
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -63,7 +63,7 @@ public class BilibiliApiUtils {
                 .bodyToMono(JsonNode.class)
                 .handle((jsonNode, sink) -> {
                     if (jsonNode.path("code").asInt() != 0) {
-                        sink.error(new ApiRequestException("Could not get Bilibili video info: " + jsonNode.path("message").asText()));
+                        sink.error(BilibiliLoadFailure.apiError(jsonNode.path("code").asInt()));
                         return;
                     }
                     JsonNode data = jsonNode.path("data");

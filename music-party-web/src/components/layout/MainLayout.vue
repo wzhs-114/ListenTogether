@@ -102,7 +102,7 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
           </label>
           <div class="mt-2 flex items-center gap-3">
             <Volume2 class="size-4 shrink-0 text-muted" />
-            <input id="lite-volume" v-model.number="uiStore.volume" type="range" min="0" max="1" step="0.01"
+            <input id="lite-volume" :value="uiStore.volume" @input="uiStore.setVolume($event.target.value)" type="range" min="0" max="1" step="0.01"
                    class="w-full cursor-pointer accent-accent-ink" />
           </div>
         </div>

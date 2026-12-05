@@ -7,6 +7,7 @@ import { useSettingsStore } from '../stores/settings';
 import { adminApi } from '../api/admin';
 import { WS_DEST } from '../constants/api';
 import { socketService } from './socket';
+import { isRenameFailureEvent, roomEventToast } from '../utils/playerEventPresentation.js';
 
 /**
  * 处理游戏/播放器事件通知 (Toast)
@@ -73,7 +74,7 @@ function handleGameEvent(event) {
         return;
     }
 
-    if (event.action === 'RENAME_FAILED' || (event.type === 'ERROR' && event.message && (event.message.includes('taken') || event.message.includes('占用')))) {
+    if (isRenameFailureEvent(event)) {
         // 在改名弹窗内展示失败原因（弹窗背板会模糊背景 toast，故不走 toast）
         userStore.renameError = event.message || '该名称已被占用，请更换。';
         userStore.showNameModal = true;
@@ -86,23 +87,7 @@ function handleGameEvent(event) {
         return;
     }
 
-    // 2. 使用后端传来的格式化消息
-    let msgText = event.message || event.payload || `${userName} ${event.action}`;
-
-    // 将后端 Level 枚举映射为 toast 类型
-    const typeMap = { 'error': 'error', 'warn': 'warning', 'success': 'success' };
-    let type = typeMap[event.type?.toLowerCase()] || 'info';
-    if (event.action === 'ERROR_LOAD') type = 'error';
-
-    show({
-        title: event.action === 'ERROR_LOAD' ? 'PLAYBACK ERROR'
-             : event.action === 'SYSTEM_MESSAGE' ? 'SYSTEM'
-             : event.action === 'MODE_CHANGE' ? '播放模式'
-             : event.action,
-        message: msgText,
-        type: type,
-        duration: 3000
-    });
+    show(roomEventToast(event, userName));
 }
 
 /**

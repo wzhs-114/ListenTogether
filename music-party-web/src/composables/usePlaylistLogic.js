@@ -4,26 +4,20 @@ import { usePlayerStore } from '../stores/player.js';
 import { musicApi } from '../api/music.js';
 import { useDebounceFn } from '@vueuse/core';
 import { useToast } from './useToast';
+import { usePlaylistPages } from './usePlaylistPages.js';
 
-export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef) {
+export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef, isOpen) {
     const userStore = useUserStore();
     const playerStore = usePlayerStore();
     const { error } = useToast();
 
     // State
     const playlists = ref([]);
-    const currentPlaylistId = ref(null);
     const searchUserKeyword = ref('');
     const userSearchResults = ref([]);
     const isSearchingUser = ref(false);
     const isPlaylistsLoading = ref(false);
     const playlistsFailed = ref(false);
-
-    // Pagination
-    const hasMore = ref(true);
-    const isLoadingMore = ref(false);
-    const pageFailed = ref(false);
-    let activePlaylist;
 
     const bindings = computed(() => userStore.bindings);
     const boundUserId = computed(() => bindings.value[platformRef.value]);
@@ -100,106 +94,35 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef)
         searchUserKeyword.value = '';
     };
 
-    const isCurrent = (playlist) => playlist && activePlaylist === playlist
-        && platformRef.value === playlist.platform && listModeRef.value === 'playlist';
-
-    const fetchSongsPage = async (playlist) => {
-        pageFailed.value = false;
-        const request = () => musicApi.getPlaylistSongs(
-            playlist.platform, playlist.id, playlist.offset, playlist.limit
-        );
-        let added = 0;
-        do {
-            try {
-                const page = await requestPlaylist(playlist.platform, () => isCurrent(playlist), request);
-                if (!isCurrent(playlist)) return;
-                // 旧房间仍可能只返回数组。
-                const rawSongs = Array.isArray(page) ? page : page.songs;
-                const validSongs = rawSongs.filter(song => song.id !== 'INVALID_SKIP');
-                songsRef.value.push(...validSongs);
-                playlist.offset += playlist.limit;
-                hasMore.value = typeof page.hasMore === 'boolean' ? page.hasMore
-                    : playlist.platform === 'bilibili' ? rawSongs.length > 0 : rawSongs.length >= playlist.limit;
-                added += validSongs.length;
-            } catch (e) {
-                if (isCurrent(playlist)) {
-                    console.error('Fetch songs failed', e);
-                    pageFailed.value = true;
-                }
-                return;
-            }
-        } while (hasMore.value && added < 10);
-    };
-
-    // 点击歌单
-    const loadPlaylist = async (pid) => {
-        listModeRef.value = 'playlist';
-        currentPlaylistId.value = pid;
-        const platform = platformRef.value;
-        const playlist = { id: pid, platform, offset: 0, limit: platform === 'bilibili' ? 20 : 50 };
-        activePlaylist = playlist;
-        songsRef.value = [];
-        hasMore.value = true;
-        isLoadingMore.value = false;
-        loadingRef.value = true;
-
-        try {
-            await fetchSongsPage(playlist);
-        } finally {
-            if (isCurrent(playlist)) loadingRef.value = false;
-        }
-    };
-
-    const loadMore = async () => {
-        const playlist = activePlaylist;
-        if (!isCurrent(playlist) || !hasMore.value || isLoadingMore.value || loadingRef.value) return;
-        isLoadingMore.value = true;
-        try {
-            await fetchSongsPage(playlist);
-        } finally {
-            if (isCurrent(playlist)) isLoadingMore.value = false;
-        }
-    };
-
-    // 滚动加载
-    const handleScroll = useDebounceFn((el, playlist) => {
-        if (!isCurrent(playlist) || pageFailed.value) return;
-        const bottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-        if (bottom < 100) return loadMore();
-    }, 200);
-
-    watch([platformRef, listModeRef], () => {
-        if (!activePlaylist || isCurrent(activePlaylist)) return;
-        activePlaylist = undefined;
-        currentPlaylistId.value = null;
-        pageFailed.value = false;
-        isLoadingMore.value = false;
-        if (listModeRef.value === 'playlist') {
-            listModeRef.value = 'search';
-            loadingRef.value = false;
-        }
+    const pages = usePlaylistPages({
+        platform: platformRef, songs: songsRef, listMode: listModeRef, loading: loadingRef, isOpen,
+        getPage: (playlist, signal, isCurrentRequest) => requestPlaylist(playlist.platform, isCurrentRequest,
+            () => musicApi.getPlaylistSongs(playlist.platform, playlist.id, playlist.offset, playlist.limit, signal))
     });
+    const currentPlaylistInfo = computed(() => playlists.value.find(({ id }) => String(id) === String(pages.currentPlaylistId.value)));
+
+    const handleScroll = useDebounceFn((el, playlist) => {
+        if (!pages.isCurrent(playlist) || pages.pageFailed.value || pages.searching.value) return;
+        const bottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (bottom < 100) return pages.loadMore();
+    }, 200);
 
     // 监听平台切换 -> 刷新歌单列表
     watch([platformRef, boundUserId], fetchPlaylists, { immediate: true, flush: 'sync' });
 
     return {
+        ...pages,
         playlists,
-        currentPlaylistId,
+        currentPlaylistInfo,
         searchUserKeyword,
         userSearchResults,
         isSearchingUser,
         isPlaylistsLoading,
         playlistsFailed,
-        hasMore,
-        isLoadingMore,
-        pageFailed,
         bindings,
         searchUser,
         bindUser,
         fetchPlaylists,
-        loadPlaylist,
-        loadMore,
-        handleScroll: (event) => handleScroll(event.currentTarget, activePlaylist)
+        handleScroll: (event) => handleScroll(event.currentTarget, pages.currentPlaylist())
     };
 }

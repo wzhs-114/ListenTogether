@@ -403,7 +403,7 @@ public class MusicQueueManager {
         }
     }
 
-    private boolean isMusicInQueue(String musicId) {
+    synchronized boolean isMusicInQueue(String musicId) {
         return queue.stream().anyMatch(item -> item.music().id().equals(musicId));
     }
 

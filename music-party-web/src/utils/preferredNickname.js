@@ -71,7 +71,7 @@ function defaultFetch() {
     return typeof fetch === 'function' ? fetch : null;
 }
 
-async function fetchJSONWithTimeout(fetchImpl, url, init, timeoutMs) {
+export async function fetchJSONWithTimeout(fetchImpl, url, init, timeoutMs) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     let timer = null;
     let timedOut = false;
@@ -79,7 +79,7 @@ async function fetchJSONWithTimeout(fetchImpl, url, init, timeoutMs) {
         timer = setTimeout(() => {
             timedOut = true;
             if (controller) controller.abort();
-            reject(new Error('nickname request timed out'));
+            reject(new Error('local profile request timed out'));
         }, Math.max(1, timeoutMs));
     });
     try {

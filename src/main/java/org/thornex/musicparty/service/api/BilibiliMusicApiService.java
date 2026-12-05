@@ -14,8 +14,8 @@ import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
 import org.thornex.musicparty.dto.PlaylistPage;
 import org.thornex.musicparty.dto.UserSearchResult;
-import org.thornex.musicparty.enums.CacheStatus;
 import org.thornex.musicparty.exception.ApiRequestException;
+import org.thornex.musicparty.exception.BilibiliLoadFailure;
 import org.thornex.musicparty.service.LocalCacheService;
 import org.thornex.musicparty.util.BilibiliApiUtils;
 import reactor.core.publisher.Mono;
@@ -46,6 +46,10 @@ public class BilibiliMusicApiService implements IMusicApiService {
 
     private static class WbiSignatureException extends RuntimeException {
         public WbiSignatureException(String message) { super(message); }
+    }
+
+    private static final class MissingStreamException extends ApiRequestException {
+        private MissingStreamException() { super("音源未提供可用媒体流"); }
     }
 
     public BilibiliMusicApiService(WebClient webClient, AppProperties appProperties, LocalCacheService localCacheService, BilibiliWbiService wbiService, BilibiliCookieService cookieService) {
@@ -199,16 +203,6 @@ public class BilibiliMusicApiService implements IMusicApiService {
 
     @Override
     public void prefetchMusic(String bvid) {
-        ensureConfigured();
-        // 检查缓存状态，如果已经下载或正在下载，直接返回
-        CacheStatus status = localCacheService.getStatus(bvid);
-        if (status == CacheStatus.COMPLETED || status == CacheStatus.DOWNLOADING) {
-            return;
-        }
-
-        log.info("Prefetching Bilibili music: {}", bvid);
-
-        // 下载目标：DASH 音频优先；若 wbi/playurl 被 B站挑战拦截(HTTP 412)，退化为 html5 MP4
         Mono<LocalCacheService.DownloadSource> source = resolveDownloadTarget(bvid);
 
         // 准备请求头 (防盗链)：CDN 下载只需 Referer + UA，无需 Cookie。
@@ -221,52 +215,27 @@ public class BilibiliMusicApiService implements IMusicApiService {
     }
 
     @Override
+    public Mono<PlayableMusic> getMusicForQueue(String bvid) {
+        ensureConfigured();
+        return getVideoDetailsWithCookie(bvid).map(music -> playable(music, "PENDING_DOWNLOAD"));
+    }
+
+    @Override
     public Mono<PlayableMusic> getPlayableMusic(String bvid) {
         ensureConfigured();
-        // 1. 检查本地缓存
         String localUrl = localCacheService.getLocalUrl(bvid);
-
         if (localUrl != null) {
-            // 2. 如果本地存在，直接返回静态资源路径
-            // 此时 needsProxy = false，因为对于前端来说，这就是一个普通的 http 链接
-            return getVideoDetailsWithCookie(bvid)
-                    .map(music -> new PlayableMusic(
-                            music.id(), music.name(), music.artists(), music.duration(),
-                            PLATFORM, localUrl, music.coverUrl(), false // needsProxy = false
-                    ));
-        } else {
-            // 3. 本地没有缓存（可能是下载失败，或者还没下载完就被强制切歌）
-            CacheStatus status = localCacheService.getStatus(bvid);
-
-            // 🟢 兜底：下载已失败时，改走 html5 直连 MP4（无 referer 鉴权，前端 <audio> 可直接播放）。
-            //    同时后台重试一次下载，以便修复本地缓存。
-            if (status == CacheStatus.FAILED) {
-                log.warn("Bilibili download failed for {}, falling back to html5 direct MP4.", bvid);
-                prefetchMusic(bvid); // 后台重试修复缓存，不阻塞播放
-                // 一次 /view 同时取 cid + 元数据，再解析 html5 直链；兜底失败抛错让播放器跳过该曲
-                return getVideoInfoWithCookie(bvid)
-                        .flatMap(info -> resolveHtml5Mp4Url(bvid, info.cid())
-                                .map(url -> new PlayableMusic(
-                                        info.music().id(), info.music().name(), info.music().artists(),
-                                        info.music().duration(), PLATFORM, url, info.music().coverUrl(), false
-                                ))
-                                .onErrorResume(e -> {
-                                    log.error("Bilibili html5 fallback failed for {}: {}", bvid, e.getMessage());
-                                    return Mono.error(new ApiRequestException("B站资源获取失败，无法播放：" + bvid));
-                                }));
-            }
-
-            // 4. 未下载/下载中：触发一次预加载（如果任务不存在的话）
-            prefetchMusic(bvid);
-
-            // 即使在下载中，也返回元数据，但 URL 设为特殊值
-            // 这样 MusicPlayerService.enqueue 就能拿到名字、封面等信息成功入队
-            return getVideoDetailsWithCookie(bvid)
-                    .map(music -> new PlayableMusic(
-                            music.id(), music.name(), music.artists(), music.duration(),
-                            PLATFORM, "PENDING_DOWNLOAD", music.coverUrl(), false
-                    ));
+            return getVideoDetailsWithCookie(bvid).map(music -> playable(music, localUrl));
         }
+        // A queue turn or history navigation can fall back to HTML5 without
+        // starting a second background download cycle.
+        return getVideoInfoWithCookie(bvid).flatMap(info -> resolveHtml5Mp4Url(bvid, info.cid())
+                .map(url -> playable(info.music(), url)));
+    }
+
+    private static PlayableMusic playable(Music music, String url) {
+        return new PlayableMusic(music.id(), music.name(), music.artists(), music.duration(),
+                PLATFORM, url, music.coverUrl(), false);
     }
 
     /**
@@ -301,15 +270,16 @@ public class BilibiliMusicApiService implements IMusicApiService {
                             .flatMap(json -> {
                                 int code = json.path("code").asInt();
                                 if (code != 0) {
-                                    return Mono.error(new ApiRequestException("Bilibili html5 playurl failed, code: " + code));
+                                    return Mono.error(BilibiliLoadFailure.apiError(code));
                                 }
+                                if (json.path("data").path("is_preview").asInt() == 1) return Mono.error(BilibiliLoadFailure.RIGHTS.exception());
                                 JsonNode durl = json.path("data").path("durl");
                                 if (!durl.isArray() || durl.isEmpty()) {
-                                    return Mono.error(new ApiRequestException("No MP4 stream in html5 playurl response"));
+                                    return Mono.error(new MissingStreamException());
                                 }
                                 String url = durl.get(0).path("url").asText();
                                 if (!StringUtils.hasText(url)) {
-                                    return Mono.error(new ApiRequestException("Empty MP4 url"));
+                                    return Mono.error(new MissingStreamException());
                                 }
                                 return Mono.just(url);
                             });
@@ -343,35 +313,35 @@ public class BilibiliMusicApiService implements IMusicApiService {
                             .flatMap(jsonNode -> {
                                 int code = jsonNode.path("code").asInt();
                                 if (code != 0) {
-                                    return Mono.error(new ApiRequestException("Bilibili playurl failed, code: " + code));
+                                    return Mono.error(BilibiliLoadFailure.apiError(code));
                                 }
+                                if (jsonNode.path("data").path("is_preview").asInt() == 1) return Mono.error(BilibiliLoadFailure.RIGHTS.exception());
                                 JsonNode audioStreams = jsonNode.path("data").path("dash").path("audio");
                                 if (audioStreams.isMissingNode() || audioStreams.isEmpty()) {
-                                    return Mono.error(new ApiRequestException("No DASH audio found"));
+                                    return Mono.error(new MissingStreamException());
                                 }
                                 String url = pickBestAudioUrl(audioStreams);
-                                if (url == null) {
-                                    return Mono.error(new ApiRequestException("No audio url found in json"));
+                                if (!StringUtils.hasText(url)) {
+                                    return Mono.error(new MissingStreamException());
                                 }
                                 return Mono.just(url);
                             });
                 });
     }
 
-    /**
-     * 下载目标解析：优先 DASH 音频（体积小、音质高）。
-     * <p>当 {@code /x/player/wbi/playurl} 被 B站风控以 HTTP 412 挑战拦截（返回 HTML 而非 JSON）时，
-     * 退化为 html5 MP4（免 WBI、无 referer 鉴权，稳定可取），保证本地缓存仍能填满。</p>
-     */
+    /** Resolve a new signed stream on each download attempt. */
     private Mono<LocalCacheService.DownloadSource> resolveDownloadTarget(String bvid) {
-        return getVideoCidWithCookie(bvid)
+        return Mono.defer(() -> {
+            ensureConfigured();
+            return getVideoCidWithCookie(bvid)
                 .flatMap(cid -> resolveDashAudioUrl(bvid, cid)
                         .map(url -> new LocalCacheService.DownloadSource(url, ".m4a"))
-                        .onErrorResume(e -> {
-                            log.warn("DASH audio resolution failed for {}, falling back to html5 MP4 download: {}", bvid, e.getMessage());
-                            return resolveHtml5Mp4Url(bvid, cid)
-                                    .map(url -> new LocalCacheService.DownloadSource(url, ".mp4"));
-                        }));
+                        .onErrorResume(dash -> BilibiliLoadFailure.classify(dash).canRetry(), dash ->
+                                resolveHtml5Mp4Url(bvid, cid)
+                                        .map(url -> new LocalCacheService.DownloadSource(url, ".mp4"))
+                                        .onErrorMap(MissingStreamException.class, empty ->
+                                                dash instanceof MissingStreamException ? BilibiliLoadFailure.RIGHTS.exception() : dash)));
+        });
     }
 
     /**

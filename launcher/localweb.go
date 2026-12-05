@@ -11,6 +11,7 @@ import (
 
 	"launcher/pkg/gateway"
 	"launcher/pkg/personal"
+	"launcher/pkg/profile"
 )
 
 // localRoomTarget is the host's own Java room, reached directly on loopback.
@@ -115,6 +116,7 @@ func (a *App) startGatewayLocked(target *url.URL, key, mode string) error {
 		Assets:    assets,
 		Account:   account,
 		Nickname:  a.nicknameStoreLocked(),
+		Volume:    a.volumeStoreLocked(),
 		Log: func(summary string) {
 			a.recordLifecycle(source + "：" + summary)
 			a.logToTerminal(source + "：" + summary)
@@ -247,6 +249,22 @@ func (a *App) nicknameStoreLocked() *gateway.NicknameStore {
 		a.nicknameStore = store
 	}
 	return a.nicknameStore
+}
+
+// The caller holds a.mu. Each room gateway shares this store.
+func (a *App) volumeStoreLocked() *profile.VolumeStore {
+	if a.volumeStore == nil {
+		path := ""
+		if a.configPath != "" {
+			path = filepath.Join(filepath.Dir(a.configPath), profile.Volume)
+		}
+		store, err := profile.OpenVolumeStore(path)
+		if err != nil {
+			a.logToTerminal("[ERROR] " + err.Error())
+		}
+		a.volumeStore = store
+	}
+	return a.volumeStore
 }
 
 // personalAPI hands the personal account store a loopback Netease client.

@@ -8,9 +8,15 @@ public record MusicQueueItem(
         Music music,
         UserSummary enqueuedBy,
         QueueItemStatus status, // MODIFIED: Changed from String to QueueItemStatus enum
-        Priority priority
+        Priority priority,
+        String failureReason,
+        String failureDetail
 ) {
     public MusicQueueItem {
+        if (status != QueueItemStatus.FAILED) {
+            failureReason = null;
+            failureDetail = null;
+        }
         if (priority == null) {
             // Determine priority from queueId for backward compatibility
             if (queueId != null && queueId.startsWith("TOP-")) {
@@ -29,11 +35,15 @@ public record MusicQueueItem(
         this(queueId, music, enqueuedBy, status, Priority.REGULAR);
     }
 
+    public MusicQueueItem(String queueId, Music music, UserSummary enqueuedBy, QueueItemStatus status, Priority priority) {
+        this(queueId, music, enqueuedBy, status, priority, null, null);
+    }
+
     public MusicQueueItem withStatus(QueueItemStatus newStatus) {
         return new MusicQueueItem(queueId, music, enqueuedBy, newStatus, priority);
     }
 
     public MusicQueueItem withPriority(Priority newPriority) {
-        return new MusicQueueItem(queueId, music, enqueuedBy, status, newPriority);
+        return new MusicQueueItem(queueId, music, enqueuedBy, status, newPriority, failureReason, failureDetail);
     }
 }

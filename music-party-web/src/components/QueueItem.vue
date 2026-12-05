@@ -14,7 +14,7 @@
           <Pin v-if="priorityLabel" class="size-3 shrink-0 text-accent-ink" :aria-label="priorityLabel" role="img"><title>{{ priorityLabel }}</title></Pin>
         </div>
         <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
-          <span v-if="item.status === 'FAILED'" class="shrink-0 text-danger-ink">加载失败</span>
+          <span v-if="failure" class="max-w-full shrink-0 truncate text-danger-ink" :title="failure.title">{{ failure.label }}</span>
           <span v-else-if="item.status === 'DOWNLOADING' || item.status === 'PENDING'" class="shrink-0 text-sync-ink">缓存准备中…</span>
           <span class="truncate text-muted">{{ item.music.artists?.join(' / ') }}</span>
         </div>
@@ -38,6 +38,7 @@ import { computed } from 'vue';
 import { ArrowUpToLine, Pin, Trash2 } from 'lucide-vue-next';
 import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
+import { queueFailurePresentation } from '../utils/playerEventPresentation.js';
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -45,6 +46,7 @@ const props = defineProps({
 });
 const player = usePlayerStore();
 const userStore = useUserStore();
+const failure = computed(() => queueFailurePresentation(props.item));
 const isFmMarker = computed(() => props.item.music.platform === 'netease-fm');
 const requesterLabel = computed(() => {
   const { token, name } = props.item.enqueuedBy;

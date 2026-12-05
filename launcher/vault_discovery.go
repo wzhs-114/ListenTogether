@@ -21,7 +21,7 @@ const scanBudget = 800 * time.Millisecond
 const maxScanDirs = 800
 const maxRecordBytes = 2 << 20
 
-var recordNames = [...]string{profile.Config, profile.Personal, profile.Nickname, profile.Ports}
+var recordNames = [...]string{profile.Config, profile.Personal, profile.Nickname, profile.Ports, profile.Volume}
 
 type legacyBundle struct {
 	dir            string
@@ -33,11 +33,11 @@ type legacyBundle struct {
 	lastUsed       time.Time
 }
 
-// Read only the four application records, never .bak, executable contents or
+// Read only the application records, never .bak, executable contents or
 // other data. Check the bytes once and retain the validated snapshot for import.
 func readLegacy(dir string) *legacyBundle {
 	b := readVaultRecords(dir, readRecord)
-	if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil {
+	if b.cfg == nil && b.files[profile.Personal] == nil && b.files[profile.Nickname] == nil && b.files[profile.Volume] == nil {
 		return nil
 	}
 	return b
@@ -82,6 +82,11 @@ func readVaultRecords(dir string, read func(string) ([]byte, os.FileInfo)) *lega
 				continue
 			}
 			b.ports = ports
+		case profile.Volume:
+			if _, err := profile.DecodeVolume(data); err != nil {
+				continue
+			}
+			b.substantial = true
 		}
 		if (name == profile.Config || name == profile.Personal) && st.ModTime().After(b.lastUsed) {
 			b.lastUsed = st.ModTime()
@@ -280,7 +285,7 @@ func scanLegacyDir(ctx context.Context, r scanRoot, base string, descend bool, e
 				continue
 			}
 			switch {
-			case name == profile.Config || name == profile.Personal || name == profile.Nickname:
+			case name == profile.Config || name == profile.Personal || name == profile.Nickname || name == profile.Volume:
 				identity = true
 			case isLauncherExecutable(name) || name == "build-manifest.json" || name == "readme-integrated.md" || name == profile.Ports:
 				if st, err := e.Info(); err == nil && st.Mode().IsRegular() && ordinary(st) {

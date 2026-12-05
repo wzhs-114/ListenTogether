@@ -39,6 +39,7 @@ class MusicPlayerServiceMixedQueueTest {
         var bilibili = mock(IMusicApiService.class);
         provider(netease, "netease", "net-a", "net-b");
         provider(bilibili, "bilibili", "bili-a", "bili-b");
+        doCallRealMethod().when(bilibili).getMusicForQueue(anyString());
         var player = new MusicPlayerService(List.of(netease, bilibili), users, cache,
                 mock(LiveStreamService.class), new MusicQueueManager(properties),
                 mock(ApplicationEventPublisher.class), properties, netease, mock(PrivateDjService.class));

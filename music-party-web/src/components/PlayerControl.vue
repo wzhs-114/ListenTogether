@@ -236,11 +236,10 @@
       </button>
 
       <div
-          ref="volumeTrackRef"
-          class="volume-track w-24 h-9 flex items-center relative cursor-pointer touch-none group/volume"
-          @mousedown="handleVolumeMouseDown"
+          class="volume-track w-24 h-9 flex items-center relative rounded-md group/volume focus-within:ring-2 focus-within:ring-accent-ink"
+          @wheel.prevent="adjustVolumeByWheel"
       >
-        <div class="w-full h-1 scene-track rounded-full relative">
+        <div class="w-full h-1 scene-track rounded-full relative" aria-hidden="true">
           <div
               class="h-full bg-accent transition-colors relative rounded-full"
               :style="{ width: (ui.volume * 100) + '%' }"
@@ -248,6 +247,9 @@
             <div class="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-accent border border-surface shadow-sm transition-transform group-hover/volume:scale-110"></div>
           </div>
         </div>
+        <input type="range" min="0" max="1" step="0.01" :value="ui.volume" aria-label="音量"
+               class="absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0"
+               @input="ui.setVolume($event.target.value)" />
       </div>
 
       <div class="volume-number w-8 text-xs tabular-nums scene-muted text-right">
@@ -403,7 +405,6 @@ const adminStore = useAdminStore();
 const settings = useSettingsStore();
 const personal = usePersonalAccountStore();
 const { addLikedSong } = useLikedSongs();
-const volumeTrackRef = ref(null);
 const progressTrackRef = ref(null);
 const { info, error } = useToast();
 const mobileToolsOpen = ref(false);
@@ -797,38 +798,9 @@ watch(canSeek, (allowed) => {
 });
 
 // --- 音量逻辑 ---
-const lastVolume = ref(0.5);
-const isDraggingVolume = ref(false);
-
-const toggleMute = () => {
-  if (ui.volume > 0) {
-    lastVolume.value = ui.volume;
-    ui.setVolume(0);
-  } else {
-    ui.setVolume(lastVolume.value > 0 ? lastVolume.value : 0.5);
-  }
-};
-
-// 音量拖拽
-const updateVolumeByMouse = (e) => {
-  if (!volumeTrackRef.value) return;
-  const rect = volumeTrackRef.value.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const percentage = Math.max(0, Math.min(1, x / rect.width));
-  ui.setVolume(parseFloat(percentage.toFixed(2)));
-};
-
-const handleVolumeMouseDown = (e) => {
-  isDraggingVolume.value = true;
-  updateVolumeByMouse(e);
-  window.addEventListener('mousemove', handleVolumeMouseMove);
-  window.addEventListener('mouseup', handleVolumeMouseUp);
-};
-const handleVolumeMouseMove = (e) => { if (isDraggingVolume.value) updateVolumeByMouse(e); };
-const handleVolumeMouseUp = () => {
-  isDraggingVolume.value = false;
-  window.removeEventListener('mousemove', handleVolumeMouseMove);
-  window.removeEventListener('mouseup', handleVolumeMouseUp);
+const toggleMute = ui.toggleMute;
+const adjustVolumeByWheel = ({ deltaY }) => {
+  if (deltaY) ui.setVolume(ui.volume - Math.sign(deltaY) * 0.02);
 };
 
 // --- 下载逻辑 ---
@@ -863,8 +835,6 @@ const openSourcePage = () => {
 };
 
 onUnmounted(() => {
-  window.removeEventListener('mousemove', handleVolumeMouseMove);
-  window.removeEventListener('mouseup', handleVolumeMouseUp);
   removeDragListeners();
   releaseDragPointerCapture();
 });

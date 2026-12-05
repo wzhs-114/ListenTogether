@@ -28,6 +28,7 @@ import (
 
 	"launcher/pkg/branding"
 	"launcher/pkg/personal"
+	"launcher/pkg/profile"
 )
 
 const (
@@ -64,6 +65,7 @@ type Options struct {
 	// independent from Account and every room's localStorage. Nil makes the
 	// endpoint read empty and reject writes without affecting room access.
 	Nickname *NicknameStore
+	Volume   *profile.VolumeStore
 	// RoomProxy is the OS-selected forward proxy for this friend room only.
 	RoomProxy *url.URL
 	// Log receives sanitized messages only (never tickets or cookies).
@@ -87,6 +89,7 @@ type Gateway struct {
 	assets   *Assets
 	account  Account
 	nickname *NicknameStore
+	volume   *profile.VolumeStore
 	proxy    http.Handler
 	log      func(string)
 	now      func() time.Time
@@ -159,6 +162,7 @@ func Start(opts Options) (*Gateway, error) {
 		assets:     opts.Assets,
 		account:    opts.Account,
 		nickname:   opts.Nickname,
+		volume:     opts.Volume,
 		log:        logf,
 		now:        now,
 		ttl:        ttl,
@@ -281,11 +285,12 @@ func (g *Gateway) connState(conn net.Conn, state http.ConnState) {
 }
 
 func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
+	profileRequest := r.URL.Path == NicknamePath || r.URL.Path == VolumePath
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.URL.Path == "/local-account" || strings.HasPrefix(r.URL.Path, "/local-account/") ||
-		r.URL.Path == NicknamePath {
-		// Local credential/nickname endpoints are never cacheable, including
+		profileRequest {
+		// Local account and profile endpoints are never cacheable, including
 		// their errors.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
@@ -298,8 +303,8 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 		g.handleBootstrap(w, r)
 		return
 	}
-	if r.URL.Path == NicknamePath {
-		// The shared nickname is handled here, never proxied. It still needs
+	if profileRequest {
+		// Shared preferences are handled here, never proxied. They still need
 		// the same loopback Origin and private session as every other local
 		// endpoint; a remote room cannot read or change it.
 		if !g.originAllowed(r) {
@@ -310,7 +315,11 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusUnauthorized, "请从启动器重新打开本机页面")
 			return
 		}
-		g.handleNickname(w, r)
+		if r.URL.Path == VolumePath {
+			g.handleVolume(w, r)
+		} else {
+			g.handleNickname(w, r)
+		}
 		return
 	}
 	if r.URL.Path == "/__mp" || strings.HasPrefix(r.URL.Path, "/__mp/") {
