@@ -24,7 +24,8 @@ async function main() {
  let browser;
  try {
   browser = await chromium.launch({
-   executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
+   executablePath: process.env.MUSICPARTY_QA_CHROME,
+   channel: process.env.MUSICPARTY_QA_CHROME ? undefined : 'chrome', headless: true,
    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   });
   const audio = audioFixture();

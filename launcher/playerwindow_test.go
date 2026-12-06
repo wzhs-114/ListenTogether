@@ -86,7 +86,7 @@ func TestPlayerShellUsesInlineFavicon(t *testing.T) {
 }
 
 func TestBuildPlayerWindowOptionsUsesIsolatedNativeWindow(t *testing.T) {
-	dataPath := `C:\Temp\ListenTogether\player-window`
+	dataPath := t.TempDir()
 	opts := buildPlayerWindowOptions(dataPath)
 	if opts.WindowStartState != options.Maximised {
 		t.Fatalf("start state = %v", opts.WindowStartState)
@@ -161,7 +161,7 @@ func TestDispatchPlayerModeNeverBuildsLauncherApp(t *testing.T) {
 }
 
 func TestPlayerWebviewDataPathIsSeparateFromLauncher(t *testing.T) {
-	base := `C:\Users\synthetic\AppData\Local`
+	base := t.TempDir()
 	got := playerWebviewUserDataPath(base)
 	if got != filepath.Join(base, "ListenTogether", "player-window") {
 		t.Fatalf("player profile path = %q", got)

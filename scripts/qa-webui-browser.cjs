@@ -134,7 +134,8 @@ async function main(){
  if(!process.env.MUSICPARTY_QA_PRODUCTION){process.chdir(path.join(root,'music-party-web'));const {createServer}=await import(pathToFileURL(path.join(root,'music-party-web/node_modules/vite/dist/node/index.js')));
  const proxy=Object.fromEntries(['/api','/ws','/proxy','/media'].map(p=>[p,{target:env.baseUrl,changeOrigin:true,ws:p==='/ws'}]));
  vite=await createServer({root:path.join(root,'music-party-web'),configFile:path.join(root,'music-party-web/vite.config.js'),server:{host:'127.0.0.1',port:18782,strictPort:true,proxy,watch:{usePolling:true}}});await vite.listen();entryUrl='http://127.0.0.1:18782/';}
- browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--autoplay-policy=no-user-gesture-required']});
+ browser=await chromium.launch({executablePath: process.env.MUSICPARTY_QA_CHROME,
+  channel: process.env.MUSICPARTY_QA_CHROME ? undefined : 'chrome',headless:true,args:['--autoplay-policy=no-user-gesture-required']});
  const a=await openClient('浏览器甲','light',{locked:true}),b=await openClient('浏览器乙','dark');
  const observer=await env.newPeer('QA-Observer','qa-browser-observer');observer.send('/app/enqueue',{platform:'netease',musicId:'101'});await observer.state(s=>s.nowPlaying?.music.id==='101'&&!s.isLoading);
  await a.page.getByText('第一行',{exact:true}).waitFor();await b.page.getByText('第一行',{exact:true}).waitFor();console.log('PASS two real browser clients display API original and translated lyrics');

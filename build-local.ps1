@@ -1,6 +1,15 @@
 # ListenTogether Local Build Script
 # Requirements: Node.js, Java 21, Go, Wails CLI, pkg (npm install -g pkg)
 
+$apiEnhancedPath = $env:MUSICPARTY_API_ENHANCED_PATH
+if (-not $apiEnhancedPath) {
+    $apiEnhancedPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'api-enhanced'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $apiEnhancedPath 'package.json') -PathType Leaf)) {
+    throw 'Set MUSICPARTY_API_ENHANCED_PATH to the api-enhanced source directory.'
+}
+$apiEnhancedPath = (Resolve-Path -LiteralPath $apiEnhancedPath).Path
+
 echo "--- 1. Building Frontend ---"
 cd music-party-web
 npm install
@@ -15,8 +24,7 @@ cp -r music-party-web/dist/* src/main/resources/static/
 mvn clean package -DskipTests
 
 echo "--- 3. Building Netease API ---"
-# Assuming api-enhanced is at E:\Develop\Code\api-enhanced as per context
-cd E:\Develop\Code\api-enhanced
+Set-Location -LiteralPath $apiEnhancedPath
 npm install
 npx pkg . -t node18-win-x64 -o $PSScriptRoot/launcher/bin/netease-api.exe
 cd $PSScriptRoot

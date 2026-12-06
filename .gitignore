@@ -44,7 +44,7 @@ build/
 /GEMINI.md
 /.gemini/.env
 /scripts/publish-image.ps1
-/data/queue-data.json
+/data/
 
 ### 运行时产物 ###
 # B站音频本地缓存
@@ -62,7 +62,11 @@ build/
 /.tools/
 /delivery/
 /launcher/bin/
-/launcher/frontend/node_modules/
+node_modules/
+*.log
+.env
+.env.*
+!.env.example
 /launcher/frontend/dist/
 /launcher/frontend/src/wailsjs/runtime/
 **/launcher_config.json*
