@@ -1,130 +1,151 @@
 # ListenTogether · 一起听
 
-**ListenTogether · 一起听** 是面向 Windows 桌面与自托管场景的多人实时同步听歌平台，基于开源项目 MusicParty 深度二次开发并完成桌面整合。房主在本机开房，朋友通过浏览器或 Windows 播放窗口加入，同步收听、点歌和管理待播队列。
+> 朋友发来链接，推门就能一起听的 Windows 桌面同步听歌房。
 
 ![Java 21](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot 3.2.5](https://img.shields.io/badge/Spring_Boot-3.2.5-6DB33F)
 ![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D)
-![Go](https://img.shields.io/badge/Go-launcher-00ADD8)
+![Go](https://img.shields.io/badge/Go-Launcher-00ADD8)
 ![Wails 2.12.0](https://img.shields.io/badge/Wails-2.12.0-DF0000)
 ![WebView2](https://img.shields.io/badge/Windows-WebView2-0078D4)
 
-## 工程亮点
+## 为什么要做这个版本？
 
-### Windows 桌面整合
+原版开源项目 [MusicParty](https://github.com/PluvIIter/MusicParty) 提供了非常扎实的多人同步听歌内核，但它默认面向自托管服务器：需要自己配 Docker、搭网易云 API、从浏览器开发者工具里抠 Cookie、再折腾域名反代——对只想周末拉朋友一起听会儿歌的普通 Windows 用户来说，门槛太高了。
 
-- **「我来开房 / 我去赴约」双入口**。房主在启动器管理本机服务和邀请，访客粘贴链接后进入独立的 WebView2 播放窗口。关闭播放窗口后，本机房间继续运行。
-- **绿色完整包与离线差分更新**。完整包自带配套运行组件，解压即可启动，无需另装 Java、FFmpeg 或 cloudflared。Xdelta 离线更新包会校验匹配的旧版与运行组件，备份旧程序，再替换需要更新的文件。
-- **进程回收与端口诊断**。Windows Job Object 在启动器退出或被强制结束时回收受管后台进程树。遇到端口冲突时显示可查明的占用进程与 PID。赴约时访问公网房间沿用当前 Windows 用户的手动代理及例外规则。
+**ListenTogether** 基于 MusicParty 做了深度二次开发与桌面整合，目标很简单：**把部署门槛降到“解压双击”，把听歌体验打磨到日常顺手**。你不再需要买服务器或手动敲命令，扫码登录、一键开房、甩个临时 HTTPS 链接给朋友，大家就能同步听同一秒的旋律。
 
-### 播放界面与桌面歌词
+---
 
-- **封面取色与沉浸播放**。入房和播放页面按仓库的设计规范重构，背景随封面色彩平滑过渡。聚焦歌词同步显示原文和可用译文，滚轮可浏览上下句，停止操作后恢复跟随。
-- **Windows 桌面歌词**。置顶文字跟随封面配色与本机实际播放进度，无底框，文字带细描边。解锁后可拖动，锁定后支持鼠标穿透，空闲或加载时显示状态。
-- **日常播放操作**。Windows 整合版跨房间记忆本机音量。歌单内支持实时搜索，待播队列可筛选并提示下一首，成员统一在抽屉中查看。上一首可按成功播放记录回退，有权限的成员拖动进度条后可同步全房间。
+## 核心功能
 
-### 多音源与播放恢复
+- **零门槛开房 & 远程联机**：启动器提供「我来开房 / 我去赴约」双入口，内置固定版本校验的 `cloudflared`，一键拉起临时 HTTPS 邀请链接，异地联机无需公网 IP 或域名。
+- **双音源混排同步**：支持在启动器内直接**扫码登录网易云音乐与 B 站**，双音源可混排在同一待播队列中，按点歌者公平随机轮流播放；基于 WebSocket（STOMP）同步播放进度、切歌、歌词、队列与聊天。
+- **沉浸播放 & 桌面歌词**：重做了整套网页播放器与独立 WebView2 播放窗，支持封面取色沉浸画布、双语聚焦歌词、**Windows 置顶无底框桌面歌词**（跟随封面配色、支持锁定鼠标穿透），也支持低动效精简模式。
+- **个人红心不泄露 Cookie**：朋友用整合版「我去赴约」进房时，点亮红心收藏走的是**访客自己电脑上的本地网易云接口**，个人 Cookie 不会发给房主；普通浏览器打开邀请链接也能直接听歌、点歌与导入歌单。
 
-- **网易云音乐与 B 站**。房主可在启动器扫码登录。两种音源可混排，公平随机按有可播曲目的点歌者轮流选曲。
-- **自动重试与故障隔离**。网易云点歌遇到连接重置时自动重试，封面、歌词请求和部分 B 站预加载失败也有有限重试。网易云接口启动失败时房间可继续启动，无法播放或下载失败的曲目可跳过，避免阻塞队列。
-- **弱网恢复与诊断**。「本机等缓冲」让当前设备缓好后追上房间，其他成员继续听。启动器的 `service-lifecycle.log` 记录开房、邀请与赴约等环节的脱敏故障信息，播放端另在本机保留可复制的脱敏播放诊断。
+---
 
-### 远程邀请与本机凭证
+## 二次开发做了哪些关键重构？
 
-- **一键生成临时 HTTPS 邀请**。Windows 整合包内置固定版本的 `cloudflared`，构建与打包时校验 SHA256。房主开启 Cloudflare Quick Tunnel 后即可复制链接，无需自行准备公网 IP 或域名。重新开启隧道后请分享新链接。[组件版本与校验值](cloudflared-release.json)
-- **跨版本口令仓**。登录凭证与管理员密码通过 Windows DPAPI 加密，绑定本机与当前 Windows 账户，同一用户换用新版整合包时可继续使用。
-- **远程房间里的个人红心**。从本机整合版赴约时，个人网易云红心收藏由访客电脑上的网易云接口执行，个人 Cookie 不会发送给远程房主。
+从最初的整合启动脚本一路迭代到现在的完整桌面版，核心改动集中在三个真正影响体验的维度：
+
+### 1. 桌面化工程与进程治理（Go + Wails + WebView2）
+- **双入口启动器 & 独立播放窗**：启动器只负责账号、房间生命周期和邀请管理，进房后交给原生 WebView2 独立窗口（注入融入背景的原生窗口控制栏），关掉播放窗也不中断后台听歌房。
+- **彻底解决“关不干净”和“端口撞车”**：通过 **Windows Job Object** 托管 Java 房间服务、FFmpeg、网易云接口和远程隧道进程树，启动器异常退出时自动回收，防止孤儿进程残留；遇到端口冲突时精准定位占用进程名与 PID，并支持直接改端口或自动清理无主旧进程。
+- **免配置完整包 & Xdelta 离线差分更新**：完整 ZIP 随包携带所需运行组件，开箱即用；后续升级支持生成带旧版校验与备份回滚的离线差分更新包，不用每次重下整包。
+- **跨版本安全口令仓**：登录凭证和管理员密码使用 **Windows DPAPI** 绑定本机与当前 Windows 账户加密存储，换新版本自动继承旧配置，不再每次升级重新扫码；访客赴约公网房间时也会自动沿用系统手动代理规则。
+
+### 2. 播放器 UI 重构与听歌细节打磨（Vue 3 + `DESIGN.md`）
+- **统一视觉与多视图切换**：沉淀了完整的 [界面设计规范](DESIGN.md)（浅色雾面 / 深色黑曜双主题，无远程字体依赖），提供常规双栏、**封面分区取色沉浸模式**、以及降占用的**精简模式**（默认开启后台暂停画面更新）。
+- **像桌面音乐软件一样顺手**：
+  - 聚焦双语歌词支持滚轮翻阅与自动回跟，桌面歌词无气泡底框、随封面代表色变化、空闲与加载状态均有反馈；
+  - 补齐**上一首回退**、**权限可控的进度条同步拖动**、**跨房间音量记忆**、**歌单内实时搜索**、**待播队列筛选与下一首提示**，以及统一的成员抽屉；
+  - 区分「房间赞」（带进度条打点）与「个人网易云红心」，避免误操作。
+
+### 3. 真实网络下的容错、弱网恢复与可排查性
+- **不让一首坏歌卡死全房间**：隔离网易云接口启动故障（单一音源异常不阻塞开房），对网易云连接重置、封面、歌词及 B 站预加载做有限次自动重试，无法播放或下载失败的曲目及时跳过并给出明确失败原因。
+- **不让一个人网卡拖垮全房间**：弱网时可开启**「本机等缓冲」**，当前设备自己在本地缓好约 3 秒后再追上房间，其他成员正常播放不受打断；底栏悬停胶囊同时标出房间实时位置与本机位置。
+- **落地的脱敏诊断链**：启动器输出 `service-lifecycle.log` 覆盖开房、隧道、扫码与赴约故障，播放端也在本机保留最近 100 条可复制的脱敏播放诊断，排查问题时无需暴露 Cookie 或邀请链接。
+
+---
 
 ## 系统架构
 
-房间服务通过 HTTP 和 WebSocket（STOMP）提供房间接口、媒体与实时同步。使用 Windows 启动器时，WebView2 播放窗口从本机网关打开。浏览器也可直接访问远程邀请。
+房间服务通过 HTTP + WebSocket（STOMP）完成点歌、媒体分发与状态同步；使用 Windows 整合版时，WebView2 播放窗通过本机网页网关接入，从而把「房间同步」与「访客本机个人红心 / 桌面歌词」清晰解耦。
 
 ```mermaid
 flowchart TD
-    subgraph Host["房主端（Windows）"]
-        HostLauncher["房主端启动器"]
-        HostPlayer["WebView2 播放窗"]
+    subgraph Host["房主端（Windows 整合版）"]
+        HostLauncher["房主端启动器（Go / Wails）"]
+        HostPlayer["WebView2 独立播放窗"]
         HostGateway["本机网页网关"]
         HostLyrics["Windows 桌面歌词"]
-        Room["本机 Java 房间服务"]
+        Room["Java 房间服务（Spring Boot）"]
         HostAPI["房主本机网易云 API"]
-        HostLauncher -->|启动并管理| Room
+        HostLauncher -->|Job Object 托管| Room
         HostLauncher -->|打开| HostPlayer
         HostPlayer <--> HostGateway
-        HostGateway <-->|房间接口与同步| Room
+        HostGateway <-->|HTTP / STOMP| Room
         HostPlayer -->|本机歌词帧| HostLyrics
-        Room -->|获取网易云音源与歌词| HostAPI
+        Room -->|音源与歌词| HostAPI
     end
 
     Tunnel["Cloudflare Quick Tunnel（临时 HTTPS 邀请）"]
-    Browser["访客浏览器"]
-    HostLauncher -->|按需开启| Tunnel
+    Browser["访客浏览器（直连收听）"]
+    HostLauncher -->|按需启停| Tunnel
     Tunnel <--> Room
-    Browser <-->|打开邀请| Tunnel
+    Browser <-->|打开邀请链接| Tunnel
 
-    subgraph Guest["访客端（Windows 整合版）"]
+    subgraph Guest["访客端（Windows 整合版 · 我去赴约）"]
         GuestLauncher["访客端启动器"]
-        GuestPlayer["WebView2 播放窗"]
+        GuestPlayer["WebView2 独立播放窗"]
         GuestGateway["访客本机网页网关"]
         GuestLyrics["Windows 桌面歌词"]
         GuestAPI["访客本机网易云 API"]
-        GuestLauncher -->|从邀请打开| GuestPlayer
+        GuestLauncher -->|粘贴邀请打开| GuestPlayer
         GuestPlayer <--> GuestGateway
         GuestPlayer -->|本机歌词帧| GuestLyrics
-        GuestGateway -->|个人红心请求| GuestAPI
+        GuestGateway -->|个人红心（不外发房主）| GuestAPI
     end
 
     GuestGateway <-->|房间接口、媒体与同步| Tunnel
 ```
 
+---
+
 ## 快速开始
 
-### 使用 Windows 整合版
+### 直接使用 Windows 整合版
+1. 将完整整合包 ZIP 解压到独立可写目录（保留 `ListenTogether.exe` 旁的 `bin/`），双击启动。
+2. **房主**：进入「我来开房」，设置管理员密码，按需扫码登录网易云 / B 站，点击「启动本机听歌房」并在播放页设置房间密码。
+3. **邀请朋友**：点击「开启远程房间」复制临时链接发给朋友。朋友可直接用浏览器听，或在整合版选「我去赴约」粘贴链接以启用桌面歌词与个人红心。
 
-1. 将完整 ZIP 解压到可写目录，保留 `ListenTogether.exe` 旁的 `bin/`，双击启动。
-2. 房主选「我来开房」，设置管理员密码，按需扫码登录并启动本机听歌房。进入播放页后设置房间密码。
-3. 异地收听时，房主点「开启远程房间」并分享邀请链接和房间密码。朋友可用浏览器打开，也可在整合版中选「我去赴约」并粘贴链接。需要桌面歌词或个人红心时，使用整合版加入。
+完整使用手册、端口排查与口令仓说明见 [README-INTEGRATED.md](README-INTEGRATED.md)。
 
-### 本地构建与打包
+### 从源码构建与打包
+准备 Java 21 JDK、Node.js、Go、Wails CLI 以及配套运行组件（放入 `launcher/bin/`，配置 `JAVA_HOME`），在仓库根目录执行：
 
-- **构建完整整合包**。准备 Java 21 JDK、Node.js、Go、Wails CLI 和受信任的配套运行组件。将运行组件备齐到 `launcher/bin/`，配置 `JAVA_HOME`，在仓库根目录运行以下命令。
+```powershell
+.\scripts\build-webui.ps1
+.\scripts\build-integrated.ps1 -RuntimeDirectory .\launcher\bin
+.\scripts\package-integrated.ps1
+```
 
-  ```powershell
-  .\scripts\build-webui.ps1
-  .\scripts\build-integrated.ps1 -RuntimeDirectory .\launcher\bin
-  .\scripts\package-integrated.ps1
-  ```
-
-- **本地源码构建入口**。[build-local.ps1](build-local.ps1) 使用独立的 `api-enhanced` 源码（通过 `MUSICPARTY_API_ENHANCED_PATH` 指定），依次构建网页、Java 后台、网易云接口和内嵌式启动器。完整 ZIP 打包要求使用上面的分离运行组件构建流程。[打包脚本](scripts/package-integrated.ps1)
-
-[Windows 整合版详细说明](README-INTEGRATED.md) · [界面设计规范](DESIGN.md) · [术语表](GLOSSARY.md)
+- 如需配合独立 `api-enhanced` 源码走本地内嵌构建，可使用 [build-local.ps1](build-local.ps1)（通过 `MUSICPARTY_API_ENHANCED_PATH` 指定路径）。
+- `cloudflared` 固定版本与 SHA256 校验值见 [cloudflared-release.json](cloudflared-release.json)。
+- 设计规范与项目术语见 [DESIGN.md](DESIGN.md) 与 [GLOSSARY.md](GLOSSARY.md)。
 
 <details>
-<summary>可选 Docker 自托管</summary>
+<summary>可选：Docker 自托管部署</summary>
 
-仓库自带的 [docker-compose.yml](docker-compose.yml) 同时运行房间服务和网易云 API。Compose 文件默认引用上游房间服务镜像，体验本仓当前代码需用 [Dockerfile](Dockerfile) 构建镜像并替换 Compose 中主应用的镜像引用。启动前请更换默认管理员密码，并按需调整音源设置。
+仓库保留了 [docker-compose.yml](docker-compose.yml) 与 [Dockerfile](Dockerfile)。注意 Compose 文件默认仍引用上游镜像，如需运行本仓最新代码，请先基于本仓 `Dockerfile` 构建镜像并替换 Compose 中的主应用镜像，启动前务必修改默认管理员密码：
 
 ```sh
 docker compose up -d
 ```
 
-启动后打开 `http://localhost:8848`。
+启动后访问 `http://localhost:8848`。
 
 </details>
 
-## 核心目录
+---
 
-| 目录 | 内容 |
+## 仓库目录
+
+| 目录 | 说明 |
 | --- | --- |
-| `launcher/` | Go / Wails 启动器、WebView2 播放窗、本机网关与 Windows 集成 |
-| `music-party-web/` | Vue 3 播放网页、房间交互与播放同步 |
-| `src/` | Spring Boot 房间服务、音源接入与后端测试 |
-| `scripts/` | 网页和整合版构建、完整包与离线更新包制作 |
-| `docs/` | 整合版验证记录 |
-| `third-party/` | 随仓库保留的第三方许可材料 |
+| `launcher/` | Go / Wails 启动器、WebView2 播放窗、本机网页网关、DPAPI 口令仓与 Windows 桌面集成 |
+| `music-party-web/` | Vue 3 播放前端、沉浸画布、双语歌词、房间交互与弱网同步逻辑 |
+| `src/` | Spring Boot 房间后端、网易云 / B 站音源接入、容错重试与测试 |
+| `scripts/` | 前端与整合版构建脚本、完整包归档与 Xdelta 离线更新包制作 |
+| `docs/` | 整合版验证与视觉调研记录 |
+| `third-party/` | 第三方组件许可材料 |
 
-## 上游致谢与说明
+---
 
-ListenTogether 基于开源项目 MusicParty 深度二次开发。感谢 PluvIIter 和 EveElseIf 提供多人同步听歌的基础实现，也感谢 NeteaseCloudMusicApiEnhanced、cloudflared 等组件的维护者。组件来源及许可证见 [NOTICE-INTEGRATED.md](NOTICE-INTEGRATED.md)。
+## 上游致谢与声明
 
-本项目为非破解版。VIP 曲目与高音质需要具有对应权益的合法账号凭证，实际可用内容由音源平台提供。
+ListenTogether 基于开源项目 **MusicParty** 深度二次开发，感谢原作者 PluvIIter、EveElseIf 提供扎实的多人同步听歌基础实现，也感谢 `NeteaseCloudMusicApiEnhanced`、`cloudflared` 等上游开源组件维护者。完整第三方来源与许可证见 [NOTICE-INTEGRATED.md](NOTICE-INTEGRATED.md)。
+
+> 本项目并非“破解版”。VIP 曲目与高音质依赖具有对应权益的合法账号凭证，实际可用内容由音源平台决定。
