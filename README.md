@@ -9,6 +9,34 @@
 ![Wails 2.12.0](https://img.shields.io/badge/Wails-2.12.0-DF0000)
 ![WebView2](https://img.shields.io/badge/Windows-WebView2-0078D4)
 
+## 界面预览
+
+### 沉浸播放
+
+封面的颜色一路晕开，当前这句歌词和译文一起亮起来，播放进度还留在手边。
+
+![沉浸播放界面，黑胶封面融入取色背景，当前句双语歌词和透明底栏清晰可见](docs/images/player-immersive.png)
+
+### 常规播放
+
+左边跟着歌词听，右边看看朋友点了什么。房间赞和个人红心都在底栏，随手就能点。
+
+![常规播放界面，展示封面、双语歌词、五首待播歌曲、在线成员和播放控制](docs/images/player-standard.png)
+
+### 入房门牌
+
+打开朋友发来的邀请，称呼可以留空，点一下就能推门进去。
+
+![ListenTogether 入房门牌，展示品牌字标、称呼输入框和入房按钮](docs/images/entry-gate.png)
+
+### 精简模式
+
+想让音乐在后台接着放，就留一张小封面、一个音量滑块，还有后台暂停画面更新的开关。
+
+![精简播放界面，展示当前曲目、音量和后台暂停画面更新开关](docs/images/player-compact.png)
+
+---
+
 ## 为什么要做这个版本？
 
 原版开源项目 [MusicParty](https://github.com/PluvIIter/MusicParty) 提供了非常扎实的多人同步听歌内核，但它默认面向自托管服务器：需要自己配 Docker、搭网易云 API、从浏览器开发者工具里抠 Cookie、再折腾域名反代——对只想周末拉朋友一起听会儿歌的普通 Windows 用户来说，门槛太高了。
