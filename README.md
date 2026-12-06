@@ -1,269 +1,130 @@
 # ListenTogether · 一起听
 
-Windows 安装、扫码登录与构建见 [Windows 整合版说明](README-INTEGRATED.md)。
+**ListenTogether · 一起听** 是面向 Windows 桌面与自托管场景的多人实时同步听歌平台，基于开源项目 MusicParty 深度二次开发并完成桌面整合。房主在本机开房，朋友通过浏览器或 Windows 播放窗口加入，同步收听、点歌和管理待播队列。
 
-***
+![Java 21](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot 3.2.5](https://img.shields.io/badge/Spring_Boot-3.2.5-6DB33F)
+![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D)
+![Go](https://img.shields.io/badge/Go-launcher-00ADD8)
+![Wails 2.12.0](https://img.shields.io/badge/Wails-2.12.0-DF0000)
+![WebView2](https://img.shields.io/badge/Windows-WebView2-0078D4)
 
-![Java](https://img.shields.io/badge/Java-21-orange) ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.2.5-green) ![Vue](https://img.shields.io/badge/Vue.js-3-4FC08D) ![Docker](https://img.shields.io/badge/Docker-Ready-blue)
+## 工程亮点
 
-**ListenTogether** 是一个开源、自托管的多人实时听歌平台。
+### Windows 桌面整合
 
-它允许你和朋友在一个虚拟房间内，通过 **网易云音乐** 或 **Bilibili** 搜索并点播歌曲。系统实现了播放进度同步，无论是在 PC 端还是移动端，所有人听到的都是同一秒的旋律。
+- **「我来开房 / 我去赴约」双入口**。房主在启动器管理本机服务和邀请，访客粘贴链接后进入独立的 WebView2 播放窗口。关闭播放窗口后，本机房间继续运行。
+- **绿色完整包与离线差分更新**。完整包自带配套运行组件，解压即可启动，无需另装 Java、FFmpeg 或 cloudflared。Xdelta 离线更新包会校验匹配的旧版与运行组件，备份旧程序，再替换需要更新的文件。
+- **进程回收与端口诊断**。Windows Job Object 在启动器退出或被强制结束时回收受管后台进程树。遇到端口冲突时显示可查明的占用进程与 PID。赴约时访问公网房间沿用当前 Windows 用户的手动代理及例外规则。
 
-（本项目并非“破解版”，对于VIP歌曲/高音质等会员内容，需要具有相应资格账号的cookie来获取，下方有获取cookie的教程）
+### 播放界面与桌面歌词
 
-<img width="1778" height="1080" alt="image" src="https://github.com/user-attachments/assets/64d7f5d1-9837-43ab-8c1b-dad78361b348" />
+- **封面取色与沉浸播放**。入房和播放页面按仓库的设计规范重构，背景随封面色彩平滑过渡。聚焦歌词同步显示原文和可用译文，滚轮可浏览上下句，停止操作后恢复跟随。
+- **Windows 桌面歌词**。置顶文字跟随封面配色与本机实际播放进度，无底框，文字带细描边。解锁后可拖动，锁定后支持鼠标穿透，空闲或加载时显示状态。
+- **日常播放操作**。Windows 整合版跨房间记忆本机音量。歌单内支持实时搜索，待播队列可筛选并提示下一首，成员统一在抽屉中查看。上一首可按成功播放记录回退，有权限的成员拖动进度条后可同步全房间。
 
-## 核心特性
+### 多音源与播放恢复
 
-*   **多平台支持**：
-    *   **网易云音乐**：支持搜索、歌单导入。
-        * 网易云的API实现依赖[NeteaseCloudMusicApi](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)。
-    *   **Bilibili**：支持搜索、收藏夹导入。 
-        * 注意：b站源由于防盗链问题，方案是先下载本地缓存，然后由服务器将音频提供给用户，可能会占用较多网络带宽，消耗大量流量。
-        * 此外，b站源风控现象严重，极不稳定，建议能用网易云就用网易云。
-*   **精准同步**：基于 WebSocket (STOMP) 的状态分发，结合前端追帧，实现播放状态、进度、歌单、歌词的实时同步。
-*   **响应式设计**：完美适配 PC 宽屏与移动端；支持媒体会话锁屏控制，移动端推荐『添加到主屏幕』以启用 PWA 后台播放。
-*   **房间权限**：支持设置房间密码，或管理员指令实时锁定/解锁房间。
-*   **实时互动**：内置聊天室、点赞动效、系统日志广播。
-*   **智能队列**：实现“公平随机”算法，防止单人霸榜。
-*   **私人电台 / 私人DJ**：接入网易云推荐，支持私人FM 持续推歌与私人DJ（AI 语音点评+歌曲）两种模式。
-*   **直播音频流**：可以开启直播音频流，使用一个简单的链接来实时收听，用于类似于vrChat等类似场景。
+- **网易云音乐与 B 站**。房主可在启动器扫码登录。两种音源可混排，公平随机按有可播曲目的点歌者轮流选曲。
+- **自动重试与故障隔离**。网易云点歌遇到连接重置时自动重试，封面、歌词请求和部分 B 站预加载失败也有有限重试。网易云接口启动失败时房间可继续启动，无法播放或下载失败的曲目可跳过，避免阻塞队列。
+- **弱网恢复与诊断**。「本机等缓冲」让当前设备缓好后追上房间，其他成员继续听。启动器的 `service-lifecycle.log` 记录开房、邀请与赴约等环节的脱敏故障信息，播放端另在本机保留可复制的脱敏播放诊断。
 
-## Docker 部署（推荐）
+### 远程邀请与本机凭证
 
-本项目支持全自动化的 Docker 部署，建议直接拉取构建好的镜像。
+- **一键生成临时 HTTPS 邀请**。Windows 整合包内置固定版本的 `cloudflared`，构建与打包时校验 SHA256。房主开启 Cloudflare Quick Tunnel 后即可复制链接，无需自行准备公网 IP 或域名。重新开启隧道后请分享新链接。[组件版本与校验值](cloudflared-release.json)
+- **跨版本口令仓**。登录凭证与管理员密码通过 Windows DPAPI 加密，绑定本机与当前 Windows 账户，同一用户换用新版整合包时可继续使用。
+- **远程房间里的个人红心**。从本机整合版赴约时，个人网易云红心收藏由访客电脑上的网易云接口执行，个人 Cookie 不会发送给远程房主。
 
-### 1. 使用 Docker Compose 一键启动 (最简方案)
+## 系统架构
 
-下载项目自带的 `docker-compose.yml` 并根据需要修改其中的环境变量，compose中带有NeteaseCloudMusicApi。
+房间服务通过 HTTP 和 WebSocket（STOMP）提供房间接口、媒体与实时同步。使用 Windows 启动器时，WebView2 播放窗口从本机网关打开。浏览器也可直接访问远程邀请。
 
-```bash
-# 在仓库根目录使用自带的 docker-compose.yml
+```mermaid
+flowchart TD
+    subgraph Host["房主端（Windows）"]
+        HostLauncher["房主端启动器"]
+        HostPlayer["WebView2 播放窗"]
+        HostGateway["本机网页网关"]
+        HostLyrics["Windows 桌面歌词"]
+        Room["本机 Java 房间服务"]
+        HostAPI["房主本机网易云 API"]
+        HostLauncher -->|启动并管理| Room
+        HostLauncher -->|打开| HostPlayer
+        HostPlayer <--> HostGateway
+        HostGateway <-->|房间接口与同步| Room
+        HostPlayer -->|本机歌词帧| HostLyrics
+        Room -->|获取网易云音源与歌词| HostAPI
+    end
 
-# 修改配置（填写密码、Cookie 等）
-vi docker-compose.yml
+    Tunnel["Cloudflare Quick Tunnel（临时 HTTPS 邀请）"]
+    Browser["访客浏览器"]
+    HostLauncher -->|按需开启| Tunnel
+    Tunnel <--> Room
+    Browser <-->|打开邀请| Tunnel
 
-# 启动服务
-docker-compose up -d
+    subgraph Guest["访客端（Windows 整合版）"]
+        GuestLauncher["访客端启动器"]
+        GuestPlayer["WebView2 播放窗"]
+        GuestGateway["访客本机网页网关"]
+        GuestLyrics["Windows 桌面歌词"]
+        GuestAPI["访客本机网易云 API"]
+        GuestLauncher -->|从邀请打开| GuestPlayer
+        GuestPlayer <--> GuestGateway
+        GuestPlayer -->|本机歌词帧| GuestLyrics
+        GuestGateway -->|个人红心请求| GuestAPI
+    end
+
+    GuestGateway <-->|房间接口、媒体与同步| Tunnel
 ```
 
-### 2. 使用 Docker Run 启动
+## 快速开始
 
-如果你已有现成的网易云 API 服务，可以使用以下命令部署主应用：
+### 使用 Windows 整合版
 
-```bash
-docker run -d \
-  --name music-party \
-  -p 8848:8080 \
-  -e ADMIN_PASSWORD=admin123 \
-  -e NETEASE_API_URL=http://your-api-ip:3000 \
-  -e BASE_URL=http://localhost:8848 \
-  -e APP_AUTHOR_NAME="ThorNex" \
-  -e APP_BACK_WORDS="ListenTogether" \
-  -e NETEASE_COOKIE="" \
-  -e BILIBILI_COOKIE="" \
-  -e QUEUE_MAX_SIZE=1000 \
-  -e QUEUE_HISTORY_SIZE=50 \
-  -e PLAYLIST_IMPORT_LIMIT=100 \
-  -e CHAT_HISTORY_LIMIT=1000 \
-  -e CACHE_MAX_SIZE=1GB \
-  -v ./music_party/cached_media:/app/cached_media \
-  -v ./music_party/data:/app/data \
-  --restart unless-stopped \
-  thornex/music-party:latest
+1. 将完整 ZIP 解压到可写目录，保留 `ListenTogether.exe` 旁的 `bin/`，双击启动。
+2. 房主选「我来开房」，设置管理员密码，按需扫码登录并启动本机听歌房。进入播放页后设置房间密码。
+3. 异地收听时，房主点「开启远程房间」并分享邀请链接和房间密码。朋友可用浏览器打开，也可在整合版中选「我去赴约」并粘贴链接。需要桌面歌词或个人红心时，使用整合版加入。
+
+### 本地构建与打包
+
+- **构建完整整合包**。准备 Java 21 JDK、Node.js、Go、Wails CLI 和受信任的配套运行组件。将运行组件备齐到 `launcher/bin/`，配置 `JAVA_HOME`，在仓库根目录运行以下命令。
+
+  ```powershell
+  .\scripts\build-webui.ps1
+  .\scripts\build-integrated.ps1 -RuntimeDirectory .\launcher\bin
+  .\scripts\package-integrated.ps1
+  ```
+
+- **本地源码构建入口**。[build-local.ps1](build-local.ps1) 使用独立的 `api-enhanced` 源码（通过 `MUSICPARTY_API_ENHANCED_PATH` 指定），依次构建网页、Java 后台、网易云接口和内嵌式启动器。完整 ZIP 打包要求使用上面的分离运行组件构建流程。[打包脚本](scripts/package-integrated.ps1)
+
+[Windows 整合版详细说明](README-INTEGRATED.md) · [界面设计规范](DESIGN.md) · [术语表](GLOSSARY.md)
+
+<details>
+<summary>可选 Docker 自托管</summary>
+
+仓库自带的 [docker-compose.yml](docker-compose.yml) 同时运行房间服务和网易云 API。Compose 文件默认引用上游房间服务镜像，体验本仓当前代码需用 [Dockerfile](Dockerfile) 构建镜像并替换 Compose 中主应用的镜像引用。启动前请更换默认管理员密码，并按需调整音源设置。
+
+```sh
+docker compose up -d
 ```
 
-### 环境变量说明
+启动后打开 `http://localhost:8848`。
 
-| 变量名                       | 必填 | 说明                                                                          |
-|:--------------------------|:---|:----------------------------------------------------------------------------|
-| `APP_AUTHOR_NAME`         | 否  | 页面显示的作者名字，地点在左上角标题后面。默认为 `ThorNex`。                                         |
-| `APP_BACK_WORDS`          | 否  | 中间专辑封面后方的装饰文字。自托管示例使用 `ListenTogether`。                                     |
-| `ADMIN_PASSWORD`          | 是  | 管理员密码，用于打开管理员面板。                                                            |
-| `NETEASE_ENABLED`         | 是  | 网易云源是否开启。                                                                   |
-| `NETEASE_API_URL`         | 是  | NeteaseCloudMusicApi 的地址，Docker 部署时默认为 `http://netease-api:3000`。           |
-| `BASE_URL`                | 否  | 服务的域名（带协议）。用户获取直播流链接时，拼接在前面。默认为 `http://localhost:8848`。                    |
-| `BILIBILI_ENABLED`        | 否  | B站源是否开启。                                                                    |
-| `BILIBILI_COOKIE`         | 否  | B站账号的**完整 Cookie**（浏览器登录后复制的完整 Cookie 串，含 buvid3/SESSDATA/bili_jct 等）。不填仅 B站源不可用，不影响其他音乐源；填入后可用 B站源并解析高音质 DASH 音频。 |
-| `NETEASE_COOKIE`          | 否  | 网易云账号 Cookie。配置后可播放 VIP 歌曲及获取更高音质。                                          |
-| `NETEASE_QUALITY`         | 否  | 网易云音质等级。可选：`standard`, `higher`, `exhigh`, `lossless`, `hires`。默认 `exhigh`。 |
-| `QUEUE_MAX_SIZE`          | 否  | 播放队列最大长度，默认 `1000`。                                                         |
-| `QUEUE_HISTORY_SIZE`      | 否  | 播放历史记录保留数量，默认 `50`。当播放列表里没有音乐时，会从历史记录随机抽选。                                  |
-| `QUEUE_MAX_USER_SONGS`    | 否  | 单个用户在队列中允许的最大点歌数量，默认 `100`。                                                 |
-| `PLAYLIST_IMPORT_LIMIT`   | 否  | 导入歌单时的最大歌曲数限制，默认 `100`。                                                     |
-| `CHAT_HISTORY_LIMIT`      | 否  | 聊天历史记录保留数量，默认 `1000`。                                                       |
-| `CHAT_MIN_INTERVAL`       | 否  | 聊天发言最小间隔 (毫秒)，默认 `1000`。                                                    |
-| `CHAT_MAX_LENGTH`         | 否  | 单条聊天消息最大长度 (字符)，默认 `200`。                                                   |
-| `CACHE_MAX_SIZE`          | 否  | 本地音乐缓存上限，默认 `1GB`。支持格式如 `512MB`, `2GB`。                                     |
-| `AUTH_RATE_LIMIT_ENABLED` | 否  | 是否开启密码验证频率限制，默认 `true`。                                                     |
-| `AUTH_MAX_ATTEMPTS`       | 否  | 密码验证最大尝试次数，默认 `5`。                                                          |
-| `AUTH_WINDOW_SECONDS`     | 否  | 密码验证统计时间窗口 (秒)，默认 `60`。                                                     |
-| `AUTH_BLOCK_DURATION`     | 否  | 超过尝试次数后的封锁时长 (秒)，默认 `300`。                                                  |
+</details>
 
----
+## 核心目录
 
-## Windows 启动器
+| 目录 | 内容 |
+| --- | --- |
+| `launcher/` | Go / Wails 启动器、WebView2 播放窗、本机网关与 Windows 集成 |
+| `music-party-web/` | Vue 3 播放网页、房间交互与播放同步 |
+| `src/` | Spring Boot 房间服务、音源接入与后端测试 |
+| `scripts/` | 网页和整合版构建、完整包与离线更新包制作 |
+| `docs/` | 整合版验证记录 |
+| `third-party/` | 随仓库保留的第三方许可材料 |
 
-解压完整 ZIP，保留 `ListenTogether.exe` 旁边的 `bin/`，双击启动器。配套运行组件已随包提供。开房、赴约和旧版资料继承详见 [Windows 整合版说明](README-INTEGRATED.md)。
+## 上游致谢与说明
 
----
+ListenTogether 基于开源项目 MusicParty 深度二次开发。感谢 PluvIIter 和 EveElseIf 提供多人同步听歌的基础实现，也感谢 NeteaseCloudMusicApiEnhanced、cloudflared 等组件的维护者。组件来源及许可证见 [NOTICE-INTEGRATED.md](NOTICE-INTEGRATED.md)。
 
-### 移动端
-在移动端环境中，由于对浏览器的限制，在后台播放或锁屏播放时，经常会出现断联，失去同步等情况
-为了解决这个方法，安卓端可以下载Release中的APK（本质套壳浏览器），苹果则可以尝试在浏览器中将网页添加到桌面。
-
----
-
-## 房间密码
-<img width="622" height="427" alt="Image_2026-05-21_10-53-45_s10ixfb1 qoj" src="https://github.com/user-attachments/assets/1f5eeb44-4a21-4dc5-8399-753b9f16b88a" />
-
-部署后首次启动需要设置房间密码，其他成员只有使用密码才能进入。
-也可以设置为public公开，此时无需密码即可进入。
-密码可以在管理员面板中更改。
-
----
-
-## 用户歌单
-可以通过搜索用户名绑定网易云和bilibili的账户，以便查看歌单或收藏夹内容，可以直接一次性导入到播放列表。
-注意只有当前使用cookie的对应账户才能看到自己的隐藏歌单/收藏夹，无法看到其他账户的隐藏内容。（可以用此方法判断cookie是否有效）
-
----
-
-## 聊天框命令
-
-在前端**聊天窗口**中可以输入以下命令：
-*   `//clear`: 从播放队列中清空自己点播的所有歌曲。
-*   `//stream`: 获取自己的直播流链接（需要开放直播流）。
-*   `//admin`: 打开管理员控制面板（需要管理员密码）。
-
----
-
-## 随机播放
-随机播放是本项目的一个重点，为了保证所有成员的参与度，当开启随机播放时，将按照每个成员一首的方式轮替随机播放此成员点的歌。
-如果希望完全随机，可以在管理员面板中切换，此外，也可以设置随机时是否会随机到不在线成员的歌曲。
-
----
-
-## 投票切歌
-管理员面板可以开启投票切歌，开启后，只有当选择切歌的人数超过设置的阈值比例后才会切歌，此外，也可以设置在歌曲播放的前多少秒内无法投票。
-
----
-
-## 置顶
-在按成员轮替的随机播放中，播放列表会按成员分组，此时置顶逻辑有所变化。第一次点击置顶后，歌曲只会在该成员的列表中置顶，即轮替到该成员时，此歌曲优先播放。
-对已经置顶的歌曲再次点击置顶，才会全局置顶，即无视轮替，下一首 必定是指定歌曲。
-
----
-
-## 点赞
-播放时，点击中间的封面可以对当前歌曲点赞，会有对应的视觉效果。
-在搜索页面的LIKESONG选项卡下可以看到所有点赞的歌曲，可以重新添加到播放列表或者前往源页面。
-注意记录的点赞歌曲是本地保存的，清理浏览器缓存丢失记录。
-
----
-
-## 私人电台 / 私人DJ
-在管理员面板的"私人电台"模块开启后，可以接入网易云的推荐内容。
-
-**两种模式**（可随时切换）：
-*   **私人FM**：根据账号的收听习惯持续推荐歌曲。
-*   **私人DJ**：由 AI 主播语音点评/介绍歌曲，**先播放语音、再播放歌曲**。
-
-**三个功能开关**：
-*   **填充空白**：当播放队列没有有效歌曲时，不再从历史记录随机抽选，而是播放私人FM/DJ。
-*   **加入队列**：仅**随机播放**模式下生效，让私人FM 参与随机池——普通随机下它是一首"播完立即重新加入"的歌，公平随机下它被视为一个用户参与轮替。此功能**固定使用私人FM**，不应用私人DJ。
-*   **播放托管**：完全无视播放队列，只持续播放私人FM/DJ（期间点歌照常入队，关闭托管后接续播放）。
-
----
-
-## 管理员面板
-在聊天窗口输入//admin并输入管理员密码后，可以进入管理员面板修改配置。
-<img width="1254" height="823" alt="Image_2026-05-21_16-14-47_uvmklady ree" src="https://github.com/user-attachments/assets/9ea3ffac-0db0-434d-a972-642a8cec89bd" />
-
-* 修改部署时的配置参数。
-* 锁定播放，切歌，随机按钮以防止用户滥用。（建议保持播放按钮锁定，防止某一个用户因为卸下耳机等行为导致的自动暂停）
-* 随机播放与投票切歌相关配置。
-* 配置私人电台/私人DJ。
-* 开关直播流功能。
-* 更新歌曲源的凭证，或是启停歌曲源。
-* 对播放列表或者聊天记录进行清理。
-* 重置系统。
-
----
-
-## 历史记录
-播放过的歌曲会被加入历史记录，当没有歌曲播放时，会随机从历史记录中播放歌曲。
-
----
-
-## 闲置
-当没有任何成员连接时，播放会自动暂停。如果该状态保持20分钟，由于网易云的歌曲链接有时效，当前歌曲播放状态将被清空。
-
----
-
-## 直播流链接获取
-1. 确保已经管理员已经在管理员面板启用了直播流。
-2. 在聊天窗口中输入`//stream`
-3. 切换到系统日志窗口，即可看到自己的直播流链接。
-#### 注意，直播流使用FFmpeg，会占用更多性能，且有大量流量消耗。
-
----
-
-## Cookie凭证获取
-* **网易云**
-浏览器打开网易云音乐，登录，按F12开启控制台，选择网络，然后点击我的音乐，在控制台中寻找playlist开头的请求，然后找到Cookie，将所有内容复制。
-<img width="1604" height="1084" alt="image" src="https://github.com/user-attachments/assets/afa77005-aebd-4120-90f3-ccddb2370712" />
-
-* **bilibili**
-浏览器打开bilibili，登录，进入我的收藏页面，按F12开启控制台，选择网络，然后收藏夹翻页，在控制台中寻找list开头的请求，然后找到请求头中的 Cookie，将所有内容复制。
-<img width="1604" height="921" alt="Snipaste_2026-08-01_19-48-25" src="https://github.com/user-attachments/assets/4d9e9a29-e4d9-4e2f-877e-e22fde7b1f56" />
-
----
-
-## 本地开发指南
-
-### 前端 (music-party-web)
-
-1.  环境要求：Node.js 18+
-2.  进入目录并安装依赖：
-    ```bash
-    cd music-party-web
-    npm install
-    ```
-3.  启动开发服务器：
-    ```bash
-    npm run dev
-    ```
-4.  配置代理：`vite.config.js` 默认将 `/api` 和 `/ws` 代理到 `http://localhost:8080`。
-
-### 后端 (Java)
-
-1.  环境要求：JDK 21, Maven 3.x, 并已部署Netease Cloud Music Api。
-2.  配置：修改 `src/main/resources/application.yml` 或通过 IDEA 环境变量传入 `BILIBILI_COOKIE` 等配置。
-3.  运行：
-    ```bash
-    mvn spring-boot:run
-    ```
-
-### 完整构建
-
-建议直接使用 Docker 镜像进行生产环境运行。构建镜像请参考根目录下的 `Dockerfile`。
-
----
-
-## 免责声明
-
-*   本项目仅供学习交流使用，请勿用于商业用途。
-*   本项目涉及的第三方 API（网易云音乐、Bilibili）均为非官方接口，项目开发者不对 API 的可用性及账号风险负责。
-*   请尊重版权，支持正版音乐。
-
----
-
-## 贡献
-
-欢迎提交 Issue 和 Pull Request！无论是修复 Bug、新增功能还是优化文档。
-
-## License
-
-MIT License
+本项目为非破解版。VIP 曲目与高音质需要具有对应权益的合法账号凭证，实际可用内容由音源平台提供。
