@@ -2,14 +2,14 @@
   <div class="hidden">
     <audio
         ref="audioRef"
-        :src="audioSrc"
+        :src="player.nowPlaying?.music?.url"
         preload="auto"
         @error="handleError"
         @waiting="onWaiting"
         @stalled="onStalled"
         @loadstart="onLoadStart"
         @playing="onPlaying"
-        @canplay="onCanPlay"
+        @canplay="checkAutoPlay"
         @seeking="onSeeking"
         @seeked="handleSeeked"
         @ended="handleEnded"
@@ -20,7 +20,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, watch } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useUiStore } from '../stores/ui';
 import { useAudio } from '../composables/useAudio';
@@ -46,21 +46,6 @@ const {
   onPlaying
 } = useAudio(audioRef, player, () => ui.visualsSuspended, publishDesktopLyrics);
 
-// 记住最后一首有效 URL：服务器拉取下一首（nowPlaying=null）的间隙不硬断
-const lastGoodUrl = ref('');
-watch(() => player.nowPlaying?.music?.url, (url) => {
-  if (url) lastGoodUrl.value = url;
-});
-
-const audioSrc = computed(() => {
-  const current = player.nowPlaying?.music?.url;
-  if (current) return current;
-  // 服务器仍在加载下一首：继续播上一首，避免间隙中断
-  if (player.isLoading && lastGoodUrl.value) return lastGoodUrl.value;
-  // 服务器空闲：清空 src，音频自然停止
-  return '';
-});
-
 // 同步状态到 playerStore
 watch(isBuffering, (val) => {
   player.isBuffering = val;
@@ -73,10 +58,5 @@ watch(isErrorState, (val) => {
 watch([audioRef, () => ui.volume], ([audio, volume]) => {
   if (audio) audio.volume = volume;
 }, { flush: 'sync' });
-
-const onCanPlay = () => {
-  player.isBuffering = false;
-  checkAutoPlay();
-};
 
 </script>

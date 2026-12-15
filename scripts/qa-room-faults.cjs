@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {launchRoom,waitFor} = require('./qa-webui-room.cjs');
 const attempts=new Map(), fallback=new Set();
-let secondMedia=false, slowMedia=false;
+let secondMediaAt=0, slowMediaAt=0, slowRequests=0;
 function fixture(u,res,port) {
  const id=u.searchParams.get('id'), bv=u.searchParams.get('bvid');
  const send=obj=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(obj));return true;};
@@ -19,8 +19,8 @@ function fixture(u,res,port) {
  }
  if(u.pathname==='/x/web-interface/view')return send({code:0,data:{cid:77,title:bv,duration:120,owner:{name:'QA'},pic:''}});
  if(u.pathname==='/x/player/playurl')return send({code:0,data:{dash:{audio:[{id:30280,baseUrl:'http://127.0.0.1:'+port+'/media/'+bv}]}}});
- if(u.pathname==='/media/BVqa101'){slowMedia=true;return true;}
- if(u.pathname==='/media/BVqa102'){secondMedia=true;res.end('fixture');return true;}
+ if(u.pathname==='/media/BVqa101'){slowMediaAt ||= Date.now();slowRequests++;return true;}
+ if(u.pathname==='/media/BVqa102'){secondMediaAt ||= Date.now();res.end('fixture');return true;}
  return false;
 }
 
@@ -38,7 +38,7 @@ function fixture(u,res,port) {
   const skip=async()=>assert.equal((await r.api('/api/admin/player/action',{action:'SKIP'})).status,200);
   add('101');await playing('101');
   // Unrelated search timeout and media stall must leave ordinary playback live.
-  const search=r.api('/api/search/netease/slow');add('BVqa101','bilibili');await waitFor(()=>slowMedia,'first Bili media');add('BVqa102','bilibili');await queued('BVqa102');
+  const search=r.api('/api/search/netease/slow');add('BVqa101','bilibili');await waitFor(()=>slowMediaAt,'first Bili media');add('BVqa102','bilibili');await queued('BVqa102');
   for(const id of ['202','203','204','205']){
    add(id);await queued(id);if(id==='205'){add('303');await queued('303');}await new Promise(r=>setTimeout(r,1100));await skip();
    if(id!=='205'){
@@ -48,7 +48,9 @@ function fixture(u,res,port) {
    }
   }
   const response=await search;assert.equal(response.status,502);assert.match(response.data.message,/超时/);
-  await waitFor(()=>secondMedia,'following Bili download without releasing the stalled request',30000);
+  await waitFor(()=>secondMediaAt,'following Bili download without releasing the stalled request',30000);
+  assert.equal(slowRequests,1,'queued media must get its turn before the stalled download retries');
+  console.log('Following Bili media requested after',secondMediaAt-slowMediaAt,'ms');
   console.log('PASS: two clients recovered on primary 204/null/delay, skipped double-empty automatically; search bounded; stalled Bili download released its slot.');
  }finally{await r.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

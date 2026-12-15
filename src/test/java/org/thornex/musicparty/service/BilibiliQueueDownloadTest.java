@@ -28,11 +28,13 @@ import org.thornex.musicparty.service.api.NeteaseMusicApiService;
 import org.thornex.musicparty.service.stream.LiveStreamService;
 import org.thornex.musicparty.util.MessageFormatter;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -70,6 +72,36 @@ class BilibiliQueueDownloadTest {
     @AfterEach
     void stopCache() {
         if (cache != null) cache.cleanup();
+    }
+
+    @Test
+    void stalledPreloadYieldsToQueuedSongBeforeRetryingWithAFreshLink() throws Exception {
+        var first = Sinks.<ClientResponse>one();
+        var calls = new CopyOnWriteArrayList<String>();
+        var web = WebClient.builder().exchangeFunction(request -> {
+            String path = request.url().getPath();
+            calls.add(path);
+            if (path.equals("/slow-1")) {
+                reachedFirstDownload.countDown();
+                return first.asMono();
+            }
+            return Mono.just(ClientResponse.create(HttpStatus.OK).body("audio").build());
+        }).build();
+        cache = new LocalCacheService(web, event -> {
+            if (event instanceof DownloadStatusEvent status && status.getMusicId().equals("slow")
+                    && cache.getStatus("slow") == CacheStatus.COMPLETED) finished.countDown();
+        }, new AppProperties(), directory, Duration.ofMillis(10), Duration.ZERO);
+        cache.init();
+        cache.submitDownload("slow", Mono.fromSupplier(() -> new LocalCacheService.DownloadSource(
+                CDN + "/slow-" + resolutions.incrementAndGet(), ".m4a")), Map.of());
+        await(reachedFirstDownload);
+        cache.submitDownload("next", Mono.just(new LocalCacheService.DownloadSource(CDN + "/next", ".m4a")), Map.of());
+        assertEquals(CacheStatus.PENDING, cache.getStatus("next"));
+        first.tryEmitError(new TimeoutException("no media bytes"));
+        await(finished);
+        assertEquals(List.of("/slow-1", "/next", "/slow-2"), calls);
+        assertEquals(CacheStatus.COMPLETED, cache.getStatus("next"));
+        assertEquals("audio", Files.readString(directory.resolve("slow.m4a")));
     }
 
     @Test

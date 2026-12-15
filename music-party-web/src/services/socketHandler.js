@@ -151,6 +151,7 @@ export const createSocketCallbacks = () => {
         // 连接断开 (含异常断开)
         onDisconnect: () => {
             playerStore.connected = false;
+            playerStore.roomStateReady = false;
         },
 
         // STOMP 协议层错误 (如密码错误、Token失效、服务器内部错误等)

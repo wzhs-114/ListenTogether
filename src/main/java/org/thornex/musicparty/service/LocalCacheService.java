@@ -19,7 +19,6 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
-import reactor.util.retry.Retry;
 
 import java.io.File;
 import java.io.IOException;
@@ -32,7 +31,6 @@ import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 
@@ -45,7 +43,7 @@ public class LocalCacheService {
     private static final int MAX_RETRIES = 2;
     private final Path cacheDirectory;
     private final Duration cooldown;
-    private final Retry downloadRetry;
+    private final Duration retryDelay;
 
     // 内存中维护缓存文件的元数据
     private final Map<String, CacheEntry> cacheIndex = new ConcurrentHashMap<>();
@@ -82,10 +80,7 @@ public class LocalCacheService {
         this.appProperties = appProperties;
         this.cacheDirectory = cacheDirectory;
         this.cooldown = cooldown;
-        this.downloadRetry = Retry.backoff(MAX_RETRIES, retryDelay).jitter(0)
-                .maxBackoff(retryDelay.multipliedBy(2))
-                .filter(error -> BilibiliLoadFailure.classify(error).canRetry())
-                .onRetryExhaustedThrow((spec, signal) -> signal.failure());
+        this.retryDelay = retryDelay;
     }
 
     @Data
@@ -137,8 +132,9 @@ public class LocalCacheService {
                                     log.error("Unexpected download queue error: {}", e.getClass().getSimpleName());
                                     return Mono.empty(); // 吞掉异常，防止队列崩溃
                                 })
-                                // 🟢 关键：强制冷却时间，防止风控
+                                // 终态保留原有冷却。回到队尾的任务已经等待过重试间隔。
                                 .then(Mono.defer(() -> cacheIndex.get(task.musicId()) == task.entry()
+                                        && task.entry().getStatus() != CacheStatus.PENDING
                                         ? Mono.delay(cooldown) : Mono.empty()))
                 )
                 .subscribe();
@@ -168,11 +164,17 @@ public class LocalCacheService {
             if (previous != null && previous != CacheStatus.FAILED) return;
             cacheIndex.put(musicId, entry);
         }
+        enqueueTask(new DownloadTask(musicId, entry, source, headers));
+    }
+
+    private void enqueueTask(DownloadTask task) {
+        String musicId = task.musicId();
+        CacheEntry entry = task.entry();
         eventPublisher.publishEvent(new DownloadStatusEvent(this, musicId));
         boolean rejected;
         synchronized (this) {
             if (cacheIndex.get(musicId) != entry) return;
-            rejected = downloadQueue.tryEmitNext(new DownloadTask(musicId, entry, source, headers)).isFailure();
+            rejected = downloadQueue.tryEmitNext(task).isFailure();
             if (rejected) {
                 entry.setFailureReason(BilibiliLoadFailure.RESOLUTION);
                 entry.setStatus(CacheStatus.FAILED);
@@ -201,29 +203,39 @@ public class LocalCacheService {
             entry.setStatus(CacheStatus.DOWNLOADING);
         }
         eventPublisher.publishEvent(new DownloadStatusEvent(this, id));
-        AtomicInteger attempts = new AtomicInteger();
-
         return Mono.defer(() -> {
                     if (cacheIndex.get(id) != entry) return Mono.empty();
-                    attempts.incrementAndGet();
                     return task.source().timeout(DOWNLOAD_IDLE_LIMIT)
                             .switchIfEmpty(Mono.error(BilibiliLoadFailure.RESOLUTION.exception()))
                             .flatMap(src -> download(task, src));
                 })
-                .retryWhen(downloadRetry)
-                .takeUntilOther(entry.cancelled.asMono())
-                .onErrorResume(error -> {
-                    BilibiliLoadFailure reason = BilibiliLoadFailure.classify(error);
+                .onErrorResume(error -> retryOrFail(task, BilibiliLoadFailure.classify(error)))
+                .takeUntilOther(entry.cancelled.asMono());
+    }
+
+    private Mono<Void> retryOrFail(DownloadTask task, BilibiliLoadFailure reason) {
+        String id = task.musicId();
+        CacheEntry entry = task.entry();
+        synchronized (this) {
+            if (cacheIndex.get(id) != entry || entry.getStatus() != CacheStatus.DOWNLOADING) return Mono.empty();
+            int retries = entry.getRetryCount();
+            if (reason.canRetry() && retries < MAX_RETRIES) {
+                // 每次只占用一次串行下载机会。保留退避和取消，随后让已排队的歌曲先下载。
+                return Mono.delay(retryDelay.multipliedBy(1L << retries)).then(Mono.fromRunnable(() -> {
                     synchronized (this) {
-                        if (cacheIndex.get(id) != entry || entry.getStatus() != CacheStatus.DOWNLOADING) return Mono.empty();
-                        entry.setFailureReason(reason);
-                        entry.setRetryCount(attempts.get() - 1);
-                        entry.setStatus(CacheStatus.FAILED);
+                        if (cacheIndex.get(id) != entry) return;
+                        entry.setRetryCount(retries + 1);
+                        entry.setStatus(CacheStatus.PENDING);
                     }
-                    log.warn("Bilibili cache failed for {} after {} attempt(s): {}", id, attempts.get(), reason);
-                    eventPublisher.publishEvent(new DownloadStatusEvent(this, id));
-                    return Mono.empty();
-                });
+                    enqueueTask(task);
+                }));
+            }
+            entry.setFailureReason(reason);
+            entry.setStatus(CacheStatus.FAILED);
+        }
+        log.warn("Bilibili cache failed for {} after {} attempt(s): {}", id, entry.getRetryCount() + 1, reason);
+        eventPublisher.publishEvent(new DownloadStatusEvent(this, id));
+        return Mono.empty();
     }
 
     private Mono<Void> download(DownloadTask task, DownloadSource source) {

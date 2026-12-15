@@ -55,16 +55,14 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
     let suppressCorrectionUntil = 0;
     let nextDriftCorrectionAt = 0;
 
-    // === 服务器 seek 对齐 ===
-    // 仅当 PlayerState.seekRevision 变化（= 有一次成功 seek）时强制应用服务器目标位置；
-    // 普通播放仍沿用下方 2s / 200ms 的纠偏阈值，避免正常播放被频繁打断。
-    let lastSeekRevision = Number.isFinite(Number(playerStore.seekRevision)) ? Number(playerStore.seekRevision) : 0;
-    let lastSeekPlaybackId = playerStore.playbackId || '';
-    let pendingSeekTarget = null; // { playbackId, revision, targetMs }
+    // 目标只属于当前播放会话。等元数据的过程中房间仍在走，真正定位时再读进度。
+    let pendingAlignment = '';
+    let waitingForData = false;
+    let heldSession = 0;
 
     const getAudio = () => audioRef.value;
     const readPlaybackProgress = (audio = getAudio(), targetMs = playerStore.getCurrentProgress()) => {
-        if (!playerStore.nowPlaying && !playerStore.isLoading) return 0;
+        if (!playerStore.nowPlaying) return 0;
         return audio && !audio.paused ? audio.currentTime * 1000 : targetMs;
     };
 
@@ -124,51 +122,24 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
         return actual === toAbsoluteUrl(expected);
     };
 
-    const applyServerSeekTarget = (playbackId, revision) => {
+    const flushPendingAlignment = () => {
+        if (!pendingAlignment || !playerStore.roomStateReady || !audioMatchesCurrentSource()) return;
         const audio = getAudio();
-        if (!audio || !playerStore.nowPlaying) return;
-        const targetMs = playerStore.getCurrentProgress();
-        if (!Number.isFinite(targetMs)) return;
-        // Give a deliberate seek time to settle without a second, automatic seek.
-        nextDriftCorrectionAt = Date.now() + DRIFT_CORRECTION_COOLDOWN_MS;
-
-        if (audio.readyState >= 1) {
+        if (audio.readyState < 1) return;
+        const targetMs = getTargetMs();
+        // 显式拖动无视误差阈值。起播和重连时略过微小误差，避免无意义的 Range 请求。
+        if (pendingAlignment === 'seek' || Math.abs(audio.currentTime * 1000 - targetMs) > 200) {
             try {
                 audio.currentTime = targetMs / 1000;
-            } catch (e) {
-                // 某些媒体状态暂时不可 seek，等 ready 后由 flush 再试
-                pendingSeekTarget = { playbackId, revision, targetMs };
-                return;
+            } catch {
+                return; // 尚不能定位，等 canplay 或下个 tick
             }
-            playerStore.localProgress = Math.round(targetMs);
-        } else {
-            // 音频尚未 ready：记录目标，在 canplay 后应用一次
-            pendingSeekTarget = { playbackId, revision, targetMs };
+            nextDriftCorrectionAt = Date.now() + DRIFT_CORRECTION_COOLDOWN_MS;
+            if (recovery.isAttempting()) recoveryAlignment.done = true;
+            playerStore.localProgress = targetMs;
+            recordDiagnostics('align', pendingAlignment, {}, true);
         }
-    };
-
-    const flushPendingSeekTarget = () => {
-        if (!pendingSeekTarget) return;
-        const pending = pendingSeekTarget;
-        // 防旧目标覆盖新曲：播放标识或版本已变化就丢弃
-        if (pending.playbackId !== playerStore.playbackId
-            || pending.revision !== playerStore.seekRevision
-            || !playerStore.nowPlaying) {
-            pendingSeekTarget = null;
-            return;
-        }
-        const audio = getAudio();
-        if (!audio) return;
-        if (audio.readyState < 1) return;
-        pendingSeekTarget = null;
-        const targetMs = playerStore.getCurrentProgress();
-        if (!Number.isFinite(targetMs)) return;
-        try {
-            audio.currentTime = targetMs / 1000;
-        } catch (e) {
-            return;
-        }
-        playerStore.localProgress = Math.round(targetMs);
+        pendingAlignment = '';
     };
 
     // 恢复尝试成功后只做一次“跟房间当前位置”的对齐；不要和 200ms 纠偏抢。
@@ -290,7 +261,10 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
     // 尝试播放并处理浏览器拦截；play() resolve 不等于恢复成功，只有实际时间前进才算。
     const safePlay = async () => {
         const audio = getAudio();
-        if (!audio || !playerStore.nowPlaying || playerStore.isPaused || playerStore.localBufferHold) return;
+        if (!playerStore.roomStateReady || !audioMatchesCurrentSource()
+            || playerStore.isPaused || playerStore.localBufferHold) return;
+        flushPendingAlignment();
+        if (pendingAlignment) return;
         const seq = ++playSeq;
         const epoch = sessionEpoch;
 
@@ -320,6 +294,7 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
     const performRecoveryAttempt = (attempt, reason) => {
         const audio = getAudio();
         if (!audio || !playerStore.nowPlaying?.music?.url) return;
+        waitingForData = false;
         recoveryAlignment = { attempt, done: false };
         isErrorState.value = false;
         isBuffering.value = true;
@@ -358,7 +333,7 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
             isErrorState.value = false;
             isBuffering.value = false;
             retryCount.value = 0;
-            flushPendingSeekTarget();
+            flushPendingAlignment();
             recordDiagnostics('success', 'recovery', { attempt: 0 }, true);
             return;
         }
@@ -381,7 +356,9 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
         recoveryAlignment = { attempt: 0, done: false };
         suppressCorrectionUntil = 0;
         nextDriftCorrectionAt = 0;
-        pendingSeekTarget = null;
+        pendingAlignment = 'start';
+        waitingForData = false;
+        playerStore.localBufferHold = false;
         recovery.startSession({ now: Date.now(), currentTimeMs: 0 });
         sessionStartedAt = Date.now();
         retryCount.value = 0;
@@ -391,12 +368,17 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
 
     // === 1. 监听资源加载 (canplay/seeked) ===
     const checkAutoPlay = () => {
-        if (!playerStore.nowPlaying) return;
+        if (!playerStore.roomStateReady || !audioMatchesCurrentSource()) return;
         isBuffering.value = false;
         clearTimeout(endedTimer);
 
-        // 服务端 seek 目标若因音频未 ready 被暂存，在 canplay 后应用一次
-        flushPendingSeekTarget();
+        // 短暂断流后也要追上房间，不能一直带着低于常规纠偏阈值的延迟播放。
+        if (waitingForData && !pendingAlignment && !playerStore.localBufferHold && !playerStore.isPaused
+            && !recovery.isAttempting() && Date.now() >= nextDriftCorrectionAt) {
+            pendingAlignment = 'refill';
+        }
+        waitingForData = false;
+        flushPendingAlignment();
         maybeAlignRecoveryTarget();
 
         if (playerStore.isPaused) {
@@ -458,14 +440,16 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
         const now = Date.now();
         playSeq += 1;
         if (held) {
+            heldSession = sessionEpoch;
             localHoldSince = now;
             audio.pause();
             recovery.notePaused({ now, currentTimeMs: audio.currentTime * 1000, paused: true });
             recordDiagnostics('local-hold', 'buffer', {}, true);
-        } else {
+        } else if (heldSession === sessionEpoch) {
             recovery.notePaused({ now, currentTimeMs: audio.currentTime * 1000, paused: playerStore.isPaused });
             if (playerStore.nowPlaying) {
-                applyServerSeekTarget(playerStore.playbackId, playerStore.seekRevision);
+                pendingAlignment = 'seek';
+                flushPendingAlignment();
                 if (isErrorState.value && !playerStore.isPaused) playerStore.requestAudioRetry();
                 else void safePlay();
             }
@@ -483,16 +467,11 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
         return `${playerStore.playbackId || ''}\u0000${music.id || ''}\u0000${music.url || ''}`;
     };
 
-    const applyPlaybackChange = ([key, loading]) => {
+    const applyPlaybackChange = ([key, revision, ready], [, previousRevision, wasReady]) => {
         const music = playerStore.nowPlaying?.music;
 
-        // 服务器短暂 nowPlaying=null 且 isLoading：保留 lastGoodUrl 与当前会话，
-        // 不要清 src、不要打断上一首，也不要把恢复会话判死。
+        // SKIP 已作废上一轮播放。即使下一首还在等音源，也不能续播旧歌。
         if (!music) {
-            if (loading) {
-                recordDiagnostics('playback-null', 'session');
-                return;
-            }
             if (lastPlaybackKey === '' && !lastMusic) return;
             lastPlaybackKey = '';
             lastMusic = null;
@@ -503,6 +482,8 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
             endedTrackId = null;
             endedPlaybackId = '';
             recovery.stopSession();
+            waitingForData = false;
+            pendingAlignment = '';
             recoveryAlignment = { attempt: 0, done: false };
             suppressCorrectionUntil = 0;
             isBuffering.value = false;
@@ -514,7 +495,24 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
             return;
         }
 
-        if (key === lastPlaybackKey) return;
+        const audio = getAudio();
+        if (key === lastPlaybackKey) {
+            if (!ready) {
+                // 已连续播放的缓冲可继续听，断流的音频则等重连后的首份状态再起播。
+                playSeq += 1;
+                if (audio && (audio.seeking || audio.readyState <= 2)) audio.pause();
+                return;
+            }
+            // 断线期间不计算无进展时间，避免重连后立即重载刚刚恢复的媒体。
+            if (!wasReady && audio) {
+                recovery.notePaused({ currentTimeMs: audio.currentTime * 1000,
+                    paused: playerStore.isPaused || playerStore.localBufferHold });
+            }
+            pendingAlignment = revision !== previousRevision ? 'seek' : 'reconnect';
+            flushPendingAlignment();
+            if (!wasReady && audio?.paused && !isErrorState.value) void safePlay();
+            return;
+        }
 
         const previousMusic = lastMusic;
         const sameSource = !!previousMusic
@@ -524,23 +522,18 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
         lastMusic = music;
 
         resetPlaybackSession('track-change');
-        const audio = getAudio();
         const hasLiveAudio = !!audio && !audio.paused && audio.readyState >= 2;
         // 同一 URL 只换 playbackId 时音频可能仍在播；此时不要把界面锁进“缓冲中”。
         isBuffering.value = !playerStore.isPaused && (!sameSource || !hasLiveAudio);
 
-        if ('mediaSession' in navigator) {
-            navigator.mediaSession.metadata = new MediaMetadata({
-                title: music.name,
-                artist: music.artists.join(' / '),
-                artwork: [{ src: music.coverUrl, sizes: '512x512', type: 'image/png' }]
-            });
-        }
         updateMediaSession();
         notifyAndroidShell();
 
-        // 同一 URL 的重播/新 playbackId 不会让浏览器自动重载；结束时显式重载。
-        if (sameSource && audio && (audio.ended || (audio.paused && !playerStore.isPaused))) {
+        // 同 URL 重播不会触发新的 src 加载，仍要按新 playbackId 定位。
+        if (sameSource && audio && !audio.ended && !audio.error) {
+            flushPendingAlignment();
+            if (audio.paused) void safePlay();
+        } else if (sameSource && audio) {
             try {
                 audio.load();
             } catch (error) {
@@ -552,7 +545,8 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
         }
     };
 
-    watch([getPlaybackKey, () => playerStore.isLoading], applyPlaybackChange, { immediate: true });
+    watch([getPlaybackKey, () => playerStore.seekRevision, () => playerStore.roomStateReady],
+        applyPlaybackChange, { immediate: true });
 
     // === 4. 错误重试：由恢复控制器决定次数/间隔，不再用裸 1.5s timer ===
     const handleError = () => {
@@ -605,6 +599,12 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
     // === 6. 媒体事件：只更新 UI/诊断；超时由 200ms 时间看门狗决定 ===
     const onWaiting = () => {
         if (!playerStore.nowPlaying) return;
+        const audio = getAudio();
+        if (!playerStore.roomStateReady) {
+            audio?.pause();
+            return;
+        }
+        if (audio && !audio.seeking && audio.currentTime > 0) waitingForData = true;
         recovery.noteWaiting();
         if (playerStore.isPaused || recovery.isExhausted() || isErrorState.value) return;
         isBuffering.value = true;
@@ -642,7 +642,7 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
 
     const onPlaying = () => {
         isBuffering.value = false;
-        flushPendingSeekTarget();
+        flushPendingAlignment();
         recordDiagnostics('playing', 'media');
     };
 
@@ -719,19 +719,17 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
 
             if (!playerStore.nowPlaying) {
                 publishDesktopLyrics();
-                // 服务器短暂 null 但 isLoading：AudioEngine 仍保留 lastGoodUrl，
-                // 进度继续跟随实际音频，不要显示成 0 并打断下一首。
-                if (!visualsSuspended()) playerStore.localProgress = readPlaybackProgress(audio, 0);
+                if (!visualsSuspended()) playerStore.localProgress = 0;
                 return;
             }
 
             // 0. 若存在暂存的服务器 seek 目标，且音频已 ready，则补应用
-            flushPendingSeekTarget();
+            flushPendingAlignment();
 
             // 1. 获取理论上的正确进度
             const targetTime = playerStore.getCurrentProgress();
             const localHold = playerStore.localBufferHold;
-            if (localHold && audio && !isErrorState.value && audioMatchesCurrentSource() &&
+            if (playerStore.roomStateReady && localHold && audio && !isErrorState.value && audioMatchesCurrentSource() &&
                 canResumeLocalHold(audio.buffered, targetTime, now - localHoldSince, playerStore.isPaused)) {
                 playerStore.localBufferHold = false;
             }
@@ -739,6 +737,7 @@ export function useAudio(audioRef, playerStore, visualsSuspended, publishDesktop
             // 2. 后台不持续发布 UI 进度，音频和系统媒体控件仍用实际播放位置。
             if (!visualsSuspended()) playerStore.localProgress = readPlaybackProgress(audio, targetTime);
             publishDesktopLyrics();
+            if (!playerStore.roomStateReady) return;
 
             // 3. 强行同步逻辑 (纠偏)：恢复尝试/验证/对齐期间不抢媒体控制权。
             if (audio && !localHold && !audio.seeking && !isBuffering.value && !isErrorState.value

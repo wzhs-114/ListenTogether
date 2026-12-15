@@ -67,6 +67,8 @@ export const usePlayerStore = defineStore('player', () => {
     const seekPending = ref(null);
 
     const connected = ref(false);
+    // STOMP 已连接时，首份房间状态可能还没到。此时不能按断线前的进度恢复。
+    const roomStateReady = ref(false);
     const isLoading = ref(false);
     const streamListenerCount = ref(0);
     const streamActive = ref(false);
@@ -174,6 +176,7 @@ export const usePlayerStore = defineStore('player', () => {
     // === 3. Actions ===
 
     const syncState = (state) => {
+        roomStateReady.value = true;
         const prevPlaybackId = playbackId.value;
         const prevSeekRevision = seekRevision.value;
         const hasSeekRevisionField = Number.isFinite(Number(state.seekRevision));
@@ -418,7 +421,7 @@ export const usePlayerStore = defineStore('player', () => {
     return {
         nowPlaying, queue, isPaused, playMode, isShuffle, isRepeatOne, isFairShuffle, allowOfflineShuffle, config,
         isPauseLocked, isSkipLocked, isPlayModeLocked, isSeekLocked, playbackId, seekRevision,
-        connected, isLoading, lyricText, translatedLyricText, lyricStatus, lyricError,
+        connected, roomStateReady, isLoading, lyricText, translatedLyricText, lyricStatus, lyricError,
         seekPreviewMs, seekPending,
         localProgress, isBuffering, isErrorState, audioRetryNonce, localBufferHold, streamListenerCount, streamActive,
         isVoteSkipEnabled, voteSkipThreshold, voteSkipWaitTime, currentVotes, eligibleUsers,
