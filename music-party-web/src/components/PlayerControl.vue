@@ -1071,7 +1071,7 @@ onUnmounted(() => {
 .caption-info .feedback-room { color: rgb(var(--mp-room-like-ink, var(--mp-content))); }
 .caption-info .feedback-heart { color: rgb(var(--mp-heart-ink)); }
 .player-standard.with-caption {
-  margin: 0 4vw;
+  margin: 0 var(--room-right-inset, 4vw) 0 4vw;
   padding: 0;
   grid-template-columns: auto auto minmax(80px,1fr) auto auto;
   grid-template-areas: "transport elapsed track duration tools";

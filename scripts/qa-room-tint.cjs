@@ -22,7 +22,7 @@ function fixture(u,res) {
     res.end(JSON.stringify({code:200,...data}));
     return true;
 }
-const out = path.resolve(__dirname, '../.tools/qa/tint30');
+const out = path.resolve(__dirname, '../.tools/qa/gutter31');
 fs.mkdirSync(out, {recursive:true});
 const chrome = fs.readFileSync(process.env.QA_CHROME || path.join(__dirname,'../launcher/playerchrome.go'),'utf8')
     .split('const playerChromeScript = '+String.fromCharCode(96))[1].split(String.fromCharCode(96))[0];
@@ -91,6 +91,8 @@ async function test() {
         peer.send('/app/enqueue',{platform:'netease',musicId:'101'});
         await page.locator('.cover-caption #tutorial-source').waitFor();
         const red=await sample('red-dark');
+        await page.screenshot({path:path.join(out,(baseline?'old-':'new-')+'toolbar.png'),
+            clip:{x:1500,y:0,width:420,height:185}});
         await toggle();
         const off=await sample('off-dark');
         await toggle();
@@ -101,6 +103,33 @@ async function test() {
         await sample('red-light');
         peer.send('/app/enqueue',{platform:'netease',musicId:'102'});
         await peer.state(s=>s.queue.some(q=>q.music.id==='102'));
+        async function checkAlignment() {
+            const metrics=await page.evaluate(()=>{
+                const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+                const center=r=>(r.left+r.right)/2;
+                const windowButton=rect('.mp-window-chrome-maximise');
+                const settings=rect('.room-header button[aria-label="打开设置"]');
+                const queue=rect('.room-queue');
+                const tools=rect('.player-right');
+                return {width:innerWidth, height:innerHeight, windowX:center(windowButton), settingsX:center(settings),
+                    right:innerWidth-settings.right, queue:queue.width ? innerWidth-queue.right : null, tools:innerWidth-tools.right};
+            });
+            console.log('alignment',JSON.stringify(metrics));
+            assert(Math.abs(metrics.windowX-metrics.settingsX)<0.5,'settings and maximise centres');
+            if(metrics.width>=1024) {
+                assert(metrics.queue!==null && Math.abs(metrics.queue-metrics.right)<0.5,'queue right edge');
+                assert(Math.abs(metrics.tools-metrics.right)<0.5,'volume right edge');
+            } else assert.equal(metrics.queue,null,'narrow windows use the queue drawer');
+        }
+        if(!baseline) {
+            for(const [width,height] of [[1024,720],[1366,768],[2560,1440],[1920,1032]]) {
+                await page.setViewportSize({width,height});
+                await page.locator('.player-standard.with-caption').waitFor();
+                await checkAlignment();
+            }
+            await page.locator('.room-queue .chat-entry').click();
+            await page.getByRole('button',{name:'关闭房间聊天'}).click();
+        }
         await room.api('/api/admin/player/action',{action:'SKIP'});
         await peer.state(s=>s.nowPlaying?.music.id==='102'&&!s.isLoading);
         await sample('gold-light');
@@ -112,9 +141,15 @@ async function test() {
         await page.waitForTimeout(900);
         assert.equal(await page.locator('.immersive-root').evaluate(el=>el.getBoundingClientRect().y),0);
         await page.locator('#tutorial-immersive-exit').click();
+        await page.setViewportSize({width:1023,height:720});
+        await page.locator('.room-header').waitFor();
+        assert.equal(await page.locator('.room-queue').isVisible(),false);
+        await page.getByRole('button',{name:'播放队列',exact:true}).click();
+        await page.getByRole('button',{name:'关闭列表'}).click();
         await page.setViewportSize({width:900,height:560});
         await page.locator('.room-header').waitFor();
         await sample('small');
+        if(!baseline)await checkAlignment();
         assert((await page.locator('.room-header').boundingBox()).y>=48);
         await page.locator('.mp-window-chrome-button').first().click();
         await page.locator('.mp-window-chrome').dblclick({position:{x:350,y:22}});

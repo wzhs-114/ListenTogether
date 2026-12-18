@@ -161,9 +161,21 @@ html[data-theme="dark"] .standard-room.cover-tint {
   --wash-left: .68;
   --wash-right: .46;
 }
+@media (min-width: 900px) {
+  .standard-room {
+    --room-tool-size: 2rem;
+    --room-right-inset: min(4vw, 52px);
+  }
+  /* The native maximise button is centred 8 + 40 + 2 + 20px from the right. */
+  html.mp-window-chrome-inset .standard-room {
+    --room-right-inset: calc(70px - var(--room-tool-size) / 2);
+  }
+  .room-header { padding-right: var(--room-right-inset); }
+  .room-header .room-icon { width: var(--room-tool-size); height: var(--room-tool-size); }
+}
 .room-queue {
   width: clamp(250px, 23vw, 370px);
-  margin: 14px 4vw 22px 0;
+  margin: 14px var(--room-right-inset) 22px 0;
   background: rgb(var(--mp-surface) / .55);
   border: 1px solid rgb(var(--mp-title) / .11);
   border-radius: 22px;
@@ -171,7 +183,7 @@ html[data-theme="dark"] .standard-room.cover-tint {
 @media (min-width: 900px) and (min-height: 620px) {
   .room-header { margin-block: 14px; }
   .room-header .room-primary { height: 38px; padding-inline: 18px; font-size: 14px; }
-  .room-header .room-icon { width: 36px; height: 36px; }
+  .standard-room { --room-tool-size: 36px; }
   #tutorial-rename-mobile { background: transparent; font-size: 13px; }
   #tutorial-rename-mobile:hover { background: rgb(var(--mp-surface) / .65); }
 }
