@@ -271,10 +271,13 @@ export function useSceneTransition({ scene, src, status }, options = {}) {
         layers.value = [];
     });
 
-    watch(scene, (next) => {
+    watch(scene, (next, previous) => {
         if (!next) return;
         targetScene = next;
-        animateTo(next);
+        // A theme flip changes the text immediately. Do not leave a light wash
+        // behind the new light text while the cover transition catches up.
+        if (next.roomTheme && previous?.roomTheme && next.roomTheme !== previous.roomTheme) snapTo(next);
+        else animateTo(next);
     }, { immediate: true });
 
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {

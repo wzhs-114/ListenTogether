@@ -15,6 +15,8 @@ import assert from 'node:assert/strict';
 
 import {
     buildScene,
+    standardRoomScene,
+    mixRgb,
     contrastRatio,
     createSceneCache,
     interpolateScene,
@@ -393,4 +395,32 @@ test('亮底自动改用深色文字（对比度仍达标）', () => {
 test('useCoverPalette 模块可加载（浏览器 API 只在函数内部使用）', async () => {
     const module = await import('../src/composables/useCoverPalette.js');
     assert.equal(typeof module.useCoverPalette, 'function');
+});
+
+test('standard room keeps warm dark covers distinct without altering the shared scene', () => {
+    const red = buildScene(sampleCoverRegions(fill(W,H,() => [94,25,28]), W,H));
+    const gold = buildScene(sampleCoverRegions(fill(W,H,() => [221,202,179]), W,H));
+    const before = structuredClone(red);
+    const warm = standardRoomScene(red,true).left;
+    const amber = standardRoomScene(gold,true).left;
+    assert.ok(warm.r - warm.b > 45 && amber.g - warm.g > 20);
+    assert.deepEqual(red,before);
+    assert.equal(standardRoomScene(null,true),null);
+    const fallback = sceneFromTheme();
+    assert.equal(standardRoomScene(fallback,false),fallback);
+});
+
+test('standard gradient endpoints preserve contrast in both themes, including grayscale covers', () => {
+    for (const rgb of [[0,0,0],[245,245,245],[220,0,0],[0,220,0],[0,0,220],[0,200,200],[220,0,200],[210,200,0]]) {
+        const base = buildScene(sampleCoverRegions(fill(W,H,() => rgb), W,H));
+        for (const dark of [true,false]) {
+            const scene = standardRoomScene(base,dark);
+            const background = dark ? {r:11,g:14,b:21} : {r:244,g:246,b:250};
+            const title = dark ? {r:232,g:238,b:252} : {r:15,g:23,b:42};
+            const secondary = dark ? {r:181,g:190,b:210} : {r:70,g:82,b:102};
+            const canvas = mixRgb(mixRgb(background, scene.right, dark ? .46 : .44), scene.left, dark ? .68 : .72);
+            assert.ok(contrastRatio(canvas,title) >= 7, JSON.stringify(canvas));
+            assert.ok(contrastRatio(canvas,secondary) >= 4.5, JSON.stringify(canvas));
+        }
+    }
 });

@@ -917,6 +917,25 @@ function hsvToRgb(h, s, v) {
     };
 }
 
+// Standard playback composites translucent gradients over the user's own theme.
+// Use the original cover hues here. The low-value colors for a full-bleed
+// immersive background would be darkened twice under these gradients.
+export function standardRoomScene(scene, dark) {
+    if (!scene || scene.source === 'theme') return scene;
+    const representative = scene.representative?.color;
+    function tint(raw, fallback) {
+        const sample = raw || fallback;
+        const { h, s } = rgbToHsv(sample.r, sample.g, sample.b);
+        if (scene.neutral || s < 0.09) return dark ? { r: 52, g: 55, b: 62 } : { r: 220, g: 224, b: 230 };
+        const saturation = clamp(s * 1.25 + 0.14, 0.26, 0.78);
+        if (!dark) return hsvToRgb(h, saturation * 0.32, 0.97);
+        return capLuminanceByScale(hsvToRgb(h, saturation, 0.45), 0.084);
+    }
+    const left = tint(scene.raw?.left, representative || scene.left);
+    const right = tint(scene.raw?.right, representative || scene.right);
+    return { ...scene, left, right, base: right, roomTheme: dark ? 'dark' : 'light' };
+}
+
 function deriveSoftWash(hue, saturation, targetLuminance) {
     const sat = clamp(Number(saturation) || 0, 0, 0.3);
     const target = clamp(Number(targetLuminance) || 0, 0.12, 0.5);

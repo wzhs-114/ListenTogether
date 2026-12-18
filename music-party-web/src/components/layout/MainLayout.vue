@@ -125,7 +125,7 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
     </div>
 
     <Transition name="slide-fade">
-      <div v-if="uiStore.activeDrawer" class="absolute inset-0 z-[80] flex" @keydown.esc="uiStore.closeDrawer()">
+      <div v-if="uiStore.activeDrawer" class="room-modal-inset absolute inset-0 z-[80] flex" @keydown.esc="uiStore.closeDrawer()">
         <div class="flex-1 bg-scrim/35 backdrop-blur-[2px]" @click="uiStore.closeDrawer()"></div>
         <section class="flex h-full w-[340px] max-w-[90vw] flex-col border-l border-line bg-surface shadow-2xl"
                  role="dialog" aria-modal="true" aria-labelledby="drawer-heading">
@@ -149,9 +149,17 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
   background-image: linear-gradient(135deg, rgb(var(--mp-surface)), transparent 80%);
 }
 .standard-room.cover-tint {
+  --mp-muted: 70 82 102;
+  --wash-left: .72;
+  --wash-right: .44;
   background-image:
-    radial-gradient(80% 100% at 18% 42%, rgb(var(--mp-scene-left, var(--mp-bg)) / .21), transparent 82%),
-    radial-gradient(65% 85% at 60% 66%, rgb(var(--mp-scene-right, var(--mp-bg)) / .17), transparent);
+    radial-gradient(70% 96% at 14% 35%, rgb(var(--mp-scene-left, var(--mp-bg)) / var(--wash-left)), transparent 94%),
+    radial-gradient(66% 98% at 66% 61%, rgb(var(--mp-scene-right, var(--mp-bg)) / var(--wash-right)), transparent);
+}
+html[data-theme="dark"] .standard-room.cover-tint {
+  --mp-muted: 181 190 210;
+  --wash-left: .68;
+  --wash-right: .46;
 }
 .room-queue {
   width: clamp(250px, 23vw, 370px);

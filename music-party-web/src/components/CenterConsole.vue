@@ -194,7 +194,7 @@ import { usePlayerStore } from '../stores/player';
 import { useUserStore } from '../stores/user';
 import { useSettingsStore } from '../stores/settings';
 import { buildLyricLines } from '../utils/parser';
-import { createImmersiveScene, contrastRatio, mixRgb } from '../utils/scenePalette';
+import { createImmersiveScene, standardRoomScene, contrastRatio, mixRgb } from '../utils/scenePalette';
 import { composeCoverScene, coverBlendMask, coverShadeGradient } from '../utils/coverComposition';
 import { roomCoverKey } from '../composables/useRoomCover';
 import { useSceneTransition } from '../composables/useSceneTransition';
@@ -290,8 +290,8 @@ const {
   refreshing: coverRefreshing, refreshError: coverRefreshError, canRefresh: coverCanRefresh,
   refresh: refreshCover, notifyDisplayFailure, hasCoverSource
 } = inject(roomCoverKey);
-// 普通模式保持原 baseScene；仅沉浸派生融合场景，切模式仍走 useSceneTransition 的 700ms 变量过渡
-const scene = computed(() => !isImmersive.value ? coverScene.value
+// 普通模式单独调配半透明底色，沉浸与桌面歌词继续使用原始场景。
+const scene = computed(() => !isImmersive.value ? standardRoomScene(coverScene.value, settings.resolvedTheme === 'dark')
   : isCompact.value ? createImmersiveScene(coverScene.value) : composeCoverScene(coverScene.value));
 const { layers, reducedMotion, hasSettledLayer } = useSceneTransition({ scene, src, status });
 

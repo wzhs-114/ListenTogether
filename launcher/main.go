@@ -84,6 +84,7 @@ func runLauncherWindow() error {
 			app.startup(ctx)
 			close(started)
 		},
+		OnDomReady:    watchWebViewMemory,
 		OnBeforeClose: app.beforeClose,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: "cc0d6049-79e3-46c4-9db9-d36691411c02",

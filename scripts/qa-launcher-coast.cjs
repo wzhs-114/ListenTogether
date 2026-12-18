@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const dist = path.resolve(__dirname,'../launcher/frontend/dist');
-const shots = path.resolve(__dirname,'../.tools/qa/coast28');
+const shots = path.resolve(__dirname,'../.tools/qa/tint30/launcher');
 fs.mkdirSync(shots,{recursive:true});
 async function check(browser) {
   const page = await browser.newPage({ timezoneId:'Asia/Shanghai',viewport:{width:1280,height:720},colorScheme:'dark',reducedMotion:'reduce' });
@@ -21,9 +21,13 @@ async function check(browser) {
     const empty = async()=>({});
     let running=false;
     window.qaCalls=[];
+    window.qaPolls=0;
     window.runtime = {EventsOnMultiple:()=>()=>{}, ClipboardGetText:async()=>'http://127.0.0.1:8765/'};
     window.go = {main:{App:{LoadConfig:empty,GetVaultStatus:empty,GetShareAddresses:async()=>[],
-      GetServiceStatuses:async()=>({JAVA_SERVER:running,JAVA_READY:running,NETEASE_API:running,API_READY:running}),
+      GetServiceStatuses:async()=>{
+        window.qaPolls++;
+        return {JAVA_SERVER:running,JAVA_READY:running,NETEASE_API:running,API_READY:running};
+      },
       GetRemoteRoomState:empty,GetBilibiliLoginState:empty,
       JoinRemoteRoom:async url=>window.qaCalls.push(url),
       SaveConfig:async config=>window.qaCalls.push(config.adminPassword?'save':'empty'),
@@ -88,6 +92,20 @@ async function check(browser) {
   await button('停止一起听').click();
   await button('启动本机听歌房').waitFor();
   assert.deepEqual(await page.evaluate(()=>window.qaCalls),['save','start','player','stop']);
+  const polls=await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    return window.qaPolls;
+  });
+  await page.clock.runFor(6100);
+  assert.equal(await page.evaluate(()=>window.qaPolls),polls);
+  await page.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(2100);
+  assert.equal(await page.evaluate(()=>window.qaPolls),polls+2,'one immediate update, then one regular poll');
+  console.log('PASS launcher polling stops while hidden and resumes once on return');
   assert.deepEqual(errors,[]);
   console.log('PASS persisted manual choice, system mode, host and both settings panels');
 }

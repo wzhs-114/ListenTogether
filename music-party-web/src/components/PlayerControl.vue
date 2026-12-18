@@ -581,7 +581,7 @@ const roomClock = ref(Date.now());
 const { pause: stopRoomClock, resume: startRoomClock } = useIntervalFn(() => {
     roomClock.value = Date.now();
 }, 250, { immediate: false });
-watch(() => player.localBufferHold && player.connected && !player.isPaused, (active) => {
+watch(() => !ui.visualsSuspended && player.localBufferHold && player.connected && !player.isPaused, (active) => {
     if (active) {
         roomClock.value = Date.now();
         startRoomClock();

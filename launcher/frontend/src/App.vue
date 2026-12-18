@@ -117,14 +117,22 @@ onMounted(async()=>{
  disposeLogs=EventsOn('log',msg=>{
   logs.value.push({id:Date.now()+Math.random(),time:new Date().toLocaleTimeString(),text:msg});
   if(logs.value.length>500)logs.value.shift();
-  setTimeout(()=>{if(logContainer.value)logContainer.value.scrollTop=logContainer.value.scrollHeight;},20);
+  if(!document.hidden&&logContainer.value)nextTick(()=>{if(logContainer.value)logContainer.value.scrollTop=logContainer.value.scrollHeight;});
  });
  try{Object.assign(config,await LoadConfig());passwordSaved.value=!!config.adminPassword;rememberEndpoint();await refreshAddresses();await refreshStatus();if(hosting.value)side.value='host';}catch(e){fatal.value=true;report(e);}
  try{await refreshVault(true);}catch(e){report(e);}
+ if(!mounted)return;
  window.addEventListener('focus',onLauncherFocus);
- statusTimer=setInterval(()=>{if(!busy.value)refreshStatus();},2000);
+ document.addEventListener('visibilitychange',syncStatusTimer);
+ syncStatusTimer();
 });
-onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
+function syncStatusTimer(event){
+ clearInterval(statusTimer);
+ if(document.hidden)return;
+ if(event && !busy.value)refreshStatus();
+ statusTimer=setInterval(()=>{if(!busy.value&&!document.hidden)refreshStatus();},2000);
+}
+onUnmounted(()=>{document.removeEventListener('visibilitychange',syncStatusTimer);mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
 async function save(){
  const draft=biliDraft.value.trim(), replace=clearBiliCookie.value||!!draft;
  await SaveConfig({...JSON.parse(JSON.stringify(config)),biliCookie:clearBiliCookie.value?'':draft},replace);

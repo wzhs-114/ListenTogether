@@ -118,9 +118,7 @@ const playerChromeScript = `(function () {
     '  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);',
     '  mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);',
     '}',
-    '.mp-window-chrome.is-normal .mp-window-chrome-tint {',
-    '  -webkit-mask-image: none; mask-image: none;',
-    '}',
+    'html.mp-window-chrome-inset:has(#app .standard-room, #app .coast) .mp-window-chrome-tint { display:none; }',
     '.mp-window-chrome-controls {',
     '  position: relative; z-index: 1; display: flex; align-items: center;',
     '  gap: 2px; height: 100%; padding: 6px 8px 6px 4px; box-sizing: border-box;',
@@ -154,6 +152,10 @@ const playerChromeScript = `(function () {
     '  height: 100dvh; box-sizing: border-box;',
     '  padding-top: var(--mp-window-chrome-height); overflow: hidden;',
     '}',
+    /* Keep the native hit area clear, but paint the room and the welcome artwork
+       all the way to the top. Older pages and the bootstrap retain the old inset. */
+    'html.mp-window-chrome-inset #app:has(.standard-room, .coast) { padding-top: 0; }',
+    'html.mp-window-chrome-inset #app :is(.standard-room, .coast) { padding-top: var(--mp-window-chrome-height); }',
     'html.mp-window-chrome-inset #app > .h-screen { height: 100%; }',
     'html.mp-window-chrome-inset #app [class*="100dvh"] { height: 100%; }'
   ].join('\n');
@@ -439,6 +441,10 @@ const playerChromeScript = `(function () {
     for (var index = 0; index < records.length; index++) {
       var record = records[index];
       if (isChromeMutation(record)) continue;
+      // Progress bars, lyric ticks and queue rows do not affect the caption.
+      var target = record.target;
+      if (target !== root && target !== document.body && target.id !== 'app' &&
+          !(target.matches && target.matches('#app > .h-screen, #app > .h-screen > div[class*="100dvh"], .console-stage'))) continue;
       sawPageMutation = true;
       if (record.type === 'childList' &&
           ((record.target && record.target.id === 'app') ||
@@ -468,7 +474,7 @@ const playerChromeScript = `(function () {
       attributes: true, attributeFilter: ['style', 'data-theme']
     });
     new MutationObserver(onMutations).observe(document.body, {
-      attributes: true, attributeFilter: ['class', 'style'], subtree: true,
+      attributes: true, attributeFilter: ['class'], subtree: true,
       childList: true
     });
   } catch (error) {}

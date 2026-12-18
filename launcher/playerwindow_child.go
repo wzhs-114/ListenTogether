@@ -53,7 +53,10 @@ func runPlayerWindow(spec playerWindowSpec) error {
 			wails_runtime.EventsOn(ctx, desktopLyricsEvent, app.lyrics.receive)
 		}
 	}
-	opts.OnDomReady = app.onDomReady
+	opts.OnDomReady = func(ctx context.Context) {
+		watchWebViewMemory(ctx)
+		app.onDomReady(ctx)
+	}
 	opts.OnBeforeClose = func(context.Context) bool { return false }
 	opts.OnShutdown = app.stop
 	stopBranding := watchPlayerAudioSessions()

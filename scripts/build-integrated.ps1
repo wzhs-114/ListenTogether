@@ -23,8 +23,12 @@ if ([IO.Path]::GetFullPath($runtimeRoot).TrimEnd('\') -ne [IO.Path]::GetFullPath
 }
 & (Join-Path $PSScriptRoot 'fetch-cloudflared.ps1') -DestinationDirectory $targetRuntime
 $files = @(Get-IntegratedRuntimeFiles $targetRuntime)
+. (Join-Path $PSScriptRoot 'webview-memory.ps1')
+$priorDebug = $env:GODEBUG
+$priorFlags = $env:GOFLAGS
 Push-Location $launcherRoot
 try {
+    Enable-ListenTogetherWebviewBuild
     wails build -trimpath -platform windows/amd64 -tags split_runtime
     if ($LASTEXITCODE -ne 0) { throw '启动器构建失败' }
     go test -tags split_runtime ./...
@@ -40,4 +44,8 @@ try {
     $exe = Join-Path $output 'ListenTogether.exe'
     (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash | Set-Content -LiteralPath (Join-Path $output '.split-runtime-exe') -Encoding ascii
     Write-Host "构建完成：$exe（请保留同目录的 bin）"
-} finally { Pop-Location }
+} finally {
+    $env:GODEBUG = $priorDebug
+    $env:GOFLAGS = $priorFlags
+    Pop-Location
+}
