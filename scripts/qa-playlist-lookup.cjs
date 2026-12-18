@@ -3,32 +3,42 @@ const {chromium}=require('../.tools/qa/node_modules/playwright-core');
 const {launchRoom}=require('./qa-webui-room.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const out=path.resolve(__dirname,'../.tools/qa/coast28');
+const out=path.resolve(__dirname,'../.tools/qa/fast29');
 fs.mkdirSync(out,{recursive:true});
 const offsets=[];
 let queries=0,indexes=0,requestedKeyword;
 const trackIds=Array.from({length:1200},(_,i)=>({id:i+1}));
-const track=(id,name)=>({id,name:name||'沿途 · '+id,ar:[{name:'Low Tide Atlas'}],dt:120000,
+const titles={101:'潮汐以北',102:'雾中信号',103:'缓慢公转',104:'一盏灯的距离',1197:'回声尽头'};
+const track=(id,name)=>({id,name:name||titles[id]||'沿途 · '+id,ar:[{name:'Low Tide Atlas'}],dt:120000,
   al:{picUrl:'https://p1.music.126.net/qa-cover-'+id+'.png'}});
 function fixture(u,res){
   const param=k=>u.searchParams.get(k);
   let data;
   switch(u.pathname){
     case '/user/playlist':
-      data={playlist:[{id:99,name:'海边的晚风',trackCount:1200,coverImgUrl:track(1).al.picUrl}]};break;
+      data={playlist:[{id:99,name:'海边的晚风',trackCount:1200,coverImgUrl:track(1).al.picUrl},
+        {id:100,name:'林间小路',trackCount:150,coverImgUrl:track(2).al.picUrl}]};break;
     case '/playlist/track/all':{
       const start=Number(param('offset'));
       offsets.push(start);
-      data={songs:trackIds.slice(start,start+Number(param('limit'))).map(t=>track(t.id))};break;
+      const ids=param('id')==='100'?trackIds.slice(0,150):trackIds;
+      data={songs:ids.slice(start,start+Number(param('limit'))).map(t=>track(t.id))};break;
     }
-    case '/playlist/detail': indexes++;data={playlist:{trackIds}};break;
+    case '/playlist/detail': {
+      indexes++;
+      const count=param('id')==='100'?150:1200;
+      data={playlist:{trackIds:trackIds.slice(0,count),trackCount:count,
+        tracks:trackIds.slice(0,Math.min(150,count)).map(t=>track(t.id))}};
+      break;
+    }
     case '/search':
       requestedKeyword=param('keywords');
       queries++;
-      data={result:{songs:[track(9000,'回声尽头（歌单外）'),track(1197,'回声尽头')]}};break;
+      data={result:{songs:[track(9000,requestedKeyword+'（歌单外）'),
+        ...(requestedKeyword==='回声尽头'?[track(1197)]:[])]}};break;
     case '/song/detail': {
       const id=Number(param('ids')||param('id'));
-      data={songs:[track(id,({101:'潮汐以北',102:'雾中信号',103:'缓慢公转',104:'一盏灯的距离',1197:'回声尽头'})[id])]};break;
+      data={songs:[track(id)]};break;
     }
     case '/lyric':data={
       lrc:{lyric:'[00:00.00]我们沿着海岸走\n[00:12.00]把灯留给回程的船\n[00:24.00]等夜色漫过海岸\n[01:10.00]潮声替我们数着时间\n[01:25.00]远处还有一盏灯'},
@@ -134,6 +144,44 @@ async function verify(browser,room){
   await page.getByText('沿途 · 1',{exact:true}).waitFor();
   assert.equal(await page.locator('.picker-results').getByText('回声尽头',{exact:true}).count(),0);
   assert.equal(await page.locator('.queue-row').filter({hasText:'回声尽头'}).count(),1);
+  await page.waitForFunction(()=>document.querySelector('.room-toasts')?.childElementCount===0);
+  const field=page.getByLabel('在当前歌单内搜索歌名或歌手');
+  const results=page.locator('.picker-results');
+  const absent='一首不存在的歌';
+  const missStart=Date.now();
+  await field.fill(absent);
+  await results.getByText('快搜暂未找到，仍有曲目未核对').waitFor();
+  const missMs=Date.now()-missStart;
+  await shot('partial-miss');
+  assert.deepEqual(offsets,[0]);
+  assert.equal(queries,2);
+  assert.equal(await results.getByText(absent+'（歌单外）').count(),0);
+  console.log('PASS incomplete index miss in '+missMs+' ms, offsets '+JSON.stringify(offsets));
+  await field.fill('缓慢公转');
+  await results.getByText('缓慢公转',{exact:true}).waitFor();
+  assert.deepEqual(offsets,[0],'use local titles even when ranked search misses');
+  await field.fill('沿途 · 1199');
+  await results.getByText('快搜暂未找到，仍有曲目未核对').waitFor();
+  assert.deepEqual(offsets,[0]);
+  await button('继续搜索剩余曲目').click();
+  await results.getByText('沿途 · 1199',{exact:true}).waitFor();
+  await results.getByText(/已查完整张歌单/).waitFor();
+  assert.deepEqual(offsets,Array.from({length:25},(_,i)=>i*50));
+  console.log('PASS manual scan finds unranked song 1199 and completes');
+  await page.getByText('林间小路',{exact:true}).first().click();
+  await results.getByText('沿途 · 1',{exact:true}).waitFor();
+  const before={indexes,queries,pages:offsets.length};
+  const fullStart=Date.now();
+  await field.fill(absent);
+  await results.getByText('当前歌单中没有匹配的歌曲').waitFor();
+  const fullMs=Date.now()-fullStart;
+  await shot('complete-miss');
+  assert.equal(await button('继续搜索剩余曲目').count(),0);
+  const warm=Date.now();
+  await field.fill('沿途 · 149');
+  await results.getByText('沿途 · 149',{exact:true}).waitFor();
+  assert.deepEqual({indexes,queries,pages:offsets.length},{...before,indexes:before.indexes+1});
+  console.log('PASS complete index miss in '+fullMs+' ms, warm hit in '+(Date.now()-warm)+' ms, no global search or extra pages');
   await button('网易云音乐').click();
   await page.getByLabel('搜索关键词').waitFor();
   await button('点过的赞').click();
@@ -158,6 +206,12 @@ async function verify(browser,room){
       await page.getByLabel('在当前歌单内搜索歌名或歌手').fill('回声尽头');
       await page.locator('.picker-results').getByText('回声尽头',{exact:true}).waitFor();
       await shot('mobile-search');
+      const pagesBeforeMiss=offsets.length;
+      await field.fill(absent);
+      await results.getByText('快搜暂未找到，仍有曲目未核对').waitFor();
+      await shot('mobile-miss');
+      assert.equal(offsets.length,pagesBeforeMiss);
+      assert(await button('继续搜索剩余曲目').isVisible());
       await button('关闭搜索').click();
     }
     if(width<1024){

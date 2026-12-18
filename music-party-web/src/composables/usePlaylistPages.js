@@ -23,7 +23,11 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
     // Keep quick results separate: clearing the box must restore the browsing cursor.
     const candidates = shallowRef([]);
     const lookingUp = ref(false);
+    const lookupFailed = ref(false);
     const scanAll = ref(false);
+    // An index belongs to this open playlist only. Never persist it or move the browse cursor.
+    const fullIndex = shallowRef(null);
+    watch(playlist, () => { fullIndex.value = null; }, { flush: 'sync' });
     const visibleSongs = computed(() => {
         if (!searching.value) return songs.value;
         const matches = filterPlaylistSongs(songs.value, playlistKeyword.value);
@@ -39,11 +43,12 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
     const isLoadingMore = ref(false);
     const pageFailed = ref(false);
     const pagesScanned = ref(0);
-    const limitReached = computed(() => searching.value && hasMore.value && pagesScanned.value >= maxSearchPages);
-    const paused = computed(() => !!findCandidates && searching.value && hasMore.value && !scanAll.value
-        && !lookingUp.value && visibleSongs.value.length > 0);
-    const autoLoading = computed(() => lookingUp.value || (searching.value && hasMore.value
-        && !limitReached.value && !pageFailed.value && (loading.value || isLoadingMore.value)));
+    const searchComplete = computed(() => !hasMore.value || fullIndex.value !== null);
+    const limitReached = computed(() => searching.value && !searchComplete.value && pagesScanned.value >= maxSearchPages);
+    const paused = computed(() => !!findCandidates && searching.value && !searchComplete.value
+        && !scanAll.value && !lookingUp.value);
+    const autoLoading = computed(() => searching.value && !searchComplete.value && (lookingUp.value
+        || (!limitReached.value && !pageFailed.value && (loading.value || isLoadingMore.value))));
     let request;
 
     function isCurrent(current) {
@@ -121,16 +126,27 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
     }
 
     const loadMore = () => loadPages();
-    const continueSearch = () => { pagesScanned.value = 0; scanAll.value = true; };
+    const continueSearch = () => {
+        if (searchComplete.value || lookingUp.value) return;
+        pagesScanned.value = 0;
+        scanAll.value = true;
+    };
 
     watch(playlistKeyword, (word, _, onCleanup) => {
         candidates.value = [];
         scanAll.value = false;
         lookingUp.value = false;
+        lookupFailed.value = false;
         if (!findCandidates) return;
+        pagesScanned.value = 0;
         if (request?.automatic) cancelRequest();
         const current = playlist.value;
         if (!word.trim() || !isCurrent(current) || !hasMore.value) return;
+
+        if (fullIndex.value) {
+            candidates.value = filterPlaylistSongs(fullIndex.value, word);
+            return;
+        }
 
         const controller = new AbortController();
         const { signal } = controller;
@@ -138,12 +154,18 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
         const timer = setTimeout(async () => {
             try {
                 const result = await findCandidates(current, word.trim(), signal);
-                if (signal.aborted || !isCurrent(current) || !hasMore.value || !Array.isArray(result)) return;
-                const valid = result.filter(song => song?.id && song.id !== 'INVALID_SKIP'
-                    && song.platform === current.platform && Array.isArray(song.artists));
+                if (signal.aborted || !isCurrent(current) || !hasMore.value) return;
+                // Older rooms return a plain candidate array. An empty shortlist proves nothing.
+                const entries = Array.isArray(result) ? result : result?.songs;
+                if (!Array.isArray(entries)) throw new Error('Invalid playlist lookup');
+                const valid = entries.filter(song => song?.id && song.id !== 'INVALID_SKIP'
+                    && song.platform === current.platform && Array.isArray(song.artists) && song.name);
+                if (result.complete === true && valid.length && valid.length === entries.length) {
+                    fullIndex.value = valid;
+                }
                 candidates.value = filterPlaylistSongs(valid, word);
             } catch {
-                // Older rooms, timeouts and unavailable indexes fall back to the page scanner.
+                if (!signal.aborted && isCurrent(current)) lookupFailed.value = true;
             } finally {
                 if (!signal.aborted && isCurrent(current)) lookingUp.value = false;
             }
@@ -159,8 +181,8 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
         pagesScanned.value = 0;
         if (request?.automatic) cancelRequest();
     }, { flush: 'sync' });
-    watch([searching, playlist, hasMore, pageFailed, loading, isLoadingMore, limitReached, lookingUp, paused], () => {
-        if (lookingUp.value || paused.value) return;
+    watch([searching, playlist, hasMore, pageFailed, loading, isLoadingMore, limitReached, lookingUp, paused, searchComplete], () => {
+        if (searchComplete.value || lookingUp.value || paused.value) return;
         if (searching.value && !pageFailed.value && !limitReached.value && !loading.value && !isLoadingMore.value) {
             void loadPages({ automatic: true });
         }
@@ -168,6 +190,6 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
     onScopeDispose(leavePlaylist);
 
     return { currentPlaylistId, playlistKeyword, searching, visibleSongs, hasMore, isLoadingMore,
-        pageFailed, autoLoading, limitReached, lookingUp, paused, loadPlaylist, loadMore, continueSearch, isCurrent,
-        currentPlaylist: () => playlist.value };
+        pageFailed, autoLoading, limitReached, lookingUp, lookupFailed, paused, searchComplete,
+        loadPlaylist, loadMore, continueSearch, isCurrent, currentPlaylist: () => playlist.value };
 }

@@ -164,15 +164,71 @@ test('delayed candidate lookup cannot write into a newer query, clear or reopene
     assert.deepEqual(f.visibleSongs.value, filler);
 });
 
-test('older room or provider error resumes incremental scan, pausing at first matching page', async t => {
-    const hit = quickTrack('501', 'Target');
-    const f = setup(t, ({ offset }) => offset ? { songs: [hit], hasMore: true } : firstPage, {
-        debounceMs: 0, findCandidates: async () => { throw new Error('old room'); }
+for (const scenario of ['no match', 'old room', 'provider error', 'malformed response']) {
+    test(`${scenario} never starts a slow scan without explicit consent`, async t => {
+        const hit = quickTrack('501', 'Target');
+        const f = setup(t, ({ offset }) => offset ? { songs: [hit], hasMore: false } : firstPage, {
+            debounceMs: 0, findCandidates: async () => {
+                if (scenario === 'provider error') throw new Error('timeout');
+                if (scenario === 'malformed response') return '<!doctype html>';
+                return scenario === 'old room' ? [] : { songs: [], complete: false };
+            }
+        });
+        await f.loadPlaylist('10');
+        f.playlistKeyword.value = 'Target';
+        await tickSearch();
+        assert.deepEqual(f.calls.map(c => c.offset), [0]);
+        assert.equal(f.autoLoading.value, false);
+        assert.equal(f.paused.value, true);
+        assert.equal(f.lookupFailed.value, ['provider error', 'malformed response'].includes(scenario));
+        f.continueSearch();
+        await settle();
+        assert.deepEqual(f.calls.map(c => c.offset), [0, 50]);
+        assert.deepEqual(f.visibleSongs.value, [hit]);
+    });
+}
+
+test('a complete title index covers misses and new keywords without changing the browsing cursor', async t => {
+    let queries = 0;
+    const hit = quickTrack('99', 'Only in index');
+    const f = setup(t, () => firstPage, { debounceMs: 0, findCandidates: async () => {
+        queries++;
+        return { songs: [...filler.map(s => ({ ...s, platform: 'netease' })), hit], complete: true };
+    } });
+    await f.loadPlaylist('10');
+    f.playlistKeyword.value = 'absent';
+    await tickSearch();
+    assert.equal(f.searchComplete.value, true);
+    assert.equal(f.paused.value, false);
+    assert.deepEqual(f.visibleSongs.value, []);
+    f.playlistKeyword.value = 'index april';
+    assert.deepEqual(f.visibleSongs.value, [hit]);
+    f.playlistKeyword.value = '';
+    assert.deepEqual(f.visibleSongs.value, filler);
+    assert.equal(f.currentPlaylist().offset, 50);
+    assert.equal(f.calls.length, 1);
+    assert.equal(queries, 1);
+    await f.loadPlaylist('11');
+    f.playlistKeyword.value = 'absent';
+    await tickSearch();
+    assert.equal(queries, 2);
+});
+
+test('typing a new keyword cancels manual scanning and ignores the late page', async t => {
+    const pending = deferred();
+    const f = setup(t, ({ offset }) => offset ? pending.promise : firstPage, {
+        debounceMs: 0, findCandidates: async () => []
     });
     await f.loadPlaylist('10');
-    f.playlistKeyword.value = 'Target';
+    f.playlistKeyword.value = 'missing';
     await tickSearch();
-    assert.deepEqual(f.visibleSongs.value, [hit]);
+    f.continueSearch();
+    await settle();
+    f.playlistKeyword.value = 'another';
+    assert(f.calls[1].signal.aborted);
+    pending.resolve({ songs: [quickTrack('999', 'another')], hasMore: false });
+    await tickSearch();
+    assert.equal(f.paused.value, true);
+    assert.deepEqual(f.visibleSongs.value, []);
     assert.deepEqual(f.calls.map(c => c.offset), [0, 50]);
-    assert(f.paused.value);
 });

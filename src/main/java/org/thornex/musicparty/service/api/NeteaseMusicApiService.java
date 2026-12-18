@@ -12,6 +12,7 @@ import org.thornex.musicparty.dto.LyricsResponse;
 import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
+import org.thornex.musicparty.dto.PlaylistLookup;
 import org.thornex.musicparty.dto.UserSearchResult;
 import org.thornex.musicparty.exception.ApiRequestException;
 import reactor.core.publisher.Mono;
@@ -21,8 +22,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.stream.StreamSupport;
 
 @Service
@@ -178,26 +181,70 @@ public class NeteaseMusicApiService implements IMusicApiService {
 
     @Override
     public Mono<List<Music>> findPlaylistCandidates(String playlistId, String keyword) {
+        // Keep the original array contract for clients that only understand ranked hits.
+        return lookup(playlistId, keyword, false).map(PlaylistLookup::songs);
+    }
+
+    @Override
+    public Mono<PlaylistLookup> lookupPlaylist(String playlistId, String keyword) {
+        return lookup(playlistId, keyword, true);
+    }
+
+    private Mono<PlaylistLookup> lookup(String playlistId, String keyword, boolean includeIndex) {
         ensureConfigured();
-        // A search hit is never evidence of membership. Walk the ID index in playlist order,
-        // without fetching thousands of detailed track records or caching private playlists.
-        Mono<JsonNode> detail = getJson("playlist index", "/playlist/detail?id={id}&cookie={cookie}",
-                playlistId, getCookie());
-        return Mono.zip(detail, searchMusic(keyword), (json, candidates) -> {
-            JsonNode ids = json.path("playlist").path("trackIds");
-            if (json.path("code").asInt(200) != 200 || !ids.isArray()) return List.<Music>of();
-            var hits = new HashMap<String, Music>();
-            for (Music track : candidates) {
-                if (!track.id().isBlank()) hits.put(track.id(), track);
-            }
-            List<Music> matches = new ArrayList<>();
-            for (JsonNode item : ids) {
-                Music match = hits.remove(item.path("id").asText());
-                if (match != null) matches.add(match);
-                if (hits.isEmpty()) break;
-            }
-            return matches;
-        });
+        return getJson("playlist index", "/playlist/detail?id={id}&cookie={cookie}", playlistId, getCookie())
+                .flatMap(json -> {
+                    JsonNode playlist = json.path("playlist");
+                    JsonNode ids = playlist.path("trackIds");
+                    if (json.path("code").asInt(200) != 200 || !ids.isArray()) {
+                        return Mono.error(new ApiRequestException("网易云未返回歌单索引"));
+                    }
+
+                    // A large playlist can have thousands of IDs but only the first 1000 titles.
+                    var entries = new HashMap<String, Music>();
+                    if (includeIndex) {
+                        for (JsonNode track : playlist.path("tracks")) {
+                            Music song = playlistTrack(track);
+                            if (!song.id().isBlank() && !song.name().isBlank() && !song.artists().isEmpty()
+                                    && song.artists().stream().noneMatch(String::isBlank)) {
+                                entries.put(song.id(), song);
+                            }
+                        }
+                    }
+                    if (!ids.isEmpty() && ids.size() == playlist.path("trackCount").asInt(-1)
+                            && entries.size() >= ids.size()) {
+                        List<Music> ordered = inPlaylistOrder(ids, new HashMap<>(entries));
+                        if (ordered.size() == ids.size()) {
+                            return Mono.just(new PlaylistLookup(ordered, true));
+                        }
+                    }
+
+                    // Bound the partial response. The client applies its full multi-term filter.
+                    String first = keyword.strip().split("(?U)\\s+", 2)[0].toLowerCase(Locale.ROOT);
+                    entries.values().removeIf(song -> !song.name().toLowerCase(Locale.ROOT).contains(first)
+                            && song.artists().stream().noneMatch(a -> a.toLowerCase(Locale.ROOT).contains(first)));
+                    Mono<List<Music>> ranked = searchMusic(keyword);
+                    if (!entries.isEmpty()) {
+                        // A slow global search must not discard titles already present in the index.
+                        ranked = ranked.timeout(Duration.ofMillis(1500)).onErrorReturn(List.of());
+                    }
+                    return ranked.map(candidates -> {
+                        for (Music song : candidates) {
+                            if (!song.id().isBlank()) entries.putIfAbsent(song.id(), song);
+                        }
+                        return new PlaylistLookup(inPlaylistOrder(ids, entries), false);
+                    });
+                });
+    }
+
+    private static List<Music> inPlaylistOrder(JsonNode ids, Map<String, Music> entries) {
+        List<Music> matches = new ArrayList<>();
+        for (JsonNode item : ids) {
+            if (entries.isEmpty()) break;
+            Music match = entries.remove(item.path("id").asText());
+            if (match != null) matches.add(match);
+        }
+        return matches;
     }
 
     @Override
@@ -350,23 +397,17 @@ public class NeteaseMusicApiService implements IMusicApiService {
                     if (code != 200 || !jsonNode.path("songs").isArray()) {
                         throw new ApiRequestException("网易云歌单加载失败（" + code + "）");
                     }
-                    List<Music> musicList = new ArrayList<>();
-                    jsonNode.path("songs").forEach(song -> {
-                        JsonNode artistNode = song.has("artists") ? song.path("artists") : song.path("ar");
-                        List<String> artists = StreamSupport.stream(artistNode.spliterator(), false)
-                                .map(artist -> artist.path("name").asText())
-                                .toList();
-                        musicList.add(new Music(
-                                song.path("id").asText(),
-                                song.path("name").asText(),
-                                artists,
-                                song.path("dt").asLong(),
-                                PLATFORM,
-                                upgradeToHttps(song.path("al").path("picUrl").asText())
-                        ));
-                    });
-                    return musicList;
+                    return StreamSupport.stream(jsonNode.path("songs").spliterator(), false)
+                            .map(this::playlistTrack).toList();
                 });
+    }
+
+    private Music playlistTrack(JsonNode song) {
+        JsonNode artistNode = song.has("artists") ? song.path("artists") : song.path("ar");
+        List<String> artists = StreamSupport.stream(artistNode.spliterator(), false)
+                .map(artist -> artist.path("name").asText("")).toList();
+        return new Music(song.path("id").asText(""), song.path("name").asText(""), artists,
+                song.path("dt").asLong(), PLATFORM, upgradeToHttps(song.path("al").path("picUrl").asText()));
     }
 
     @Override

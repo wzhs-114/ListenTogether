@@ -63,6 +63,81 @@ class NeteaseMusicApiServiceTest {
     }
 
     @Test
+    void completeIndexSkipsGlobalSearchAndUsesPlaylistOrderEvenForAMiss() {
+        var api = indexedPlaylist("""
+                {"trackCount":2,"trackIds":[{"id":2},{"id":1}],"tracks":[
+                  {"id":1,"name":"山","ar":[{"name":"甲"}]},
+                  {"id":2,"name":"海","ar":[{"name":"乙"}]},
+                  {"id":9,"name":"歌单外","ar":[{"name":"丙"}]}]}
+                """, null);
+        var result = api.lookupPlaylist("10", "不存在").block();
+        assertTrue(result.complete());
+        assertEquals(2, result.songs().size());
+        assertEquals("海", result.songs().getFirst().name());
+        assertEquals("山", result.songs().getLast().name());
+    }
+
+    @Test
+    void partialIndexRetainsLocalMatchesMissingFromRankedSearchAndRejectsOutsiders() {
+        var api = indexedPlaylist("""
+                {"trackCount":3,"trackIds":[{"id":1},{"id":2},{"id":3}],
+                 "tracks":[{"id":1,"name":"回声现场版","ar":[{"name":"乙"}]}]}
+                """, """
+                {"result":{"songs":[{"id":9,"name":"回声"},{"id":3,"name":"回声","artists":[{"name":"甲"}]}]}}
+                """);
+        var result = api.lookupPlaylist("10", "回声").block();
+        assertFalse(result.complete());
+        assertEquals(2, result.songs().size());
+        assertEquals("1", result.songs().getFirst().id());
+        assertEquals("3", result.songs().getLast().id());
+    }
+
+    @Test
+    void unavailableGlobalSearchStillReturnsKnownTitles() {
+        var api = indexedPlaylist("""
+                {"trackCount":2,"trackIds":[{"id":1},{"id":2}],
+                 "tracks":[{"id":1,"name":"回声","ar":[{"name":"甲"}]}]}
+                """, "offline");
+        var result = api.lookupPlaylist("10", "甲　回声").block();
+        assertFalse(result.complete());
+        assertEquals("1", result.songs().getFirst().id());
+    }
+
+    @Test
+    void truncatedIdsAndMissingTitlesCannotProveAnAbsence() {
+        for (var playlist : new String[]{
+                """
+                {"trackCount":2,"trackIds":[{"id":1}],"tracks":[{"id":1,"name":"山","ar":[{"name":"甲"}]}]}
+                """, """
+                {"trackCount":1,"trackIds":[{"id":1}],"tracks":[{"id":1,"ar":[{"name":"甲"}]}]}
+                """, """
+                {"trackCount":1,"trackIds":[{"id":1}],"tracks":[{"id":2,"name":"山","ar":[{"name":"甲"}]}]}
+                """}) {
+            var api = indexedPlaylist(playlist, "{\"result\":{}}");
+            assertFalse(api.lookupPlaylist("10", "不存在").block().complete());
+        }
+    }
+
+    private NeteaseMusicApiService indexedPlaylist(String playlist, String search) {
+        props.getNetease().setCookie("fixture");
+        props.getNetease().setBaseUrl("http://localhost");
+        var client = WebClient.builder().exchangeFunction(req -> {
+            String body = switch (req.url().getPath()) {
+                case "/playlist/detail" -> "{\"code\":200,\"playlist\":" + playlist + "}";
+                case "/search" -> {
+                    if (search == null) throw new AssertionError("unnecessary global search");
+                    yield search;
+                }
+                default -> throw new AssertionError("unexpected request");
+            };
+            if ("offline".equals(body)) return Mono.error(new ApiRequestException("search unavailable"));
+            return Mono.just(ClientResponse.create(HttpStatus.OK)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).body(body).build());
+        }).build();
+        return new NeteaseMusicApiService(client, props);
+    }
+
+    @Test
     void isCookieConfiguredReflectsCookieState() {
         assertFalse(service.isCookieConfigured(), "未配置应为 false");
         props.getNetease().setCookie("MUSIC_U=abc; __csrf=def");

@@ -173,7 +173,7 @@
                     {{ currentPlaylistInfo?.name || currentPlaylistId }}
                   </h3>
                   <div class="text-xs text-muted tabular-nums">
-                    <template v-if="searching">匹配 {{ visibleSongs.length }} 首 · {{ lookingUp ? '正在快速查找' : hasMore ? '可继续补查' : '已查完整张歌单' }}</template>
+                    <template v-if="searching">匹配 {{ visibleSongs.length }} 首 · {{ searchComplete ? '已查完整张歌单' : lookingUp ? '正在快速查找' : autoLoading ? '正在补查' : '可继续补查' }}</template>
                     <template v-else>已加载 {{ songs.length }} 首<span v-if="currentPlaylistInfo?.trackCount > 0"> / 共 {{ currentPlaylistInfo.trackCount }} 首</span></template>
                   </div>
                 </div>
@@ -199,7 +199,7 @@
             <div v-if="loading && !autoLoading" class="text-center py-10 text-sync-ink">正在查找歌曲…</div>
             <!-- 歌曲列表渲染 -->
             <div class="space-y-1">
-              <div v-if="visibleSongs.length === 0 && !loading && !isLoadingMore && !pageFailed && (listMode !== 'playlist' || !hasMore)"
+              <div v-if="visibleSongs.length === 0 && !loading && !isLoadingMore && !pageFailed && (listMode !== 'playlist' || searchComplete)"
                    class="text-center py-10 text-muted text-xs">{{ emptySongsText }}</div>
               <div v-for="song in visibleSongs" :key="song.id" class="flex items-center rounded-xl px-2 py-2.5 group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:bg-surface-2'">
                 <div class="flex-1 w-0 flex items-center gap-3">
@@ -243,7 +243,12 @@
               </div>
               <div v-else-if="isLoadingMore" class="flex justify-center text-accent"><Loader2 class="w-6 h-6 animate-spin" /></div>
               <button v-else-if="pageFailed" type="button" class="room-secondary" @click="loadMore">歌单加载失败 · 重试</button>
-              <button v-else-if="limitReached || paused" type="button" class="room-secondary" @click="continueSearch">继续搜索剩余曲目</button>
+              <div v-else-if="limitReached || paused" class="space-y-3">
+                <p v-if="!visibleSongs.length" role="status" class="px-3 text-xs text-muted">
+                  {{ limitReached ? '这批曲目中没有匹配结果' : lookupFailed ? '快搜暂时不可用，可以逐页查找' : '快搜暂未找到，仍有曲目未核对' }}
+                </p>
+                <button type="button" class="room-secondary" @click="continueSearch">继续搜索剩余曲目</button>
+              </div>
               <button v-else-if="hasMore && !searching" type="button" class="room-secondary" @click="loadMore">加载更多歌曲</button>
               <div v-else-if="!hasMore && !searching && songs.length > 0" class="text-xs text-muted">已显示全部歌曲</div>
             </div>
@@ -326,7 +331,7 @@ const selectPlatform = async (p) => {
 
 // 2. 引入歌单逻辑 (注入依赖)
 const {
-  playlists, currentPlaylistId, currentPlaylistInfo, playlistKeyword, searching, visibleSongs, autoLoading, limitReached, lookingUp, paused,
+  playlists, currentPlaylistId, currentPlaylistInfo, playlistKeyword, searching, visibleSongs, autoLoading, limitReached, lookingUp, lookupFailed, paused, searchComplete,
   searchUserKeyword, userSearchResults,
   isSearchingUser, isPlaylistsLoading, playlistsFailed, fetchPlaylists, hasMore, isLoadingMore, pageFailed, bindings,
   searchUser, bindUser, loadPlaylist, loadMore, continueSearch, handleScroll

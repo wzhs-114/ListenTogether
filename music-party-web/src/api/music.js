@@ -18,7 +18,7 @@ export const musicApi = {
         client.get(`/api/playlist/songs/${platform}/${playlistId}`, { params: { offset, limit, pageInfo: true }, signal }),
 
     findPlaylistCandidates: (platform, playlistId, keyword, signal) =>
-        client.get(`/api/playlist/matches/${platform}/${playlistId}`, { params: { keyword }, signal, timeout: 4000 }),
+        client.get(`/api/playlist/matches/${platform}/${playlistId}`, { params: { keyword, includeIndex: true }, signal, timeout: 4000 }),
 
     // 搜索用户
     searchUser: (platform, keyword) => client.get(`/api/user/search/${platform}/${keyword}`)

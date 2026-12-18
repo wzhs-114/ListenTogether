@@ -1,4 +1,4 @@
-param([string] $Revision = '1.3.9-integrated-webui.28')
+param([string] $Revision = '1.3.9-integrated-webui.29')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (-not $env:JAVA_HOME) {
@@ -21,7 +21,8 @@ try {
 } finally { $env:VITE_APP_VERSION = $previousWebVersion; Pop-Location }
 Push-Location $projectRoot
 try {
-    & '.\mvnw.cmd' clean test "-Drevision=$Revision"
+    # Use the disposable build directory for Spring tests, even when a local room has saved a queue.
+    & '.\mvnw.cmd' clean test "-Drevision=$Revision" '-Dapp.music-api.queue.persistence-file=target/qa-queue.json'
     if ($LASTEXITCODE -ne 0) { throw '后台测试失败，未替换运行组件' }
     # Assemble generated assets under target, leaving tracked resources untouched.
     $staticOutput = Join-Path $projectRoot 'target\classes\static'

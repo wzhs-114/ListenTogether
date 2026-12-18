@@ -5,6 +5,7 @@ import org.thornex.musicparty.dto.Music;
 import org.thornex.musicparty.dto.PlayableMusic;
 import org.thornex.musicparty.dto.Playlist;
 import org.thornex.musicparty.dto.PlaylistPage;
+import org.thornex.musicparty.dto.PlaylistLookup;
 import org.thornex.musicparty.dto.UserSearchResult;
 import reactor.core.publisher.Mono;
 
@@ -30,6 +31,10 @@ public interface IMusicApiService {
     // Partial fast path only. Ordinary pagination remains authoritative.
     default Mono<List<Music>> findPlaylistCandidates(String playlistId, String keyword) {
         return Mono.just(List.of());
+    }
+
+    default Mono<PlaylistLookup> lookupPlaylist(String playlistId, String keyword) {
+        return findPlaylistCandidates(playlistId, keyword).map(hits -> new PlaylistLookup(hits, false));
     }
 
     Mono<List<UserSearchResult>> searchUsers(String keyword);
