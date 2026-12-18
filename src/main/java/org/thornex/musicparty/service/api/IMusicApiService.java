@@ -27,6 +27,11 @@ public interface IMusicApiService {
         return getPlaylistMusics(playlistId, 0, limit);
     }
 
+    // Partial fast path only. Ordinary pagination remains authoritative.
+    default Mono<List<Music>> findPlaylistCandidates(String playlistId, String keyword) {
+        return Mono.just(List.of());
+    }
+
     Mono<List<UserSearchResult>> searchUsers(String keyword);
     Mono<String> getLyric(String musicId);
 

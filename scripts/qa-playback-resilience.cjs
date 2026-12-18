@@ -85,6 +85,7 @@ async function main() {
   await a.getByText('第一行', { exact: true }).waitFor();
   assert.equal(lyricAttempts, 2, 'one failed lyrics request should be retried');
   await a.locator('button[title="设置"]:visible').click();
+  await a.getByRole('button', { name: '歌词', exact: true }).click();
   await a.getByRole('checkbox', { name: '在桌面置顶显示', exact: true }).check();
   await waitFor(() => a.evaluate(() => window.qaDesktopFrames.some(f => f.visible && f.text === 'First line' && f.translation === '第一行')), 'translated desktop frame');
   await waitFor(() => a.evaluate(() => window.qaDesktopFrames.some(f => f.tint && (f.tint >> 16) > (f.tint & 255))), 'warm cover reaches desktop lyrics');
@@ -147,7 +148,9 @@ async function main() {
    return route.fulfill({ status: 502, body: '{}' });
   });
   await a.locator('button[title="设置"]:visible').click();
+  await a.getByRole('button', { name: '歌词', exact: true }).click();
   await a.getByRole('checkbox', { name: '在桌面置顶显示', exact: true }).check();
+  await a.getByRole('button', { name: '播放与同步', exact: true }).click();
   await a.getByRole('checkbox', { name: '后台暂停画面更新', exact: true }).check();
   await a.getByRole('button', { name: '关闭设置', exact: true }).click();
   await a.evaluate(() => {

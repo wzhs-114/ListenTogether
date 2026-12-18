@@ -25,7 +25,7 @@ if ([IO.Path]::GetFullPath($runtimeRoot).TrimEnd('\') -ne [IO.Path]::GetFullPath
 $files = @(Get-IntegratedRuntimeFiles $targetRuntime)
 Push-Location $launcherRoot
 try {
-    wails build -platform windows/amd64 -tags split_runtime
+    wails build -trimpath -platform windows/amd64 -tags split_runtime
     if ($LASTEXITCODE -ne 0) { throw '启动器构建失败' }
     go test -tags split_runtime ./...
     if ($LASTEXITCODE -ne 0) { throw '测试失败' }

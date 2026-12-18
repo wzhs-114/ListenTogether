@@ -22,6 +22,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
 import java.util.stream.StreamSupport;
 
 @Service
@@ -175,7 +176,30 @@ public class NeteaseMusicApiService implements IMusicApiService {
         }
     }
 
-    // UPDATED: All API calls now use the raw cookie from getCookie()
+    @Override
+    public Mono<List<Music>> findPlaylistCandidates(String playlistId, String keyword) {
+        ensureConfigured();
+        // A search hit is never evidence of membership. Walk the ID index in playlist order,
+        // without fetching thousands of detailed track records or caching private playlists.
+        Mono<JsonNode> detail = getJson("playlist index", "/playlist/detail?id={id}&cookie={cookie}",
+                playlistId, getCookie());
+        return Mono.zip(detail, searchMusic(keyword), (json, candidates) -> {
+            JsonNode ids = json.path("playlist").path("trackIds");
+            if (json.path("code").asInt(200) != 200 || !ids.isArray()) return List.<Music>of();
+            var hits = new HashMap<String, Music>();
+            for (Music track : candidates) {
+                if (!track.id().isBlank()) hits.put(track.id(), track);
+            }
+            List<Music> matches = new ArrayList<>();
+            for (JsonNode item : ids) {
+                Music match = hits.remove(item.path("id").asText());
+                if (match != null) matches.add(match);
+                if (hits.isEmpty()) break;
+            }
+            return matches;
+        });
+    }
+
     @Override
     public Mono<List<Music>> searchMusic(String keyword) {
         ensureConfigured();
@@ -196,9 +220,10 @@ public class NeteaseMusicApiService implements IMusicApiService {
                                     song.path("id").asText(),
                                     song.path("name").asText(),
                                     artists,
-                                    song.path("dt").asLong(),
+                                    song.path("dt").asLong(song.path("duration").asLong()),
                                     PLATFORM,
-                                    upgradeToHttps(song.path("al").path("picUrl").asText())
+                                    upgradeToHttps(song.path("al").path("picUrl").asText(
+                                            song.path("album").path("picUrl").asText()))
                             ));
                         }
                     }

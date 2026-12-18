@@ -96,6 +96,8 @@ export function usePlaylistLogic(platformRef, songsRef, listModeRef, loadingRef,
 
     const pages = usePlaylistPages({
         platform: platformRef, songs: songsRef, listMode: listModeRef, loading: loadingRef, isOpen,
+        findCandidates: (playlist, keyword, signal) =>
+            musicApi.findPlaylistCandidates(playlist.platform, playlist.id, keyword, signal),
         getPage: (playlist, signal, isCurrentRequest) => requestPlaylist(playlist.platform, isCurrentRequest,
             () => musicApi.getPlaylistSongs(playlist.platform, playlist.id, playlist.offset, playlist.limit, signal))
     });

@@ -60,6 +60,7 @@
         </div>
       </div>
 
+      <div v-if="showCaption" ref="metadataTarget" class="cover-caption" />
       <div v-if="isImmersive && !isCompact && layers.length"
            class="scene-cover-shade" aria-hidden="true" />
 
@@ -84,7 +85,7 @@
           </div>
 
           <!-- 当前曲目：长标题自然换行，不挤垮歌词区 -->
-          <div class="console-meta-track mb-3 px-1">
+          <div v-if="!showCaption" class="console-meta-track mb-3 px-1">
             <h2 class="console-track-title line-clamp-2 break-words text-[20px] font-semibold leading-tight text-title md:text-[26px]">
               {{ trackTitle }}
             </h2>
@@ -212,7 +213,7 @@ const { width: consoleWidth, height: consoleHeight } = useElementSize(consoleRef
 const isImmersive = computed(() => settings.isImmersive);
 const stageWidth = computed(() => consoleWidth.value || viewportWidth.value || 1366);
 const stageHeight = computed(() => consoleHeight.value || viewportHeight.value || 768);
-const isCompact = computed(() => stageWidth.value < 760);
+const isCompact = computed(() => stageWidth.value < (isImmersive.value ? 760 : 680));
 const barReserve = computed(() => (isImmersive.value ? 64 : 0));
 const availableHeight = computed(() => Math.max(240, stageHeight.value - barReserve.value));
 
@@ -226,11 +227,15 @@ const immersiveMetaTop = computed(() => Math.round(clamp(stageHeight.value * 0.1
 const metaRef = ref(null);
 const { height: metaHeight } = useElementSize(metaRef);
 
+const metadataTarget = ref(null);
+defineExpose({ metadataTarget });
+const showCaption = computed(() => !isImmersive.value && !isCompact.value && viewportWidth.value >= 768 && availableHeight.value >= 400 && !!player.nowPlaying);
+
 const coverSize = computed(() => {
   if (isCompact.value) {
     return Math.round(clamp(Math.min(stageWidth.value * 0.56, availableHeight.value * 0.34), 120, 260));
   }
-  if (!isImmersive.value) return Math.round(Math.min(availableHeight.value * 0.72, stageWidth.value * 0.44, 480));
+  if (!isImmersive.value) return Math.round(Math.min(availableHeight.value * (showCaption.value ? 0.65 : 0.72), stageWidth.value * 0.42, 480));
   // 桌面优先「贴左大封面铺满半边」：铺满实际可用高度，最多占容器宽 65%；
   // 不设 980 等硬上限，宽矮窗口仍由 object-contain 完整显示、不裁切。
   return Math.round(Math.min(isImmersive.value ? stageHeight.value : availableHeight.value, stageWidth.value * 0.65));
@@ -245,7 +250,7 @@ const coverFade = computed(() => Math.max(32, Math.round(coverSize.value * 0.28)
 const lyricsHeight = computed(() => {
   const available = availableHeight.value;
   if (isCompact.value) return Math.round(clamp(available * 0.3, 150, 260));
-  // 普通布局与 57de887 基线一致；仅沉浸使用更大的聚焦窗口
+  if (showCaption.value) return Math.round(clamp(available * 0.65, 210, 510));
   if (!isImmersive.value) return Math.round(clamp(available * 0.42, 200, 420));
 
   // 沉浸：目标约可用高 61%，但先让位给 metadata 真实底边与底栏边界，
@@ -1005,11 +1010,20 @@ onUnmounted(() => {
   }
 }
 /* 普通播放舞台：专辑方形与歌词居中对读，不使用沉浸封面的羽化。 */
-.console-stage:not(.is-immersive) {
-  background-image:
-    radial-gradient(ellipse at 25% 44%, rgb(var(--mp-scene-left, var(--mp-accent)) / 0.19), transparent 68%),
-    linear-gradient(140deg, rgb(var(--mp-surface-2)), rgb(var(--mp-bg)) 76%);
+.console-stage:not(.is-immersive) { background: transparent; }
+.cover-caption {
+  position: absolute;
+  left: 4vw;
+  width: var(--cover-size);
+  top: calc(50% + var(--cover-size) / 2 - 22px);
 }
+.console-stage:has(.cover-caption) .console-hero { top: calc(50% - 38px); }
+.console-stage:has(.cover-caption) .lyric-line.is-active .lyric-original {
+  font-size: clamp(23px, 2.15vw, 34px);
+  font-weight: 700;
+}
+.console-stage:has(.cover-caption) .lyric-line.is-active .lyric-translation { color: rgb(var(--mp-accent-ink)); }
+.console-stage:has(.cover-caption) .console-meta-flags > span:not(:last-child) { background: transparent; padding-inline: 0; color: rgb(var(--mp-muted)); }
 .console-stage:not(.is-immersive) .scene-stack {
   mask-image: none;
   -webkit-mask-image: none;
@@ -1024,6 +1038,15 @@ onUnmounted(() => {
   color: rgb(var(--mp-muted));
 }
 .console-stage:not(.is-immersive) .scene-layer { filter: none; }
+@media (hover:hover) {
+  .console-stage:has(.cover-caption) .cover-refresh:not(.is-error) {
+    left: calc(4vw + 12px);
+    bottom: calc(50% - var(--cover-size) / 2 + 50px);
+    opacity: 0;
+  }
+  .console-stage:has(.cover-caption):has(.console-hero:hover) .cover-refresh:not(.is-error),
+  .console-stage:has(.cover-caption) .cover-refresh:not(.is-error):is(:hover,:focus-visible) { opacity: 1; }
+}
 .console-stage:not(.is-immersive) .cover-refresh,
 .console-stage:not(.is-immersive) .cover-retry {
   border-color: rgb(var(--mp-line));
@@ -1035,10 +1058,10 @@ onUnmounted(() => {
   outline-color: rgb(var(--mp-accent-ink));
 }
 .console-stage:not(.is-immersive):not(.is-compact) .console-hero {
-  left: clamp(28px, 4vw, 72px);
+  left: 4vw;
 }
 .console-stage:not(.is-immersive):not(.is-compact) .console-right {
-  left: calc(var(--cover-size) + clamp(54px, 7vw, 126px));
+  left: calc(var(--cover-size) + 8vw);
   padding-right: clamp(24px, 4vw, 64px);
 }
 .console-stage:not(.is-immersive) .console-track-title {

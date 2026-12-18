@@ -23,6 +23,19 @@ import static org.mockito.Mockito.*;
 
 class BilibiliPlaylistTest {
     private final List<Integer> requestedPages = new ArrayList<>();
+    private String lastQuery;
+
+    @Test
+    void searchIsScopedToOneFolderAndEncodesUserInput() {
+        var api = service(page -> page(1197, 1, false, false));
+        assertEquals("BV1197", api.findPlaylistCandidates("42", "回声 & +").block().getFirst().id());
+        assertTrue(lastQuery.contains("media_id=42"));
+        assertTrue(lastQuery.contains("type=0&keyword=%E5%9B%9E%E5%A3%B0%20%26%20%2B"));
+        assertEquals(List.of(1), requestedPages);
+        api.getPlaylistPage("42", 20, 20).block();
+        assertFalse(lastQuery.contains("keyword"));
+    }
+
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
@@ -82,6 +95,7 @@ class BilibiliPlaylistTest {
         when(cookies.hasCookie()).thenReturn(true);
         when(cookies.getCookieHeader()).thenReturn(Mono.just("fixture"));
         var client = WebClient.builder().exchangeFunction(request -> {
+            lastQuery = request.url().getRawQuery();
             var query = UriComponentsBuilder.fromUri(request.url()).build().getQueryParams();
             int page = Integer.parseInt(query.getFirst("pn"));
             requestedPages.add(page);

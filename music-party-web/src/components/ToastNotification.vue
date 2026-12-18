@@ -10,7 +10,7 @@
          class="room-glass pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-2xl px-4 py-3 text-content">
       <component :is="appearance(toast.type).icon" class="mt-0.5 size-4 shrink-0" :class="appearance(toast.type).color" />
       <div class="min-w-0 flex-1 text-left">
-        <div class="text-sm font-semibold text-title">{{ toast.title }}</div>
+        <div class="text-sm font-semibold text-title">{{ Object.hasOwn(titles, toast.title) ? titles[toast.title] : toast.title }}</div>
         <div v-if="toast.message" class="mt-1 break-words text-xs leading-relaxed text-muted">{{ toast.message }}</div>
       </div>
       <button type="button" class="room-icon -my-1.5 -mr-1.5" aria-label="关闭通知" @click="toastStore.remove(toast.id)">
@@ -25,6 +25,10 @@ import { useToastStore } from '../stores/toast';
 import { CheckCircle, AlertCircle, Info, AlertTriangle, X } from 'lucide-vue-next';
 
 const toastStore = useToastStore();
+const titles = {
+  ADD: '加入队列', SKIP: '切歌', PLAY: '继续播放', PAUSE: '暂停播放', SEEK: '调整进度',
+  SUCCESS: '操作成功', WARNING: '请注意', ERROR: '操作失败', INFO: '提示', 'SYSTEM NOTICE': '系统提示'
+};
 const types = {
   success: { icon: CheckCircle, color: 'text-live-ink' },
   error: { icon: AlertCircle, color: 'text-danger-ink' },

@@ -56,6 +56,8 @@ func runPlayerWindow(spec playerWindowSpec) error {
 	opts.OnDomReady = app.onDomReady
 	opts.OnBeforeClose = func(context.Context) bool { return false }
 	opts.OnShutdown = app.stop
+	stopBranding := watchPlayerAudioSessions()
+	defer stopBranding()
 	stopRestoreWatcher := watchPlayerWindowRestore()
 	defer stopRestoreWatcher()
 	return wails.Run(opts)

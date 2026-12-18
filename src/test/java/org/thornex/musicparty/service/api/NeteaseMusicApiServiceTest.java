@@ -36,6 +36,33 @@ class NeteaseMusicApiServiceTest {
     }
 
     @Test
+    void quickSearchReturnsOnlyIndexedSongsWithoutScanningPages() {
+        props.getNetease().setCookie("fixture");
+        props.getNetease().setBaseUrl("http://localhost");
+        var calls = new AtomicInteger();
+        var client = WebClient.builder().exchangeFunction(req -> {
+            calls.incrementAndGet();
+            String body = switch (req.url().getPath()) {
+                case "/playlist/detail" -> """
+                        {"code":200,"playlist":{"trackIds":[{"id":1197},{"id":201},{"id":201}]}}
+                        """;
+                case "/search" -> """
+                        {"result":{"songs":[{"id":201},{"id":42},{"id":1197,"name":"回声","duration":42000}]}}
+                        """;
+                default -> throw new AssertionError("unexpected playlist request");
+            };
+            return Mono.just(ClientResponse.create(HttpStatus.OK)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).body(body).build());
+        }).build();
+        var hits = new NeteaseMusicApiService(client, props).findPlaylistCandidates("10", "回声").block();
+        assertEquals(2, calls.get());
+        assertEquals(2, hits.size());
+        assertEquals("1197", hits.getFirst().id());
+        assertEquals(42000, hits.getFirst().duration());
+        assertEquals("201", hits.getLast().id());
+    }
+
+    @Test
     void isCookieConfiguredReflectsCookieState() {
         assertFalse(service.isCookieConfigured(), "未配置应为 false");
         props.getNetease().setCookie("MUSIC_U=abc; __csrf=def");

@@ -9,7 +9,8 @@ export default defineConfig({
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),
-        fileURLToPath(new URL('../../music-party-web/src/utils/dayPeriod.js', import.meta.url)),
+        fileURLToPath(new URL('../../music-party-web/src/assets/coast', import.meta.url)),
+        fileURLToPath(new URL('../../music-party-web/public/icons/listen-together.svg', import.meta.url)),
       ],
     },
   },

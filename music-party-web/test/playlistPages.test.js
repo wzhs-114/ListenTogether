@@ -119,3 +119,60 @@ test('a sparse playlist obeys the physical page limit and can continue explicitl
     assert.deepEqual(f.calls.map(c => c.offset), [0, 50, 100, 150, 200]);
     assert.equal(f.limitReached.value, true);
 });
+
+const quickTrack = (id, name) => ({ ...track(id, name, 'April'), platform: 'netease' });
+const tickSearch = () => new Promise(resolve => setTimeout(resolve, 12));
+
+test('quick matches are scoped, deduplicated and available without paging to song 1197', async t => {
+    const hit = quickTrack('1197', '回声');
+    const f = setup(t, ({ offset }) => offset === 0 ? firstPage : { songs: [hit], hasMore: false }, {
+        debounceMs: 0, findCandidates: async () => [hit, hit, quickTrack('7', '别的歌'), { ...hit, id: 'x', platform: 'bilibili' }]
+    });
+    await f.loadPlaylist('12');
+    f.playlistKeyword.value = '回声 april';
+    await tickSearch();
+    assert.deepEqual(f.visibleSongs.value, [hit]);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.paused.value, true);
+    f.continueSearch();
+    await settle();
+    assert.deepEqual(f.visibleSongs.value, [hit]);
+    f.playlistKeyword.value = '';
+    assert.deepEqual(f.songs.value, [...filler, hit]);
+});
+
+test('delayed candidate lookup cannot write into a newer query, clear or reopened playlist', async t => {
+    const pending = deferred();
+    const signals = [];
+    const f = setup(t, () => firstPage, { debounceMs: 0, findCandidates: (_, q, signal) => {
+        signals.push(signal);
+        return q === 'old' ? pending.promise : [quickTrack('b', 'new')];
+    } });
+    await f.loadPlaylist('12');
+    f.playlistKeyword.value = 'old';
+    await tickSearch();
+    f.playlistKeyword.value = 'new';
+    await tickSearch();
+    pending.resolve([quickTrack('a', 'old new')]);
+    await settle();
+    assert(signals[0].aborted);
+    assert.deepEqual(f.visibleSongs.value.map(s => s.id), ['b']);
+    f.playlistKeyword.value = '';
+    assert.deepEqual(f.visibleSongs.value, filler);
+    assert.equal(f.currentPlaylist().offset, 50);
+    await f.loadPlaylist('13');
+    assert.deepEqual(f.visibleSongs.value, filler);
+});
+
+test('older room or provider error resumes incremental scan, pausing at first matching page', async t => {
+    const hit = quickTrack('501', 'Target');
+    const f = setup(t, ({ offset }) => offset ? { songs: [hit], hasMore: true } : firstPage, {
+        debounceMs: 0, findCandidates: async () => { throw new Error('old room'); }
+    });
+    await f.loadPlaylist('10');
+    f.playlistKeyword.value = 'Target';
+    await tickSearch();
+    assert.deepEqual(f.visibleSongs.value, [hit]);
+    assert.deepEqual(f.calls.map(c => c.offset), [0, 50]);
+    assert(f.paused.value);
+});

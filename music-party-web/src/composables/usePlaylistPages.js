@@ -14,20 +14,36 @@ export function filterPlaylistSongs(songs, keyword) {
     }) : songs;
 }
 
-export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, getPage,
+export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, getPage, findCandidates, debounceMs = 240,
     maxSearchPages = MAX_PLAYLIST_SEARCH_PAGES }) {
     const playlist = shallowRef(null);
     const currentPlaylistId = computed(() => playlist.value?.id ?? null);
     const playlistKeyword = ref('');
     const searching = computed(() => playlistKeyword.value.trim() !== '');
-    const visibleSongs = computed(() => searching.value ? filterPlaylistSongs(songs.value, playlistKeyword.value) : songs.value);
+    // Keep quick results separate: clearing the box must restore the browsing cursor.
+    const candidates = shallowRef([]);
+    const lookingUp = ref(false);
+    const scanAll = ref(false);
+    const visibleSongs = computed(() => {
+        if (!searching.value) return songs.value;
+        const matches = filterPlaylistSongs(songs.value, playlistKeyword.value);
+        if (!candidates.value.length || !hasMore.value) return matches;
+        const seen = new Set(songs.value.map(song => String(song.id)));
+        for (const song of candidates.value) {
+            if (!seen.has(String(song.id))) matches.push(song);
+            seen.add(String(song.id));
+        }
+        return matches;
+    });
     const hasMore = ref(false);
     const isLoadingMore = ref(false);
     const pageFailed = ref(false);
     const pagesScanned = ref(0);
     const limitReached = computed(() => searching.value && hasMore.value && pagesScanned.value >= maxSearchPages);
-    const autoLoading = computed(() => searching.value && hasMore.value && !limitReached.value && !pageFailed.value
-        && (loading.value || isLoadingMore.value));
+    const paused = computed(() => !!findCandidates && searching.value && hasMore.value && !scanAll.value
+        && !lookingUp.value && visibleSongs.value.length > 0);
+    const autoLoading = computed(() => lookingUp.value || (searching.value && hasMore.value
+        && !limitReached.value && !pageFailed.value && (loading.value || isLoadingMore.value)));
     let request;
 
     function isCurrent(current) {
@@ -105,7 +121,35 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
     }
 
     const loadMore = () => loadPages();
-    const continueSearch = () => { pagesScanned.value = 0; };
+    const continueSearch = () => { pagesScanned.value = 0; scanAll.value = true; };
+
+    watch(playlistKeyword, (word, _, onCleanup) => {
+        candidates.value = [];
+        scanAll.value = false;
+        lookingUp.value = false;
+        if (!findCandidates) return;
+        if (request?.automatic) cancelRequest();
+        const current = playlist.value;
+        if (!word.trim() || !isCurrent(current) || !hasMore.value) return;
+
+        const controller = new AbortController();
+        const { signal } = controller;
+        lookingUp.value = true;
+        const timer = setTimeout(async () => {
+            try {
+                const result = await findCandidates(current, word.trim(), signal);
+                if (signal.aborted || !isCurrent(current) || !hasMore.value || !Array.isArray(result)) return;
+                const valid = result.filter(song => song?.id && song.id !== 'INVALID_SKIP'
+                    && song.platform === current.platform && Array.isArray(song.artists));
+                candidates.value = filterPlaylistSongs(valid, word);
+            } catch {
+                // Older rooms, timeouts and unavailable indexes fall back to the page scanner.
+            } finally {
+                if (!signal.aborted && isCurrent(current)) lookingUp.value = false;
+            }
+        }, debounceMs);
+        onCleanup(() => { clearTimeout(timer); controller.abort(); });
+    }, { flush: 'sync' });
 
     watch([platform, listMode, isOpen], () => {
         if (!isCurrent(playlist.value)) leavePlaylist();
@@ -115,7 +159,8 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
         pagesScanned.value = 0;
         if (request?.automatic) cancelRequest();
     }, { flush: 'sync' });
-    watch([searching, playlist, hasMore, pageFailed, loading, isLoadingMore, limitReached], () => {
+    watch([searching, playlist, hasMore, pageFailed, loading, isLoadingMore, limitReached, lookingUp, paused], () => {
+        if (lookingUp.value || paused.value) return;
         if (searching.value && !pageFailed.value && !limitReached.value && !loading.value && !isLoadingMore.value) {
             void loadPages({ automatic: true });
         }
@@ -123,6 +168,6 @@ export function usePlaylistPages({ platform, songs, listMode, loading, isOpen, g
     onScopeDispose(leavePlaylist);
 
     return { currentPlaylistId, playlistKeyword, searching, visibleSongs, hasMore, isLoadingMore,
-        pageFailed, autoLoading, limitReached, loadPlaylist, loadMore, continueSearch, isCurrent,
+        pageFailed, autoLoading, limitReached, lookingUp, paused, loadPlaylist, loadMore, continueSearch, isCurrent,
         currentPlaylist: () => playlist.value };
 }

@@ -1,7 +1,7 @@
 <template>
   <div v-if="isOpen" class="room-modal-inset fixed inset-0 z-[105] bg-scrim/50 backdrop-blur-sm flex items-center justify-center p-0 md:p-4">
     <!-- 移动端全屏面板；桌面端居中弹窗。安全区 padding 兼容刘海屏/全面屏 -->
-    <div role="dialog" aria-modal="true" aria-labelledby="search-title" @keydown.esc="emit('close')" class="room-glass relative flex h-full max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl md:h-[80vh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div role="dialog" aria-modal="true" aria-labelledby="search-title" @keydown.esc="emit('close')" :class="{ 'in-playlist': currentPlaylistId && listMode === 'playlist' }" class="music-picker room-glass relative flex h-full max-h-full w-full max-w-[940px] flex-col overflow-hidden md:rounded-3xl md:h-[82vh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
 
       <!-- 关闭按钮 (移动端避开刘海区域) -->
       <button @click="emit('close')" aria-label="关闭搜索" class="room-icon absolute top-[max(12px,env(safe-area-inset-top))] right-3 z-50">
@@ -9,24 +9,24 @@
       </button>
 
       <!-- 头部 -->
-      <div class="p-4 md:p-6 border-b border-line bg-surface flex-shrink-0">
+      <div class="picker-head p-4 border-b border-line bg-surface flex-shrink-0">
         <h2 id="search-title" class="mb-4 flex items-center gap-2 text-xl font-bold tracking-tight text-title">
-          <Search class="w-5 h-5 text-accent-ink"/> 搜索与点歌
+          点一首歌
         </h2>
 
         <!-- 平台切换 TAB (移动端收紧内边距，防小屏换行)；全长方形，选中用主题色高亮 -->
-        <div class="mb-4 inline-flex max-w-full flex-wrap gap-0.5 rounded-xl bg-surface-2 p-1">
+        <div class="picker-sources mb-4 inline-flex max-w-full flex-wrap gap-0.5 rounded-xl bg-surface-2 p-1">
           <button
               v-for="p in ['netease', 'bilibili']" :key="p"
               @click="selectPlatform(p)"
               :disabled="!isPlatformEnabled(p)"
-              class="rounded-lg px-2.5 py-1.5 text-xs font-semibold sm:px-4 sm:text-sm" :aria-pressed="mode === 'search' && platform === p"
+              class="rounded-lg px-2.5 py-1.5 text-xs font-semibold sm:px-4 sm:text-sm" :aria-pressed="mode === 'search' && platform === p && listMode !== 'playlist'"
               :class="[
-                mode === 'search' && platform === p ? 'bg-accent/15 text-accent-ink' : 'text-content hover:bg-surface-3',
+                mode === 'search' && platform === p && listMode !== 'playlist' ? 'bg-accent/15 text-accent-ink' : 'text-content hover:bg-surface-3',
                 !isPlatformEnabled(p) ? 'opacity-30 cursor-not-allowed grayscale' : ''
               ]"
           >
-            {{ platforms[p] }}
+            <Search class="hidden size-4 md:block" />{{ platforms[p] }}
           </button>
           <!-- 本地点赞列表标签（仅本地缓存，不上报服务器） -->
           <button
@@ -34,16 +34,16 @@
               class="rounded-lg px-2.5 py-1.5 text-xs font-semibold sm:px-4 sm:text-sm" :aria-pressed="mode === 'likesong'"
               :class="mode === 'likesong' ? 'bg-accent/15 text-accent-ink' : 'text-content hover:bg-surface-3'"
           >
-            点过的赞
+            <ThumbsUp class="hidden size-4 md:block" />点过的赞
           </button>
         </div>
 
         <!-- 搜索框 -->
-        <div class="flex gap-2">
-          <input
+        <div class="picker-form flex gap-2">
+          <input ref="globalInput"
               v-model="keyword"
               @keyup.enter="handleSearchAction"
-              :placeholder="mode === 'likesong' ? '搜索点赞的歌曲…' : '全平台搜索歌曲或粘贴链接…'"
+              :placeholder="mode === 'likesong' ? '搜索点赞的歌曲…' : '搜索' + platforms[platform] + '或粘贴链接…'"
               class="room-input flex-1 min-w-0" aria-label="搜索关键词"
           />
           <button
@@ -56,10 +56,10 @@
       </div>
 
       <!-- 内容区 -->
-      <div class="flex-1 overflow-hidden flex flex-col md:flex-row relative">
+      <div class="picker-content flex-1 overflow-hidden flex flex-col md:flex-row relative">
 
         <!-- LikeSong：本地点赞歌曲列表（仅本地缓存，不上报服务器） -->
-        <div v-if="mode === 'likesong'" class="flex-1 bg-canvas flex-col min-h-0 flex">
+        <div v-if="mode === 'likesong'" class="picker-likes flex-1 bg-surface flex-col min-h-0 flex">
           <div class="flex items-center justify-between p-3 bg-surface border-b border-line flex-shrink-0">
             <span class="font-bold text-sm text-content">点过的赞</span>
             <span class="text-xs text-muted">{{ likedSongs.length }} 首</span>
@@ -105,11 +105,11 @@
         </div>
 
         <!-- 左侧：我的歌单 / 绑定 -->
-        <div class="md:w-1/3 md:h-auto flex-shrink-0 border-b md:border-b-0 md:border-r border-line flex-col bg-surface transition-all"
+        <div class="picker-library md:h-auto flex-shrink-0 border-b md:border-b-0 border-line flex-col bg-surface md:bg-transparent"
              :class="mode === 'likesong' ? 'hidden' : (mobileView === 'playlists' ? 'flex w-full h-full' : 'hidden md:flex')"
         >
-          <div class="p-2 md:p-3 bg-surface-2 text-xs font-bold text-muted flex justify-between items-center font-sans">
-            <span>用户歌单</span>
+          <div class="p-2 md:px-5 md:pt-5 text-xs font-bold text-muted flex justify-between items-center font-sans">
+            <span>{{ platforms[platform] }} · 用户歌单</span>
           </div>
 
           <div class="flex-1 overflow-y-auto overscroll-contain p-2 space-y-2">
@@ -132,9 +132,9 @@
 
             <!-- 已绑定：歌单列表 -->
             <template v-else>
-              <div class="flex justify-between items-center px-2 py-1 bg-canvas border-b border-line/65">
+              <div class="flex justify-between items-center px-2 py-1">
                 <span class="text-xs text-muted">ID: {{ bindings[platform] }}</span>
-                <button @click="playerStore.bindAccount(platform, '')" class="text-[10px] text-danger-ink hover:underline">解除绑定</button>
+                <button @click="playerStore.bindAccount(platform, '')" class="text-xs text-muted hover:text-danger-ink hover:underline">解除绑定</button>
               </div>
               
               <div v-if="isPlaylistsLoading" class="flex justify-center py-8">
@@ -142,35 +142,38 @@
               </div>
               <button v-else-if="playlistsFailed" type="button" class="room-secondary" @click="fetchPlaylists">歌单列表加载失败 · 重试</button>
               
-              <div v-else v-for="pl in playlists" :key="pl.id" @click="handleSelectPlaylist(pl.id)" class="flex items-center gap-3 rounded-xl p-2 hover:bg-surface-2 cursor-pointer group">
+              <button v-else v-for="pl in playlists" :key="pl.id" @click="handleSelectPlaylist(pl.id)"
+                      :aria-pressed="pl.id === currentPlaylistId"
+                      class="group flex w-full items-center gap-3 rounded-xl p-2 text-left"
+                      :class="pl.id === currentPlaylistId ? 'bg-accent/10 text-accent-ink' : 'text-content hover:bg-surface-2'">
                 <div class="w-10 h-10 rounded-lg bg-surface-3 flex-shrink-0 overflow-hidden"><CoverImage :src="pl.coverImgUrl" class="w-full h-full" :scanline="false" /></div>
                 <div class="overflow-hidden">
                   <div class="text-sm font-bold truncate group-hover:text-accent-ink">{{ pl.name }}</div>
                   <div class="text-xs text-muted">{{ pl.trackCount }} 首</div>
                 </div>
                 <ChevronRight class="w-4 h-4 text-muted md:hidden ml-auto" />
-              </div>
+              </button>
             </template>
           </div>
         </div>
 
         <!-- 右侧：歌曲列表 -->
-        <div class="md:flex-1 bg-canvas flex-col min-h-0" :class="mode === 'likesong' ? 'hidden' : (mobileView === 'songs' ? 'flex w-full h-full' : 'hidden md:flex')">
+        <div class="picker-results min-w-0 md:flex-1 bg-surface flex-col min-h-0" :class="mode === 'likesong' ? 'hidden' : (mobileView === 'songs' ? 'flex w-full h-full' : 'hidden md:flex')">
           <!-- 移动端返回条 -->
           <div class="md:hidden flex items-center gap-2 p-3 bg-surface border-b border-line flex-shrink-0">
             <button @click="mobileView = 'playlists'" class="p-1 -ml-1 text-muted hover:text-title"><ArrowLeft class="w-5 h-5" /></button>
             <span class="font-bold text-sm text-content">{{ listMode === 'search' ? '搜索结果' : '歌单曲目' }}</span>
           </div>
 
-          <div v-if="currentPlaylistId && listMode === 'playlist'" class="shrink-0 px-2 pt-2 md:px-4 md:pt-4">
-            <div class="space-y-3 rounded-xl border border-line bg-surface p-3 md:p-4">
-              <div class="flex items-center justify-between gap-2">
+          <div v-if="currentPlaylistId && listMode === 'playlist'" class="shrink-0 px-2 pt-2 md:px-8 md:pt-7">
+            <div class="space-y-4 bg-surface p-3 md:p-0">
+              <div class="flex items-center justify-between gap-2 md:pr-9">
                 <div class="min-w-0">
-                  <h3 class="truncate text-base font-bold text-title" :title="currentPlaylistInfo?.name || currentPlaylistId">
+                  <h3 class="truncate text-base font-bold text-title md:text-xl" :title="currentPlaylistInfo?.name || currentPlaylistId">
                     {{ currentPlaylistInfo?.name || currentPlaylistId }}
                   </h3>
                   <div class="text-xs text-muted tabular-nums">
-                    <template v-if="searching">匹配 {{ visibleSongs.length }} 首（已扫描 {{ songs.length }} 首）</template>
+                    <template v-if="searching">匹配 {{ visibleSongs.length }} 首 · {{ lookingUp ? '正在快速查找' : hasMore ? '可继续补查' : '已查完整张歌单' }}</template>
                     <template v-else>已加载 {{ songs.length }} 首<span v-if="currentPlaylistInfo?.trackCount > 0"> / 共 {{ currentPlaylistInfo.trackCount }} 首</span></template>
                   </div>
                 </div>
@@ -181,7 +184,7 @@
               </div>
               <div class="relative">
                 <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-                <input ref="playlistInput" v-model="playlistKeyword" class="room-input w-full pl-9 pr-10"
+                <input ref="playlistInput" v-model="playlistKeyword" class="room-input w-full pl-9 pr-10 md:h-12"
                        placeholder="在当前歌单内搜索歌名或歌手…" aria-label="在当前歌单内搜索歌名或歌手"
                        @keydown.esc="handlePlaylistEscape" />
                 <button v-if="playlistKeyword" type="button" class="room-icon absolute right-1 top-1/2 size-8 -translate-y-1/2"
@@ -192,13 +195,13 @@
             </div>
           </div>
 
-          <div @scroll="handleScroll" class="flex-1 overflow-y-auto overscroll-contain p-2 md:p-4">
+          <div @scroll="handleScroll" class="flex-1 overflow-y-auto overscroll-contain p-2 md:px-6 md:py-4">
             <div v-if="loading && !autoLoading" class="text-center py-10 text-sync-ink">正在查找歌曲…</div>
             <!-- 歌曲列表渲染 -->
             <div class="space-y-1">
               <div v-if="visibleSongs.length === 0 && !loading && !isLoadingMore && !pageFailed && (listMode !== 'playlist' || !hasMore)"
                    class="text-center py-10 text-muted text-xs">{{ emptySongsText }}</div>
-              <div v-for="song in visibleSongs" :key="song.id" class="flex items-center rounded-xl p-3 border border-transparent transition-all group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:border-line-strong hover:shadow-sm'">
+              <div v-for="song in visibleSongs" :key="song.id" class="flex items-center rounded-xl px-2 py-2.5 group" :class="isUnplayable(song) ? 'opacity-50 grayscale bg-canvas cursor-not-allowed' : 'bg-surface hover:bg-surface-2'">
                 <div class="flex-1 w-0 flex items-center gap-3">
                   <div class="w-8 h-8 rounded-lg bg-surface-3 flex-shrink-0 relative overflow-hidden"><CoverImage :src="song.coverUrl" class="w-full h-full" :scanline="false" /></div>
                   <div class="min-w-0 flex-1">
@@ -208,8 +211,9 @@
                 </div>
                 <div v-if="isUnplayable(song)" class="ml-2 flex-shrink-0"><span class="px-1.5 py-0.5 text-xs font-bold text-muted border border-line-strong bg-surface-2 rounded-sm">>{{ (playerStore.config.bilibiliMaxDurationMinutes || 10) }} 分钟</span></div>
 
+                <span v-if="song.duration" class="ml-2 hidden text-xs tabular-nums text-muted sm:inline">{{ formatDuration(song.duration) }}</span>
                 <button
-                    v-else
+                    v-if="!isUnplayable(song)"
                     @click="handleAddClick(song)"
                     class="room-icon ml-2" :aria-label="`点歌 ${song.name}`"
                     :class="[
@@ -235,11 +239,11 @@
             <div v-if="listMode === 'playlist' && (!loading || autoLoading)" class="py-4 text-center">
               <div v-if="autoLoading" role="status" class="flex items-center justify-center gap-2 text-xs text-muted">
                 <Loader2 class="size-4 motion-safe:animate-spin text-accent" aria-hidden="true" />
-                正在加载歌单剩余曲目以匹配搜索…
+                {{ lookingUp ? '正在歌单内查找…' : '正在补查，已浏览 ' + songs.length + ' 首…' }}
               </div>
               <div v-else-if="isLoadingMore" class="flex justify-center text-accent"><Loader2 class="w-6 h-6 animate-spin" /></div>
               <button v-else-if="pageFailed" type="button" class="room-secondary" @click="loadMore">歌单加载失败 · 重试</button>
-              <button v-else-if="limitReached" type="button" class="room-secondary" @click="continueSearch">继续搜索剩余曲目</button>
+              <button v-else-if="limitReached || paused" type="button" class="room-secondary" @click="continueSearch">继续搜索剩余曲目</button>
               <button v-else-if="hasMore && !searching" type="button" class="room-secondary" @click="loadMore">加载更多歌曲</button>
               <div v-else-if="!hasMore && !searching && songs.length > 0" class="text-xs text-muted">已显示全部歌曲</div>
             </div>
@@ -251,12 +255,13 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { useSearchLogic } from '../composables/useSearchLogic';
 import { usePlaylistLogic } from '../composables/usePlaylistLogic';
 import { useLikedSongs } from '../composables/useLikedSongs';
-import { X, Search, PlusCircle, ListPlus, Loader2, ArrowLeft, ChevronRight, Check, ExternalLink } from 'lucide-vue-next';
+import { formatDuration } from '../utils/format';
+import { X, Search, ThumbsUp, PlusCircle, ListPlus, Loader2, ArrowLeft, ChevronRight, Check, ExternalLink } from 'lucide-vue-next';
 import CoverImage from './CoverImage.vue';
 
 const platforms = { netease: '网易云音乐', bilibili: '哔哩哔哩' };
@@ -298,11 +303,19 @@ const filteredLikedSongs = computed(() => {
   );
 });
 
+const globalInput = ref(null);
 const selectPlatform = async (p) => {
+  if (mode.value === 'search' && platform.value === p && listMode.value === 'playlist') {
+    listMode.value = 'search';
+    await nextTick();
+    globalInput.value?.focus();
+    return;
+  }
   // 已在当前搜索平台则无需重复搜索
   if (mode.value === 'search' && platform.value === p) return;
   platform.value = p;
   mode.value = 'search';
+  mobileView.value = 'playlists';
   // 切换平台：有关键词则用新平台重新搜索，否则清空上一平台的残留结果
   if (keyword.value.trim()) {
     await doSearch();
@@ -313,7 +326,7 @@ const selectPlatform = async (p) => {
 
 // 2. 引入歌单逻辑 (注入依赖)
 const {
-  playlists, currentPlaylistId, currentPlaylistInfo, playlistKeyword, searching, visibleSongs, autoLoading, limitReached,
+  playlists, currentPlaylistId, currentPlaylistInfo, playlistKeyword, searching, visibleSongs, autoLoading, limitReached, lookingUp, paused,
   searchUserKeyword, userSearchResults,
   isSearchingUser, isPlaylistsLoading, playlistsFailed, fetchPlaylists, hasMore, isLoadingMore, pageFailed, bindings,
   searchUser, bindUser, loadPlaylist, loadMore, continueSearch, handleScroll
@@ -404,3 +417,26 @@ watch(() => props.isOpen, (val) => {
   else cancelSearch();
 });
 </script>
+
+<style scoped>
+@media (min-width: 768px) {
+  .music-picker {
+    --rail: clamp(218px, 26%, 260px);
+    display: grid;
+    grid-template-columns: var(--rail) minmax(0,1fr);
+    grid-template-rows: 78px auto minmax(0,1fr);
+    background: linear-gradient(to right,rgb(var(--mp-surface-2)) var(--rail),rgb(var(--mp-surface)) var(--rail));
+  }
+  .picker-head, .picker-content { display: contents; }
+  #search-title { grid-area: 1/1; margin: 0; padding: 0 26px; }
+  .picker-sources { grid-area: 2/1; display: flex; flex-direction: column; margin: 0 12px; padding: 0; }
+  .picker-sources button { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+  .picker-sources button:not([aria-pressed=true]):enabled:hover { background-color: rgb(var(--mp-surface) / .75); }
+  .picker-library { grid-area: 3/1; min-height: 0; }
+  .picker-form { grid-area: 1/2; align-self: center; padding: 0 62px 0 30px; }
+  .picker-results, .picker-likes { grid-area: 2/2/4/3; }
+  .in-playlist .picker-form { display: none; }
+  .in-playlist .picker-results { grid-row-start: 1; }
+  .music-picker > .room-icon { top: 22px; right: 16px; }
+}
+</style>

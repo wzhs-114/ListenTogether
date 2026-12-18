@@ -2,6 +2,55 @@
 
 当前构建及打包说明见 [Windows 整合版说明](../README-INTEGRATED.md)。历史版本的记录保留当时的文件名和路径。
 
+## 2026-12-18 · webui.28 · 海岸昼夜、普通播放、歌单快搜和 Windows 图标
+
+**范围**　启动器默认按本地 07:00 和 19:00 切换，保留已有主题选择。欢迎页和播放器有自己的主题。普通播放复用封面取色，允许单独关闭。保留沉浸舞台的布局、融合和歌词规则。图标统一使用 15 号「同频」，母版为 `music-party-web/public/icons/listen-together.svg`，可用 `node scripts/generate-brand-icons.cjs` 复建。
+
+**实测**　Windows x64，Chrome 159.0.8154.59，Java 21，Go 1.24.13，Wails 2.12.0。网页 202 项、Java 188 项通过。启动器检查覆盖 22 个绑定和 26 个配置字段。分离构建、Go 测试和 vet 通过。Go 1.27.3 遇到 Wails 生成绑定时报标准库类型信息缺失，使用项目已有的 Go 1.24.13 完整重建。启用 `-trimpath` 后，EXE 未检出本机用户目录和源码路径。EXE 中逐一查到 16、24、32、48、64、128、256 像素的图标资源。
+
+- 启动器使用生产前端与模拟 Wails 接口。验证本地时钟跨过两个边界、6 秒预览自动返回、手动设置重开生效、跟随系统、粘贴、加入、开房、打开播放窗口、停止与设置弹窗。没有操作真实剪贴板或启动远程服务。
+- 网页连接回环地址上的真实 Java 房间，使用合成服务、歌曲与身份。检查密码入口、普通／沉浸切换、封面取色开关、个人与房间管理、聊天按钮位置、窗口缩放和手机布局。宽度覆盖 390、768、900、1024 和 1366。手机为 Chrome 视口模拟。
+- 歌单有 1200 首。输入“回声尽头”后 408 ms 出现第 1197 首，包含 240 ms 防抖。曲目详情仅请求 offset=0 的 50 首，另有一次 ID 索引与一次关键词检索。排除歌单外同名曲，点歌后清空输入恢复浏览列表，队列仍保留刚点的歌。快搜可能只命中一部分，保留手动补查。接口无结果或旧房间不支持时按页查找，自动补查每轮最多 40 页。B 站收藏夹关键字、编码和参数用 Java 夹具验证。未连真实平台或登录，耗时仅供本地回归比较。
+- 独立隐藏 WebView2 播放窗口使用临时目录和全零 PCM，在 3.30 秒的测试中从 Windows Core Audio 回读到“ListenTogether · 一起听”和测试进程的 EXE 路径。测试还覆盖外部进程、非 WebView2 中间进程、循环和 PID 复用。未改变设备、音量或静音设置。未验证具体合成器界面的分组、图标缓存或切换硬件。
+- 源码中移除固定管理员后备密码，整合版仍由启动器提供所设密码。独立运行 Java 时未传入 `ADMIN_PASSWORD` 则使用随机值。
+
+**独立双浏览器回归**　以下为最终构建一次运行的媒体时间，单位毫秒。用 HTTP Range 断流和延迟返回模拟弱网，浏览器静音，后台状态用页面可见性事件注入。测量不含扬声器和蓝牙输出延时。
+
+| 运行至 | 事件 | 客户端 A | 客户端 B |
+| ---: | --- | ---: | ---: |
+| 7900 | 102 断流，A 等缓冲 | 3669 暂停 | 5307 播放 |
+| 8540 | 房间暂停，进度拖到 42 秒 | 42000 暂停 | 42000 暂停 |
+| 9049 | 数据回流仍保持暂停 | 42000 | 42000 |
+| 9225 | 恢复播放 | 42157 | 42111 |
+| 18936 | 断线、连续切歌、旧响应迟到，回前台仅播放 105 | 7434 | 7423 |
+| 25534 | 106 自然补缓冲 | 6400 | 6333 |
+| 39593 | 107 自动重试后检查 | 13783 | 13809 |
+| 42985 | 108 元数据前重连，保持暂停 | 26600 | 26600 |
+| 43777 | 恢复播放 | 27340 | 27341 |
+
+**复验**　需已构建的启动器前端和配套 JAR、本机 Chrome、FFmpeg、Java 21，在仓库根目录预装 `npm install --prefix .tools/qa playwright-core ws`。浏览器截图在 `.tools/qa/coast28`。可用 `MUSICPARTY_QA_COVER` 指定本地 PNG 作为合成封面，默认使用项目图标。
+
+```powershell
+$env:MUSICPARTY_QA_JAR = (Resolve-Path 'launcher/build/bin/bin/server.jar').Path
+$env:MUSICPARTY_QA_PRODUCTION = '1'
+node scripts/qa-launcher-coast.cjs
+node scripts/qa-playlist-lookup.cjs
+node scripts/qa-webui-browser.cjs
+node scripts/qa-playback-sync.cjs
+node scripts/qa-playback-resilience.cjs
+node scripts/qa-room-faults.cjs
+node scripts/qa-webui-room.cjs
+node scripts/qa-webui-navigation.cjs
+Push-Location launcher
+try {
+    $env:MUSICPARTY_TEST_AUDIO_BRAND = '1'
+    go test -tags 'desktop,production,split_runtime' -run '^Test(AudioScope|PlayerAudioSessionBridge)$' -count=1 -timeout 40s -v .
+} finally {
+    Remove-Item Env:MUSICPARTY_TEST_AUDIO_BRAND
+    Pop-Location
+}
+```
+
 ## 2026-12-15 · 双端播放与弱网恢复
 
 从 `fba8273` 重建旧版，与修复版分别运行同一个 [双端脚本](../scripts/qa-playback-sync.cjs)。每次启动独立 Java 房间、合成音源、两个独立无头 Chrome 158 进程和一个 STOMP 观察端。只在回环地址提供媒体，向 A 发送约 4 秒 WAV 后暂停写入，确认其先播放、再耗尽数据。B 正常取流。下表为各取一次运行的媒体时钟采样，单位为毫秒，按 A / B 排列。时间从观察端入房后开始计。

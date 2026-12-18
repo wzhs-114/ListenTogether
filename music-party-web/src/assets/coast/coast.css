@@ -1,0 +1,57 @@
+/* Shared artwork for the launcher and the room entrance. Player scenes use the cover. */
+.coast {
+  isolation: isolate;
+  position: relative;
+  background: linear-gradient(#f3f4f6, #fff3e6 72%, #fcf2ef);
+  --coast-veil: #fffaf5a6;
+  --coast-hot: #ff7e63;
+  --coast-border: #4134392e;
+  --coast-input: #ffffffc7;
+  --coast-tab: #51425410;
+  --coast-active: #fff;
+  --mp-title: 34 36 58;
+  --mp-content: 52 51 69;
+  --mp-muted: 82 79 93;
+}
+[data-theme="dark"] .coast {
+  background: linear-gradient(#0b0e29, #14163a 70%, #0c1233);
+  --coast-veil: #080c2773;
+  --coast-hot: #ff8e76;
+  --coast-border: #ffffff38;
+  --coast-input: #ffffff11;
+  --coast-tab: #ffffff13;
+  --coast-active: #393c56;
+  --mp-title: 250 249 255;
+  --mp-content: 227 229 248;
+  --mp-muted: 200 203 226;
+}
+.coast::before, .coast::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.coast::before { background-size: cover; background-position: center bottom; background-repeat: no-repeat; }
+.coast::before, .coast-light { background-image: url("./coast-dawn.png"); }
+[data-theme="dark"] .coast::before, .coast-dark { background-image: url("./coast-night.png"); }
+.coast::after { background: linear-gradient(to top, var(--coast-veil), transparent 11%); }
+@media (max-aspect-ratio: 3/2) {
+  .coast::before { top: auto; height: min(100%, max(65vw, 410px)); mask-image: linear-gradient(transparent, black 35%); }
+}
+@media (max-width: 720px) { .coast::before { background-position: 18% bottom; } }
+@media (min-aspect-ratio: 22/10) { .coast::before { background-size: 100% 115%; } }
+@media (prefers-reduced-motion:no-preference) {
+  .coast-shift .coast::before { transition: background-image 1.5s cubic-bezier(.5,.05,.5,.95); }
+  .coast-shift .coast::after { animation: coast-gold 1.5s ease both; }
+  .coast-shift .coast { --ink-delay: .68s; }
+  .coast-shift[data-theme="dark"] .coast { --ink-delay: .81s; }
+  .coast-shift .coast, .coast-shift .coast :is(h1, button, input, p, .topbar, .url-field, .statusbar) {
+    transition: color 0s var(--ink-delay), background-color .24s ease .62s, border-color .27s ease .62s;
+  }
+  @keyframes coast-gold {
+    0%,100% { background-color: transparent; }
+    44% { background-color: #ef865e30; }
+    59% { background-color: #c05a8d26; }
+  }
+}

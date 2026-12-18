@@ -1,23 +1,23 @@
 <template>
-  <div class="room-entry relative flex h-full flex-col overflow-y-auto bg-canvas">
-    <header class="flex min-h-12 shrink-0 items-center px-4 py-2 sm:px-6">
+  <div class="coast flex h-full flex-col overflow-hidden">
+    <header class="flex shrink-0 items-center px-4 py-4 sm:px-[4vw] sm:py-5">
       <RoomBrand />
     </header>
-    <main class="grid flex-1 place-items-center px-4 pb-8 pt-4 sm:pb-16">
-      <section class="room-glass w-full max-w-[440px] rounded-2xl p-6 sm:p-8" aria-labelledby="entry-title">
-        <div class="mb-5 inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-medium text-muted">
+    <main class="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pb-10 pt-2 sm:pb-20">
+      <section class="entry-form my-auto w-full max-w-[440px] shrink-0" aria-labelledby="entry-title">
+        <div class="mb-4 flex items-center justify-center gap-2 text-sm font-medium text-muted">
           <span class="size-2 rounded-full" :class="entrance ? 'bg-live' : 'bg-line-strong'" aria-hidden="true"></span>
           {{ entrance ? '房间入口已连接' : loading ? '正在连接房间入口…' : '房间入口暂未连接' }}
         </div>
-        <h1 id="entry-title" class="mb-5 text-[24px] font-bold leading-snug tracking-tight text-title">
+        <h1 id="entry-title" class="mb-6 text-center text-2xl font-bold leading-snug tracking-tight text-title sm:text-[32px]">
           {{ isSetupMode ? '初始化听歌房访问方式' : '受邀加入朋友的听歌房' }}
         </h1>
 
         <form v-if="entrance" class="space-y-4" @submit.prevent="submit">
-          <fieldset v-if="isSetupMode" class="space-y-2" :disabled="loading">
+          <fieldset v-if="isSetupMode" class="access-options" :disabled="loading">
             <legend class="sr-only">房间访问方式</legend>
             <label v-for="option in setupOptions" :key="option.value"
-                   class="flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-sm text-content">
+                   class="flex cursor-pointer items-center justify-center gap-2 rounded-xl px-2 py-2.5 text-sm text-content">
               <input v-model="setupType" type="radio" name="room-access" :value="option.value" class="accent-accent-ink" />
               {{ option.label }}
             </label>
@@ -68,6 +68,7 @@ import { ArrowRight, Eye, EyeOff, Heart } from 'lucide-vue-next';
 import { authApi } from '../api/auth';
 import { STORAGE_KEYS } from '../constants/keys';
 import { normalizeNicknameForServer } from '../utils/preferredNickname.js';
+import '../assets/coast/coast.css';
 import RoomBrand from './RoomBrand.vue';
 
 const props = defineProps({ savedName: { type: String, default: '' } });
@@ -170,3 +171,19 @@ function submit() {
 
 onMounted(checkStatus);
 </script>
+
+<style scoped>
+.entry-form .room-input, .access-options {
+  background: var(--coast-input);
+  border-color: var(--coast-border);
+  border-radius: 15px;
+  min-height: 48px;
+}
+.access-options { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; background: var(--coast-tab); }
+.access-options label:has(:checked) { background: var(--coast-active); }
+.entry-form .room-primary { height: 50px; border-radius: 15px; background: var(--coast-hot); color: #251b23; font-size: 16px; }
+.entry-form .room-primary:hover { filter: brightness(1.06); }
+@media (max-height: 650px), (max-width: 680px) {
+  .entry-form { border-radius: 22px; padding: 20px; background: var(--coast-veil); backdrop-filter: blur(16px); }
+}
+</style>

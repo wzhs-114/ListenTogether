@@ -227,6 +227,7 @@ const activeTab = ref('CHAT'); // 'CHAT' | 'SYSTEM'
 
 const BUTTON_SIZE = 40;
 const MARGIN = 10;
+const maxChatY = () => Math.max(MARGIN, window.innerHeight - BUTTON_SIZE - 90);
 
 // === 1. 拖拽逻辑 (主控制器) ===
 const { x, y } = useDraggable(dragHandle, {
@@ -234,7 +235,7 @@ const { x, y } = useDraggable(dragHandle, {
   preventDefault: true,
   onMove: (position) => {
     position.x = clamp(position.x, MARGIN, window.innerWidth - BUTTON_SIZE - MARGIN);
-    position.y = clamp(position.y, MARGIN, window.innerHeight - BUTTON_SIZE - MARGIN);
+    position.y = clamp(position.y, MARGIN, maxChatY());
   }
 });
 
@@ -253,7 +254,7 @@ const startHeaderDrag = (e) => {
     let newY = startY + (me.clientY - startMouseY);
 
     newX = clamp(newX, MARGIN, window.innerWidth - BUTTON_SIZE - MARGIN);
-    newY = clamp(newY, MARGIN, window.innerHeight - BUTTON_SIZE - MARGIN);
+    newY = clamp(newY, MARGIN, maxChatY());
 
     x.value = newX;
     y.value = newY;
@@ -312,7 +313,7 @@ const dynamicWindowClasses = computed(() => {
 
 const resetPosition = () => {
   x.value = clamp(x.value, MARGIN, windowWidth.value - BUTTON_SIZE - MARGIN);
-  y.value = clamp(y.value, MARGIN, windowHeight.value - BUTTON_SIZE - MARGIN);
+  y.value = clamp(y.value, MARGIN, maxChatY());
 };
 useEventListener(window, 'resize', resetPosition);
 resetPosition(); // 初始化时执行一次

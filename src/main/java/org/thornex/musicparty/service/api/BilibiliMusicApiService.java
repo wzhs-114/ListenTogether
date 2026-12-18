@@ -79,10 +79,10 @@ public class BilibiliMusicApiService implements IMusicApiService {
     }
 
     /** 构建带完整 Cookie（含设备指纹 buvid3/buvid4、bili_ticket）的请求。 */
-    private Mono<WebClient.RequestHeadersSpec<?>> buildBilibiliRequest(String uri) {
+    private Mono<WebClient.RequestHeadersSpec<?>> buildBilibiliRequest(String uri, Object... args) {
         return cookieService.getCookieHeader()
                 .map(cookie -> webClient.get()
-                        .uri(uri)
+                        .uri(uri, args)
                         .header("Cookie", cookie)
                         .header("Referer", "https://www.bilibili.com/"));
     }
@@ -419,6 +419,15 @@ public class BilibiliMusicApiService implements IMusicApiService {
 
     @Override
     public Mono<PlaylistPage> getPlaylistPage(String playlistId, int offset, int limit) {
+        return favoritePage(playlistId, offset, limit, null);
+    }
+
+    @Override
+    public Mono<List<Music>> findPlaylistCandidates(String playlistId, String keyword) {
+        return favoritePage(playlistId, 0, 20, keyword).map(PlaylistPage::songs);
+    }
+
+    private Mono<PlaylistPage> favoritePage(String playlistId, int offset, int limit, String keyword) {
         ensureConfigured();
         if (limit <= 0 || offset < 0) {
             return Mono.error(new ApiRequestException("收藏夹分页参数无效"));
@@ -437,8 +446,9 @@ public class BilibiliMusicApiService implements IMusicApiService {
                 .build()
                 .toUriString();
 
-        return buildBilibiliRequest(uri)
-                .flatMap(spec -> spec.retrieve().bodyToMono(JsonNode.class))
+        var request = keyword == null ? buildBilibiliRequest(uri)
+                : buildBilibiliRequest(uri + "&type=0&keyword={keyword}", keyword);
+        return request.flatMap(spec -> spec.retrieve().bodyToMono(JsonNode.class))
                 .switchIfEmpty(Mono.error(new ApiRequestException("B 站收藏夹接口没有返回数据，请重试")))
                 .map(jsonNode -> {
                     List<Music> musicList = new ArrayList<>();

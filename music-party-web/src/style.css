@@ -131,7 +131,7 @@ body * {
   .room-icon {
     @apply inline-grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-3 hover:text-title;
   }
-  .room-wordmark { @apply text-[15px] font-bold leading-none tracking-tight; }
+  .room-wordmark { @apply text-[15px] sm:text-[19px] font-bold leading-none tracking-tight; }
 }
 
 .room-entry {

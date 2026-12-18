@@ -45,6 +45,11 @@ export const useSettingsStore = defineStore('settings', () => {
     const themeMode = ref(readThemeMode());      // system | light | dark
     const resolvedTheme = ref('light');          // 实际生效：light | dark
     const showTranslation = ref(readShowTranslation());
+    const coverTint = ref(true);
+    try { coverTint.value = localStorage.getItem(STORAGE_KEYS.COVER_TINT) !== 'false'; } catch { /* session only */ }
+    watch(coverTint, value => {
+        try { localStorage.setItem(STORAGE_KEYS.COVER_TINT, String(value)); } catch { /* session only */ }
+    });
     const isImmersive = ref(readImmersive());    // 沉浸播放（铺满网页），独立本机记忆
     const desktopLyricsAvailable = ref(false);
     // Only available in the trusted Windows player window. Start closed
@@ -56,6 +61,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
     // === 设置面板 ===
     const isOpen = ref(false);
+    const personalSection = ref('appearance');
     const activeTab = ref('personal');           // personal | room
 
     let mediaQuery = null;
@@ -109,6 +115,7 @@ export const useSettingsStore = defineStore('settings', () => {
     };
 
     const openSettings = (tab = 'personal') => {
+        personalSection.value = tab === 'account' ? 'account' : 'appearance';
         activeTab.value = tab === 'room' ? 'room' : 'personal';
         isOpen.value = true;
     };
@@ -140,6 +147,7 @@ export const useSettingsStore = defineStore('settings', () => {
         themeMode,
         resolvedTheme,
         showTranslation,
+        coverTint,
         isImmersive,
         desktopLyricsAvailable,
         desktopLyricsEnabled,
@@ -147,6 +155,7 @@ export const useSettingsStore = defineStore('settings', () => {
         desktopLyricsStatus,
         desktopLyricsRetry,
         isOpen,
+        personalSection,
         activeTab,
         initTheme,
         setThemeMode,

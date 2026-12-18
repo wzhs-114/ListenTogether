@@ -1,21 +1,24 @@
 <template>
   <div class="px-0.5 pb-2">
-    <div class="queue-row group relative flex h-14 items-center gap-2 overflow-hidden rounded-xl border px-2.5"
+    <div class="queue-row group relative flex h-14 items-center gap-2 overflow-hidden rounded-xl border px-1.5"
          :class="rowClass">
-      <span v-if="isNextUp" class="pointer-events-none absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent" aria-hidden="true"></span>
-      <span v-if="index !== undefined" class="w-5 shrink-0 text-center text-[11px] tabular-nums"
-            :class="index === 0 ? 'font-semibold text-accent-ink' : 'text-muted'">{{ String(index + 1).padStart(2, '0') }}</span>
-      <span v-else class="size-1.5 shrink-0 rounded-full bg-line-strong" aria-hidden="true"></span>
+      <div class="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-3 text-xs tabular-nums text-muted">
+        <span>{{ index === undefined ? '·' : String(index + 1).padStart(2, '0') }}</span>
+        <img v-if="item.music.coverUrl" :key="item.music.coverUrl" :src="item.music.coverUrl"
+             alt="" loading="lazy" referrerpolicy="no-referrer" class="absolute inset-0 size-full object-cover"
+             @error="$event.target.hidden = true" />
+      </div>
 
       <div class="queue-main min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
-          <span v-if="isNextUp" class="queue-next shrink-0 rounded-full bg-accent/15 px-1.5 text-[10px] font-semibold leading-4 text-accent-ink">下一首</span>
           <span class="min-w-0 truncate text-sm font-semibold text-title" :title="item.music.name">{{ item.music.name }}</span>
           <span v-if="item.music.platform === 'bilibili'" class="shrink-0 rounded-full bg-surface-3 px-1.5 text-[10px] font-medium text-content">B站</span>
           <span v-else-if="isFmMarker" class="shrink-0 rounded-full bg-accent/15 px-1.5 text-[10px] text-accent-ink">电台</span>
           <Pin v-if="priorityLabel" class="size-3 shrink-0 text-accent-ink" :aria-label="priorityLabel" role="img"><title>{{ priorityLabel }}</title></Pin>
         </div>
         <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
+          <span v-if="isNextUp && !failure && item.status !== 'DOWNLOADING' && item.status !== 'PENDING'"
+                class="queue-next shrink-0 text-[11px] font-semibold text-accent-ink">下一首</span>
           <span v-if="failure" class="min-w-0 shrink truncate text-danger-ink" :title="failure.title"><span class="mr-1 inline-block size-1.5 rounded-full bg-danger-ink align-middle" aria-hidden="true"></span>{{ failure.label }}</span>
           <span v-else-if="item.status === 'DOWNLOADING' || item.status === 'PENDING'" class="flex shrink-0 items-center gap-1 text-sync-ink">
             <span class="queue-status-dot size-1.5 shrink-0 rounded-full bg-sync-ink" aria-hidden="true"></span>缓存准备中…
@@ -24,9 +27,9 @@
         </div>
       </div>
 
-      <span class="queue-requester shrink-0 truncate rounded-full px-2 py-0.5 text-[11px] font-medium"
-            :class="isNextUp ? 'max-w-[34%] bg-accent/15 text-accent-ink' : 'max-w-[47%] bg-surface-3 text-content'" :title="requesterLabel">
-        {{ requesterLabel }}
+      <span class="queue-requester shrink-0" :title="requesterLabel">
+        <MemberAvatar :name="requesterLabel" class="size-6 text-[11px]" />
+        <span class="sr-only">{{ requesterLabel }}</span>
       </span>
 
       <div v-if="hasActions" class="queue-actions absolute inset-y-0 right-0 flex items-center gap-0.5">
@@ -38,6 +41,7 @@
 </template>
 
 <script setup>
+import MemberAvatar from './MemberAvatar.vue';
 import { computed } from 'vue';
 import { ArrowUpToLine, Pin, Trash2 } from 'lucide-vue-next';
 import { usePlayerStore } from '../stores/player';
@@ -56,11 +60,9 @@ const isNextUp = computed(() => props.index === 0);
 // 游客与电台行没有操作栏，悬停/聚焦时不能让点歌人标签淡出。
 const hasActions = computed(() => !userStore.isGuest && !isFmMarker.value);
 const rowClass = computed(() => {
-  const tone = isNextUp.value || isFmMarker.value
-    ? 'border-accent/30 bg-accent/10'
-    : failure.value
-      ? 'border-danger-ink/35 bg-surface-2/65 hover:bg-surface-2'
-      : 'border-line/60 bg-surface-2/65 hover:bg-surface-2';
+  const tone = failure.value
+    ? 'border-danger-ink/35 bg-surface-2/65 hover:bg-surface-2'
+    : 'border-none hover:bg-surface-2';
   return hasActions.value ? `${tone} has-actions` : tone;
 });
 const requesterLabel = computed(() => {
@@ -95,7 +97,7 @@ const priorityLabel = computed(() => ({ GLOBAL_TOP: '全局置顶', USER_TOP: '�
 }
 @media (hover: none) {
   /* 触摸态：按钮常驻右下角、点歌人胶囊贴右上角，上下排布互不遮挡，也不再挤占歌名宽度。 */
-  .queue-requester { align-self: flex-start; margin-top: 0.1875rem; min-width: 3.5rem; }
+  .queue-requester { align-self: flex-start; margin-top: 0; min-width: 3.5rem; display: flex; justify-content: flex-end; }
   .queue-actions { position: absolute; top: auto; bottom: 0.1875rem; right: 0.375rem; padding: 0; background: none; opacity: 1; transform: none; pointer-events: auto; }
   .queue-actions button { width: 1.5rem; height: 1.5rem; }
   .queue-row.has-actions:hover .queue-requester, .queue-row.has-actions:focus-within .queue-requester { opacity: 1; pointer-events: auto; }

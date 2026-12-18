@@ -1,7 +1,7 @@
 <template>
   <div
       class="player-root h-16 items-center gap-3 px-4 md:px-6 pt-3 relative z-50"
-      :class="settings.isImmersive ? 'player-immersive' : 'player-standard bg-surface/95 backdrop-blur-xl'"
+      :class="metadataTarget ? 'player-standard with-caption' : settings.isImmersive ? 'player-immersive' : 'player-standard bg-surface/95 backdrop-blur-xl'"
   >
     <!-- 底栏上沿进度条：视觉线 2px，命中区 12px，键盘可达 -->
     <div
@@ -65,7 +65,8 @@
     </div>
 
     <!-- 左侧：歌名/歌手 + 房间点赞 / 个人网易云收藏 -->
-    <div class="player-left flex min-w-0 flex-1 items-center gap-2 md:pr-12">
+    <Teleport :to="metadataTarget || 'body'" :disabled="!metadataTarget">
+    <div :class="{ 'caption-info': metadataTarget }" class="player-left flex min-w-0 flex-1 items-center gap-2 md:pr-12">
       <div class="min-w-0 flex-1">
         <h2 class="min-w-0">
           <button
@@ -86,7 +87,7 @@
         </h2>
 
         <p v-if="nowPlaying" class="player-detail mt-0.5 flex min-w-0 items-center gap-2 text-xs leading-tight scene-muted">
-          <span v-if="!settings.isImmersive" class="shrink-0 tabular-nums">
+          <span v-if="!settings.isImmersive && !metadataTarget" class="shrink-0 tabular-nums">
             {{ formatDuration(displayProgressMs) }} / {{ formatDuration(durationMs) }}
           </span>
           <span class="truncate">{{ nowPlaying.music.artists?.join(' / ') }}</span>
@@ -127,7 +128,9 @@
       </div>
     </div>
 
-    <div class="hidden md:flex flex-shrink-0 items-center relative">
+    </Teleport>
+
+    <div class="transport hidden md:flex flex-shrink-0 items-center relative">
       <button
           id="tutorial-random"
           @click="player.cyclePlayMode"
@@ -188,6 +191,8 @@
       </div>
     </div>
 
+    <span v-if="metadataTarget" class="elapsed text-xs tabular-nums scene-muted">{{ formatDuration(displayProgressMs) }}</span>
+    <span v-if="metadataTarget" class="duration text-xs tabular-nums scene-muted">{{ formatDuration(durationMs) }}</span>
     <div class="player-right hidden md:flex flex-shrink-0 items-center gap-1.5">
       <button v-if="!settings.isImmersive && settings.desktopLyricsAvailable" type="button" class="ctl-btn lyrics-pill"
               title="桌面歌词" aria-label="桌面歌词" :aria-pressed="settings.desktopLyricsEnabled"
@@ -405,6 +410,7 @@ const adminStore = useAdminStore();
 const settings = useSettingsStore();
 const personal = usePersonalAccountStore();
 const { addLikedSong } = useLikedSongs();
+defineProps({ metadataTarget: { type: Object, default: null } });
 const progressTrackRef = ref(null);
 const { info, error } = useToast();
 const mobileToolsOpen = ref(false);
@@ -491,7 +497,7 @@ async function handlePersonalLike() {
     }
     if (flow.status === 'not-logged-in') {
         info('请在设置中登录网易云账号');
-        settings.openSettings('personal');
+        settings.openSettings('account');
         return;
     }
     if (flow.status === 'unknown') {
@@ -1056,5 +1062,39 @@ onUnmounted(() => {
 @media (min-width: 768px) and (max-width: 1023px) {
   .player-standard .volume-track { width: 3rem; }
   .player-standard .volume-number { display: none; }
+}
+.caption-info { width: 100%; padding: 0; gap: 6px; }
+.caption-info .scene-title { font-size: clamp(20px, 2.05vw, 34px); font-weight: 700; letter-spacing: -.025em; }
+.caption-info .player-detail { font-size: 14px; margin-top: 6px; }
+.caption-info .feedback-pill { width: 34px; height: 38px; }
+.caption-info .feedback-text { display: none; }
+.caption-info .feedback-room { color: rgb(var(--mp-room-like-ink, var(--mp-content))); }
+.caption-info .feedback-heart { color: rgb(var(--mp-heart-ink)); }
+.player-standard.with-caption {
+  margin: 0 4vw;
+  padding: 0;
+  grid-template-columns: auto auto minmax(80px,1fr) auto auto;
+  grid-template-areas: "transport elapsed track duration tools";
+  background: transparent;
+  border-top: 1px solid rgb(var(--mp-title) / .12);
+  box-shadow: none;
+}
+.with-caption .transport { grid-area: transport; margin-left: 44px; gap: 6px; }
+.with-caption .elapsed { grid-area: elapsed; }
+.with-caption .duration { grid-area: duration; }
+.with-caption .progress-hit { grid-area: track; position: relative; top: 5px; }
+.with-caption .progress-hit .scene-track { height: 4px; background-color: rgb(var(--mp-title) / .20); }
+.with-caption .progress-thumb { top: 2px; opacity: 1; }
+.with-caption .player-right { grid-area: tools; }
+@media (max-width: 1100px) {
+  .with-caption .player-right { gap: 0; }
+  .with-caption .volume-number, .with-caption .lyrics-pill span { display: none; }
+  .with-caption .volume-track { width: 54px; }
+  .with-caption .transport { gap: 0; margin-left: 38px; }
+}
+@media (min-height: 675px) {
+  .player-standard.with-caption { margin-bottom: 10px; }
+  .with-caption .transport, .with-caption .elapsed, .with-caption .duration, .with-caption .player-right { padding-top: 8px; }
+  .with-caption .progress-hit { top: 9px; }
 }
 </style>

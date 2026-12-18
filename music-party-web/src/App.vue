@@ -8,9 +8,9 @@
     <AuthOverlay v-if="!hasStarted" :saved-name="userStore.currentUser.name" @enter="startGame" />
 
     <MainLayout v-if="hasStarted" v-show="!uiStore.visualsSuspended">
-      <CenterConsole v-if="!uiStore.visualsSuspended" />
+      <CenterConsole ref="stage" v-if="!uiStore.visualsSuspended" />
       <template #player>
-        <PlayerControl />
+        <PlayerControl :metadata-target="stage?.metadataTarget" />
       </template>
     </MainLayout>
 
@@ -50,6 +50,7 @@ import SettingsModal from './components/SettingsModal.vue';
 import { isDevPreviewRequested } from './utils/devPreview';
 
 const player = usePlayerStore();
+const stage = ref(null);
 const userStore = useUserStore();
 const uiStore = useUiStore();
 const settings = useSettingsStore();

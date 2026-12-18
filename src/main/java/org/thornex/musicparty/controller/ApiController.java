@@ -90,6 +90,16 @@ public class ApiController {
                 : service.getPlaylistMusics(playlistId, offset, limit);
     }
 
+    @GetMapping("/playlist/matches/{platform}/{playlistId}")
+    public Mono<List<Music>> playlistMatches(@PathVariable String platform, @PathVariable String playlistId,
+                                             @RequestParam String keyword) {
+        String query = keyword.strip();
+        if (!playlistId.matches("[0-9]{1,24}") || query.isEmpty() || query.length() > 128) {
+            return Mono.just(List.of());
+        }
+        return boundedSearch(getService(platform).findPlaylistCandidates(playlistId, query));
+    }
+
     @GetMapping("/user/search/{platform}/{keyword}")
     public Mono<List<UserSearchResult>> searchUsers(@PathVariable String platform, @PathVariable String keyword) {
         return boundedSearch(getService(platform).searchUsers(keyword));

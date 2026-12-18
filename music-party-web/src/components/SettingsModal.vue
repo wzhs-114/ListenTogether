@@ -14,121 +14,60 @@
           @click.self="settings.closeSettings()"
       >
         <div
-            role="dialog" aria-modal="true" aria-labelledby="settings-heading" class="settings-readable flex w-full flex-col overflow-hidden rounded-2xl room-glass"
-            :class="isEmbeddedAdmin ? 'max-h-[92vh] max-w-[1200px]' : 'max-h-[86vh] max-w-[780px]'"
+            role="dialog" aria-modal="true" aria-labelledby="settings-heading" class="settings-readable room-glass relative flex w-full flex-col overflow-hidden rounded-3xl md:flex-row"
+            :class="isEmbeddedAdmin ? 'max-w-[1200px] h-[90dvh]' : 'max-w-[870px] h-[90dvh] md:h-[min(590px,90dvh)]'"
         >
-          <!-- Header -->
-          <div class="flex flex-shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 md:px-6">
-            <div class="min-w-0">
-              <h2 id="settings-heading" class="flex items-center gap-2 text-base font-bold text-title">
-                <Settings class="h-4 w-4 text-accent" />
-                设置
-              </h2>
-              <p class="mt-1 text-[13px] text-muted">
-                个人偏好 / 房间设置
-              </p>
-            </div>
-            <button
-                class="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-title"
-                aria-label="关闭设置"
-                @click="settings.closeSettings()"
-            >
-              <X class="h-4 w-4" />
-            </button>
-          </div>
-
-          <!-- Tabs -->
-          <div class="flex flex-shrink-0 gap-1 border-b border-line px-3 pt-2 md:px-5">
-            <button
-                v-for="tab in tabs"
-                :key="tab.value"
-                class="relative flex min-h-[40px] items-center gap-2 px-3 py-2.5 text-sm font-medium transition-colors"
-                :class="settings.activeTab === tab.value ? 'text-title' : 'text-muted hover:text-content'"
-                @click="settings.activeTab = tab.value"
-            >
-              <component :is="tab.icon" class="h-4 w-4" />
-              {{ tab.label }}
-              <span
-                  v-if="settings.activeTab === tab.value"
-                  class="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent"
-              ></span>
-            </button>
-            <span class="flex-1"></span>
-            <span class="hidden items-center gap-1 self-center pb-2 text-[13px] text-muted md:flex">
-              <Lock class="h-3 w-3" />
-              房间页需管理员验证
-            </span>
-          </div>
-
-          <!-- Content -->
-          <div
-              class="min-h-0 flex-1 overflow-y-auto"
-              :class="isEmbeddedAdmin ? 'px-3 py-3 md:px-4 md:py-4' : 'px-5 py-5 md:px-6'"
-          >
+          <aside class="preferences-rail shrink-0 border-line bg-surface-2/70 p-3 md:w-[196px] md:border-r md:p-4">
+            <h2 id="settings-heading" class="px-3 py-2 text-xl font-bold text-title md:mb-4 md:mt-2">设置</h2>
+            <nav class="grid grid-cols-5 gap-1 md:flex md:flex-col" aria-label="设置分类">
+              <button v-for="tab in tabs" :key="tab.value"
+                      class="flex min-w-0 flex-col items-center gap-1 rounded-xl py-2 text-[12px] font-medium md:flex-row md:gap-2.5 md:px-3 md:py-3 md:text-sm"
+                      :aria-pressed="section === tab.value"
+                      :class="section === tab.value ? 'bg-accent/10 text-accent-ink' : 'text-muted hover:bg-surface'"
+                      @click="selectSection(tab.value)">
+                <component :is="tab.icon" class="size-4" />
+                <span class="hidden md:inline">{{ tab.label }}</span>
+                <span class="md:hidden">{{ tab.short || tab.label }}</span>
+              </button>
+            </nav>
+          </aside>
+          <button class="room-icon absolute right-4 top-4 z-10 bg-surface" aria-label="关闭设置" @click="settings.closeSettings()">
+            <X class="size-4" />
+          </button>
+          <div ref="scrollPanel" class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface px-5 py-5 md:p-8">
             <!-- ===== 个人设置 ===== -->
-            <div v-if="settings.activeTab === 'personal'" class="space-y-7">
-              <section>
-                <div class="mb-3">
-                  <h3 class="text-base font-semibold text-title">外观主题</h3>
-                  <p class="mt-1 text-[13px] leading-relaxed text-muted">
-                    跟随系统会随设备的明暗设置切换；主题只影响本机。
-                  </p>
-                </div>
-                <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <button
-                      v-for="option in themeOptions"
-                      :key="option.value"
-                      class="flex items-center gap-3 rounded-xl border p-3 text-left transition-colors sm:flex-col sm:items-start sm:gap-2"
-                      :class="settings.themeMode === option.value
-                        ? 'border-accent/70 bg-accent/5'
-                        : 'border-line bg-surface hover:border-line-strong'"
-                      @click="settings.setThemeMode(option.value)"
-                  >
-                    <span
-                        class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg"
-                        :class="settings.themeMode === option.value ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-muted'"
-                    >
-                      <component :is="option.icon" class="h-4 w-4" />
-                    </span>
-                    <span class="min-w-0">
-                      <span class="flex items-center gap-1.5 text-sm font-medium text-title">
-                        {{ option.label }}
-                        <Check v-if="settings.themeMode === option.value" class="h-3.5 w-3.5 text-accent" />
-                      </span>
-                      <span class="mt-0.5 block text-[13px] leading-snug text-muted">{{ option.desc }}</span>
+            <div v-if="settings.activeTab === 'personal'" class="preferences-page">
+              <section v-show="section === 'appearance'">
+                <h3 class="mb-6 text-xl font-bold text-title">外观</h3>
+                <p class="mb-2 text-sm text-muted">播放器主题</p>
+                <div class="grid grid-cols-3 gap-2 sm:gap-4">
+                  <button v-for="option in themeOptions" :key="option.value"
+                          class="min-w-0 rounded-2xl border p-1 text-left transition-colors"
+                          :aria-pressed="settings.themeMode === option.value"
+                          :class="settings.themeMode === option.value ? 'border-accent-ink ring-1 ring-accent-ink' : 'border-line hover:border-line-strong'"
+                          @click="settings.setThemeMode(option.value)">
+                    <span class="theme-sample" :class="option.value" aria-hidden="true"><i></i><b></b></span>
+                    <span class="flex items-center gap-1 py-2 text-xs font-medium text-title sm:px-1.5 sm:text-sm">
+                      <component :is="option.icon" class="hidden size-4 sm:block" />{{ option.label }}
+                      <Check v-if="settings.themeMode === option.value" class="ml-auto size-3.5 text-accent-ink" />
                     </span>
                   </button>
                 </div>
-                <p class="mt-2 text-[13px] text-muted">
-                  当前生效：{{ settings.resolvedTheme === 'dark' ? '深色' : '浅色' }}
-                </p>
-              </section>
-
-              <section>
-                <h3 class="text-base font-semibold text-title">沉浸播放</h3>
-                <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
-                  <span class="min-w-0">
-                    <span class="block text-sm font-medium text-title">铺满网页显示封面与歌词</span>
-                    <span class="mt-1 block text-[13px] leading-relaxed text-muted">
-                      开启后收起顶部栏和常驻列表，底部播放控制仍可用；可随时从底部控制栏退出。只影响本机。
-                    </span>
-                  </span>
-                  <input
-                      v-model="settings.isImmersive"
-                      type="checkbox"
-                      class="mt-0.5 h-4 w-4 flex-shrink-0 cursor-pointer rounded border-line"
-                      style="accent-color: rgb(var(--mp-accent));"
-                      aria-label="沉浸播放"
-                  />
+                <label class="preference-row mt-3">
+                  <span>跟随封面取色<small>用封面颜色轻染普通播放页，保留当前主题明暗。</small></span>
+                  <input type="checkbox" v-model="settings.coverTint" aria-label="跟随封面取色" />
+                </label>
+                <label class="preference-row">
+                  <span>沉浸播放<small>收起顶栏和队列，全屏显示封面与歌词。可从底栏退出。</small></span>
+                  <input type="checkbox" v-model="settings.isImmersive" aria-label="沉浸播放" />
                 </label>
               </section>
-
-              <section>
-                <h3 class="text-base font-semibold text-title">播放性能</h3>
-                <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
+              <section v-show="section === 'appearance' || section === 'audio'">
+                <h3 v-if="section === 'audio'" class="mb-4 text-xl font-bold text-title">播放与同步</h3>
+                <label class="preference-row">
                   <span class="min-w-0">
                     <span class="block text-sm font-medium text-title">后台暂停画面更新</span>
-                    <span class="mt-1 block text-[13px] leading-relaxed text-muted">
+                    <span class="mt-1 block text-[13px] font-normal leading-relaxed text-muted">
                       切回窗口时恢复原来的显示模式。音乐和房间同步继续。
                     </span>
                   </span>
@@ -137,7 +76,7 @@
                          aria-label="后台暂停画面更新"
                          style="accent-color: rgb(var(--mp-accent));" />
                 </label>
-                <div class="mt-3 space-y-2 rounded-xl border border-line p-3">
+                <div v-show="section === 'audio'" class="mt-3 space-y-2 rounded-xl border border-line p-3">
                   <p class="text-sm font-medium text-title">本机声音</p>
                   <p class="text-[13px] leading-relaxed text-muted">等缓冲不影响房间；本机准备好后会追上当前进度。</p>
                   <div class="flex flex-wrap gap-2">
@@ -154,7 +93,7 @@
                 </div>
               </section>
 
-              <section v-if="settings.desktopLyricsAvailable">
+              <section v-if="settings.desktopLyricsAvailable" v-show="section === 'lyrics'" class="mb-6">
                 <h3 class="text-base font-semibold text-title">桌面歌词</h3>
                 <div class="mt-3 space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
                   <label class="flex items-center justify-between gap-3">
@@ -177,8 +116,8 @@
                 </div>
               </section>
 
-              <section>
-                <h3 class="text-base font-semibold text-title">网易云账号</h3>
+              <section v-show="section === 'account'" class="mb-6">
+                <h3 class="text-xl font-bold text-title">网易云账号</h3>
                 <div class="mt-3 space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
                   <p v-if="!personal.checked" class="text-[13px] text-muted">正在读取账号状态…</p>
                   <p v-else-if="personal.available === false" class="text-[13px] leading-relaxed text-muted">
@@ -252,8 +191,8 @@
                 </div>
               </section>
 
-              <section>
-                <h3 class="text-base font-semibold text-title">歌词</h3>
+              <section v-show="section === 'lyrics'">
+                <h3 class="text-xl font-bold text-title">歌词</h3>
                 <label class="mt-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-surface-2/50 p-3">
                   <span class="min-w-0">
                     <span class="block text-sm font-medium text-title">显示歌词译文（双语）</span>
@@ -271,7 +210,7 @@
                 </label>
               </section>
 
-              <section class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <section v-show="section === 'account'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="rounded-xl border border-line px-3 py-2.5">
                   <p class="text-[13px] text-muted">当前身份</p>
                   <p class="mt-1 truncate text-base font-medium text-title">{{ userStore.currentUser.name || '游客' }}</p>
@@ -355,16 +294,6 @@
             </div>
           </div>
 
-          <!-- Footer -->
-          <div class="flex flex-shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-2.5 md:px-6">
-            <span class="text-[13px] text-muted">ESC 关闭</span>
-            <button
-                class="rounded-md px-3 py-2 min-h-[36px] text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-title"
-                @click="settings.closeSettings()"
-            >
-              完成
-            </button>
-          </div>
         </div>
       </div>
     </Transition>
@@ -375,7 +304,7 @@
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { useEventListener } from '@vueuse/core';
 import {
-  Check, Loader2, Lock, Monitor, Moon, Settings, ShieldCheck, Sun, X
+  Check, Loader2, Lock, Monitor, Moon, Palette, AudioLines, Captions, UserRound, ShieldCheck, Sun, X
 } from 'lucide-vue-next';
 import { useAdminStore } from '../stores/admin';
 import { useUserStore } from '../stores/user';
@@ -404,14 +333,27 @@ const copyDiagnostics = async () => {
 const appVersion = APP_VERSION || 'dev';
 
 const tabs = [
-  { value: 'personal', label: '个人设置', icon: Settings },
-  { value: 'room', label: '房间管理', icon: ShieldCheck }
+  { value: 'appearance', label: '外观', icon: Palette },
+  { value: 'audio', label: '播放与同步', short: '播放', icon: AudioLines },
+  { value: 'lyrics', label: '歌词', icon: Captions },
+  { value: 'account', label: '个人账号', short: '账号', icon: UserRound },
+  { value: 'room', label: '房间管理', short: '房间', icon: ShieldCheck }
 ];
 
+const scrollPanel = ref(null);
+const section = computed(() => settings.activeTab === 'room' ? 'room' : settings.personalSection);
+function selectSection(value) {
+  if (value !== 'room') settings.personalSection = value;
+  settings.activeTab = value === 'room' ? 'room' : 'personal';
+}
+watch(section, async () => {
+  await nextTick();
+  if (scrollPanel.value) scrollPanel.value.scrollTop = 0;
+});
 const themeOptions = [
-  { value: 'system', label: '跟随系统', desc: '随系统明暗自动切换', icon: Monitor },
-  { value: 'light', label: '浅色', desc: '明亮背景', icon: Sun },
-  { value: 'dark', label: '深色', desc: '低亮背景', icon: Moon }
+  { value: 'system', label: '跟随系统', icon: Monitor },
+  { value: 'light', label: '浅色', icon: Sun },
+  { value: 'dark', label: '深色', icon: Moon }
 ];
 
 // 已验证的房间页直接内嵌完整管理终端（面板随之加宽）
@@ -547,4 +489,39 @@ function handleLogout() {
 .settings-readable button {
   min-height: 36px;
 }
+.preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(var(--mp-title));
+  padding: 18px 0;
+  border-bottom: 1px solid rgb(var(--mp-line));
+}
+.preference-row small { display: block; margin-top: 5px; font-size: 13px; font-weight: 400; color: rgb(var(--mp-muted)); }
+.preferences-page input[type=checkbox] {
+  appearance: none;
+  width: 40px;
+  height: 23px;
+  border-radius: 20px;
+  background: rgb(var(--mp-line-strong));
+  flex: none;
+  padding: 3px;
+  cursor: pointer;
+}
+.preferences-page input:checked { background: rgb(var(--mp-accent)); }
+.preferences-page input[type=checkbox]::after { content: ''; display: block; width: 17px; height: 17px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #12122330; }
+.preferences-page input:checked::after { transform: translateX(17px); }
+@media (forced-colors: active) { .preferences-page input[type=checkbox] { appearance: auto; } }
+.theme-sample { position: relative; display: block; aspect-ratio: 1.88; background: linear-gradient(118deg,#f1dedb,#eeeef9); border-radius: 12px; }
+.theme-sample.dark { background: linear-gradient(118deg,#3d3045,#1c1c2c); }
+.theme-sample.system { background: linear-gradient(118deg,#f1dedb,#eeeef9 50%,#393042 50%,#1c1c2c); }
+.theme-sample::before, .theme-sample::after, .theme-sample i, .theme-sample b { content: ''; position: absolute; border-radius: 9%; }
+.theme-sample::before { top: 14%; left: 7%; width: 33%; aspect-ratio: 1; background: radial-gradient(circle at 42% 55%,#f1ae8d 0 8%,#32223c 9% 27%,transparent 29%),linear-gradient(145deg,#32274e 25%,#e87579 73%,#482b4c); }
+.theme-sample::after { inset: 14% 7% 23% 73%; background: #fff7; }
+.theme-sample i { inset: 34% 33% 61% 45%; background: #93899b99; box-shadow: 0 .55em #93899b99,0 1.1em #93899b99; font-size: clamp(7px,1.2vw,16px); }
+.theme-sample b { inset: 85% 7% 11%; border-radius: 6px; background: linear-gradient(90deg,#ff8169 35%,#93899b66 35%); }
 </style>

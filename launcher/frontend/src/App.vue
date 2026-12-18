@@ -1,13 +1,14 @@
 <script setup>
 import { ref, onMounted, onUnmounted, reactive, computed, nextTick } from 'vue';
-import { dayPeriod } from '../../../music-party-web/src/utils/dayPeriod.js';
+import { Link2, ArrowRight, ShieldCheck, SlidersHorizontal, Settings, Activity, ExternalLink } from 'lucide-vue-next';
+import brandMark from '../../../music-party-web/public/icons/listen-together.svg';
 import { LoadConfig, SaveConfig, StartServices, StopServices, RestartServices, GetServiceStatuses, OpenPlayer, BeginNeteaseLogin, PollNeteaseLogin, CancelNeteaseLogin, CheckNeteaseAccount, LogoutNetease, GetShareAddresses, StartRemoteRoom, StopRemoteRoom, GetRemoteRoomState, JoinRemoteRoom, BeginBilibiliLogin, GetBilibiliLoginState, CancelBilibiliLogin, GetVaultStatus, ImportLegacyCredentials } from './wailsjs/go/main/App';
 import ThemeSwitch from './components/ThemeSwitch.vue';
 import LauncherDialog from './components/LauncherDialog.vue';
 import StatusNotes from './components/StatusNotes.vue';
-import SleeveArt from './components/SleeveArt.vue';
+import '../../../music-party-web/src/assets/coast/coast.css';
 import AdvancedSettings from './components/AdvancedSettings.vue';
-import { EventsOn, ClipboardSetText } from './wailsjs/runtime';
+import { EventsOn, ClipboardGetText, ClipboardSetText } from './wailsjs/runtime';
 
 const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
 const logs=ref([]), logContainer=ref(null), activeTab=ref('');
@@ -26,9 +27,7 @@ const biliCard=ref(null);
 const joinUrl=ref(''), joinInput=ref(null), joinError=ref('');
 const passwordSaved=ref(false), startingLocal=ref(false);
 const vaultStatus=ref(null);
-const now=ref(new Date());
-const homeTitle=computed(()=>`${dayPeriod(now.value)}怎么一起听？`);
-let periodTimer;
+const side = ref('guest');
 const visibleError=computed(()=>error.value || vaultStatus.value?.credentialWarning || '');
 const canImportLegacy=()=>typeof window.go?.main?.App?.ImportLegacyCredentials==='function';
 const guestProfile=computed(()=>[
@@ -71,7 +70,11 @@ const locked=computed(()=>!!busy.value || fatal.value || qrVisible.value);
 const serviceBadge=computed(()=>isJavaReady.value ? '本机服务已就绪 · 端口 ' + endpoint.port
  : startingLocal.value || isRunning.value ? '正在启动服务…' : '本机服务未启动');
 async function pasteInvite(){
- try { const text=await navigator.clipboard.readText(); if(text.trim()){joinUrl.value=text.trim();joinError.value='';} } catch { /* Ctrl+V still works. */ }
+ try {
+  const text=await ClipboardGetText();
+  if(text?.trim()){joinUrl.value=text.trim();joinError.value='';}
+  else joinError.value='剪贴板里没有邀请链接。';
+ } catch { joinError.value='读取剪贴板失败，请用 Ctrl+V 粘贴邀请链接。'; }
  joinInput.value?.focus();
 }
 async function openPanel(name, focusId){
@@ -111,18 +114,17 @@ async function refreshStatus(){
 async function refreshAddresses(){shareAddresses.value=await GetShareAddresses();}
 async function run(label,fn){if(busy.value||fatal.value)return;busy.value=label;error.value='';notice.value='';try{await fn();}catch(e){report(e);}finally{busy.value='';await refreshStatus();}}
 onMounted(async()=>{
- periodTimer=setInterval(()=>{now.value=new Date();},60_000);
  disposeLogs=EventsOn('log',msg=>{
   logs.value.push({id:Date.now()+Math.random(),time:new Date().toLocaleTimeString(),text:msg});
   if(logs.value.length>500)logs.value.shift();
   setTimeout(()=>{if(logContainer.value)logContainer.value.scrollTop=logContainer.value.scrollHeight;},20);
  });
- try{Object.assign(config,await LoadConfig());passwordSaved.value=!!config.adminPassword;rememberEndpoint();await refreshAddresses();await refreshStatus();}catch(e){fatal.value=true;report(e);}
+ try{Object.assign(config,await LoadConfig());passwordSaved.value=!!config.adminPassword;rememberEndpoint();await refreshAddresses();await refreshStatus();if(hosting.value)side.value='host';}catch(e){fatal.value=true;report(e);}
  try{await refreshVault(true);}catch(e){report(e);}
  window.addEventListener('focus',onLauncherFocus);
  statusTimer=setInterval(()=>{if(!busy.value)refreshStatus();},2000);
 });
-onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(periodTimer);clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
+onUnmounted(()=>{mounted=false;qrGeneration++;clearInterval(statusTimer);clearTimeout(qrTimer);disposeLogs?.();window.removeEventListener('focus',onLauncherFocus);});
 async function save(){
  const draft=biliDraft.value.trim(), replace=clearBiliCookie.value||!!draft;
  await SaveConfig({...JSON.parse(JSON.stringify(config)),biliCookie:clearBiliCookie.value?'':draft},replace);
@@ -148,7 +150,10 @@ const startRemote=()=>run('正在开启远程房间',async()=>{
  await StartRemoteRoom(); // The invitation card shows the tunnel's live message.
 });
 const stopRemote=()=>run('正在关闭远程房间',async()=>{await StopRemoteRoom();notice.value='远程房间已关闭，本机听歌服务继续运行。';});
-async function joinRemote(){await run('正在打开朋友的房间',async()=>{
+async function joinRemote(){
+ if (locked.value) return;
+ if (!joinUrl.value) { joinError.value='请先填写邀请链接或局域网地址'; joinInput.value?.focus(); return; }
+ await run('正在打开朋友的房间',async()=>{
   joinError.value='';
   try{await JoinRemoteRoom(joinUrl.value);}catch(e){joinError.value=String(e?.message||e);return;}
   notice.value='已在本机独立播放窗口打开朋友的房间页面，如有房间密码，请在播放窗口内输入。';
@@ -244,64 +249,51 @@ async function logoutAccount(){
 </script>
 
 <template>
-  <div class="launcher h-screen flex flex-col overflow-hidden bg-canvas text-content">
+  <div class="launcher coast h-screen flex flex-col overflow-hidden bg-canvas text-content">
     <header class="topbar" :inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined" :aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined">
       <div class="brand">
-        <span class="brand-mark"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 10v4m4-7v10m4-14v18m4-13v10m4-13v14m4-9v4"/></svg></span>
+        <img class="brand-mark" :src="brandMark" alt="" />
         <b>ListenTogether</b><span class="brand-badge">一起听</span>
       </div>
       <nav aria-label="启动器工具">
-        <button v-if="isJavaReady" class="tool" :disabled="!!busy || restartRequired" @click="openWeb">↗ 打开播放窗口</button>
-        <button class="tool" @click="openPanel('api')">接口与音质</button>
-        <button class="tool" @click="openPanel('advanced')">高级设置</button>
+        <button v-if="isJavaReady" class="tool" :disabled="!!busy || restartRequired" @click="openWeb"><ExternalLink :size="16" />打开播放窗口</button>
+        <button class="tool" @click="openPanel('api')"><SlidersHorizontal :size="17" />接口与音质</button>
+        <button class="tool" @click="openPanel('advanced')"><Settings :size="17" />高级设置</button>
         <ThemeSwitch />
       </nav>
     </header>
     <StatusNotes v-if="!activeTab && !qrVisible" :error="visibleError" :notice="notice" :restart="restartRequired" :bili-restart="bili.restartRequired" :busy="!!busy" @apply="applyRestart" />
 
     <main class="workspace" :inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined" :aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined">
-      <div class="stage">
-        <header class="intro">
-          <h1>{{ homeTitle }}</h1>
-          <p>粘贴朋友发来的邀请链接直接赴约，或在你的电脑上一键开启听歌房。</p>
-        </header>
-        <div class="routes grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <section class="route guest" :class="{ chosen: !hosting }" aria-labelledby="guest-title">
-            <header class="guest-head">
-              <div class="side-label"><span>A</span> GUEST SIDE</div>
-              <h2 id="guest-title">我去赴约</h2><p class="subtitle">加入朋友房间</p>
-              <SleeveArt />
-            </header>
-            <div class="guest-body">
-              <span class="badge live"><i/>无需启动本机房间服务</span>
-              <form id="invite" @submit.prevent="!locked && joinUrl && joinRemote()">
-                <label for="invite-url">朋友发来的邀请链接</label>
-                <div class="url-field">
-                  <input id="invite-url" ref="joinInput" v-model.trim="joinUrl" :disabled="locked" @input="joinError=''"
-                         :aria-invalid="!!joinError" :aria-describedby="joinError ? 'invite-error' : 'invite-help'"
-                         placeholder="https://xxxx.trycloudflare.com" autocomplete="off" spellcheck="false">
-                  <button type="button" class="small" :disabled="locked" @click="pasteInvite">粘贴</button>
-                </div>
-                <p id="invite-error" v-if="joinError" class="inline-error" role="alert">{{ joinError }}</p>
-                <p id="invite-help" class="help">支持 Cloudflare 临时邀请链接或局域网地址，自动沿用系统手动代理。</p>
-              </form>
-              <div class="privacy">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s8-3 8-10V6l-8-3-8 3v5c0 7 8 10 8 10Z"/><path d="m8.5 11.7 2.3 2.3 4.7-4.7"/></svg>
-                <div><h3>{{ guestProfile ? '本机口令仓已就绪' : '独立播放窗口 · 个人红心' }}</h3>
-                  <p v-if="guestProfile">{{ guestProfile }}。登录凭证不会发给房主。</p>
-                  <p v-else>进入后会在独立播放窗口打开朋友房间，自动带入本机常用称呼。个人红心使用本机登录的网易云账号收藏，登录凭证绝不发给房主。</p></div>
-              </div>
-              <button form="invite" type="submit" :disabled="!joinUrl || locked" class="cta guest-cta" :class="hosting ? 'secondary' : 'primary'">立即进入朋友房间 →</button>
+      <div class="stage" :class="{ 'host-view': side === 'host' }">
+        <div class="side-switch" role="group" aria-label="听歌方式">
+          <button :aria-pressed="side === 'guest'" @click="side='guest'">我去赴约</button>
+          <button :aria-pressed="side === 'host'" @click="side='host'">我来开房</button>
+        </div>
+        <section v-if="side === 'guest'" class="guest" aria-labelledby="guest-title">
+          <h1 id="guest-title">加入朋友的房间</h1>
+          <p>粘贴邀请链接，和朋友一起听歌。</p>
+          <form id="invite" @submit.prevent="joinRemote">
+            <label class="sr-only" for="invite-url">朋友发来的邀请链接</label>
+            <div class="url-field">
+              <Link2 :size="19" aria-hidden="true" />
+              <input id="invite-url" ref="joinInput" v-model.trim="joinUrl" :disabled="locked" @input="joinError=''"
+                     :aria-invalid="!!joinError" :aria-describedby="joinError ? 'invite-error' : 'invite-help'"
+                     placeholder="邀请链接或局域网地址" autocomplete="off" spellcheck="false" />
+              <button type="button" :disabled="locked" @click="pasteInvite">粘贴</button>
             </div>
-          </section>
-
-          <section class="route host" :class="{ chosen: hosting }" aria-labelledby="host-title">
-            <header class="host-head">
-              <div><div class="side-label"><span>B</span> HOST SIDE</div>
-                <h2 id="host-title">我来开房</h2><p class="subtitle">{{ hosting ? '听歌房运行中' : '主持听歌房' }}</p></div>
-              <span class="badge" :class="{ live: isJavaReady, pending: !isJavaReady && (startingLocal || isRunning) }"><i/>{{ serviceBadge }}</span>
-            </header>
-            <fieldset :disabled="locked" class="host-body">
+            <p id="invite-error" v-if="joinError" class="inline-error mt-2 text-sm" role="alert">{{ joinError }}</p>
+            <button type="submit" :disabled="locked" class="cta primary">{{ busy || '加入房间' }}<ArrowRight :size="19" /></button>
+          </form>
+          <p id="invite-help" class="guest-note"><ShieldCheck :size="16" />加入房间无需启动本机服务</p>
+          <p v-if="guestProfile" class="profile">{{ guestProfile }} · 登录凭证不会发给房主</p>
+        </section>
+        <section v-else class="host" aria-labelledby="host-title">
+          <header class="host-head">
+            <h1 id="host-title">{{ hosting ? '听歌房已开启' : '在本机开房' }}</h1>
+            <span class="badge" :class="{ live: isJavaReady, pending: !isJavaReady && (startingLocal || isRunning) }"><i/>{{ serviceBadge }}</span>
+          </header>
+          <fieldset :disabled="locked" class="host-body">
               <div class="readiness">
                 <div class="source-row">
                   <div><h3>网易云房主音源 <span class="quality">{{ qualityLabel }}</span></h3><p>{{ accountText }}</p></div>
@@ -343,18 +335,17 @@ async function logoutAccount(){
                 <template v-else><button class="cta primary" :disabled="!isJavaReady || restartRequired" @click="openWeb">打开播放窗口</button>
                   <button class="stop" @click="toggleServices">停止一起听</button></template>
               </div>
-            </fieldset>
-          </section>
-        </div>
+          </fieldset>
+        </section>
       </div>
     </main>
 
     <footer class="statusbar" :inert="(activeTab || qrVisible || logoutConfirm) ? '' : undefined" :aria-hidden="(activeTab || qrVisible || logoutConfirm) ? 'true' : undefined">
       <span class="indicator" :class="{ online: isApiReady, starting: serviceStatuses.NETEASE_API && !isApiReady }"><i/>网易云服务：{{ serviceStatuses.NETEASE_API ? (isApiReady ? '已运行' : '启动中') : '已停止' }}</span>
-      <span class="indicator" :class="{ online: isJavaReady, starting: isRunning && !isJavaReady }"><i/>后端主服务：{{ isRunning ? (isJavaReady ? '就绪' : '启动中') : '已停止' }}</span>
-      <span>本机地址：<code>{{ systemUrl }}</code></span>
+      <span class="indicator" :class="{ online: isJavaReady, starting: isRunning && !isJavaReady }"><i/>本机房间：{{ isRunning ? (isJavaReady ? '就绪' : '启动中') : '已停止' }}</span>
+      <span v-if="isRunning">本机地址：<code>{{ systemUrl }}</code></span>
       <button v-if="serviceStatuses.NETEASE_API && !isRunning" class="small" :disabled="locked" @click="stopAll">停止后台服务</button>
-      <button class="small logs-trigger" @click="openPanel('logs')">运行状态与脱敏日志 ({{ logs.length }})</button>
+      <button class="logs-trigger" @click="openPanel('logs')" title="运行状态与脱敏日志"><Activity :size="17"/>运行状态</button>
     </footer>
 
     <LauncherDialog v-if="activeTab" :key="activeTab" :title="{api:'接口与音质',advanced:'高级设置',logs:'运行状态与脱敏日志'}[activeTab]" @dismiss="activeTab=''">

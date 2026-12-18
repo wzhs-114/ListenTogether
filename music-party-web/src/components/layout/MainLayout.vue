@@ -34,9 +34,9 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
 
 <template>
   <div class="h-[100dvh] w-full flex flex-col relative overflow-hidden"
-       :class="settings.isImmersive ? 'immersive-root' : 'bg-canvas'">
+       :class="settings.isImmersive ? 'immersive-root' : uiStore.isLiteMode ? 'bg-canvas' : ['standard-room', { 'cover-tint': settings.coverTint && playerStore.nowPlaying }]">
     <header v-if="!uiStore.isLiteMode && !settings.isImmersive"
-            class="room-header relative z-50 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/85 px-2.5 backdrop-blur-xl sm:px-5">
+            class="room-header relative z-50 flex h-12 shrink-0 items-center justify-between gap-2 px-2.5 sm:px-[4vw]">
       <div class="flex min-w-0 items-center gap-3">
         <RoomBrand />
         <span v-if="customAuthor" class="hidden max-w-28 truncate border-l border-line pl-3 text-xs text-muted 2xl:inline">{{ customAuthor }}</span>
@@ -75,7 +75,7 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
       <main :class="settings.isImmersive ? 'absolute inset-0 z-10' : 'relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden'">
         <slot></slot>
       </main>
-      <aside v-if="!settings.isImmersive" class="hidden w-72 shrink-0 overflow-hidden border-l border-line bg-surface/75 backdrop-blur-xl lg:block xl:w-80">
+      <aside v-if="!settings.isImmersive" class="room-queue hidden shrink-0 overflow-hidden lg:block">
         <QueueList />
       </aside>
     </div>
@@ -144,6 +144,29 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
 </template>
 
 <style scoped>
+.standard-room {
+  background-color: rgb(var(--mp-bg));
+  background-image: linear-gradient(135deg, rgb(var(--mp-surface)), transparent 80%);
+}
+.standard-room.cover-tint {
+  background-image:
+    radial-gradient(80% 100% at 18% 42%, rgb(var(--mp-scene-left, var(--mp-bg)) / .21), transparent 82%),
+    radial-gradient(65% 85% at 60% 66%, rgb(var(--mp-scene-right, var(--mp-bg)) / .17), transparent);
+}
+.room-queue {
+  width: clamp(250px, 23vw, 370px);
+  margin: 14px 4vw 22px 0;
+  background: rgb(var(--mp-surface) / .55);
+  border: 1px solid rgb(var(--mp-title) / .11);
+  border-radius: 22px;
+}
+@media (min-width: 900px) and (min-height: 620px) {
+  .room-header { margin-block: 14px; }
+  .room-header .room-primary { height: 38px; padding-inline: 18px; font-size: 14px; }
+  .room-header .room-icon { width: 36px; height: 36px; }
+  #tutorial-rename-mobile { background: transparent; font-size: 13px; }
+  #tutorial-rename-mobile:hover { background: rgb(var(--mp-surface) / .65); }
+}
 /*  immersive-root uses scene base */
 .immersive-root {
   background-color: rgb(var(--mp-bg));
