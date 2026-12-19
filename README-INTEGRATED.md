@@ -37,7 +37,7 @@ ListenTogether 提供扫码启动器、远程房间和网页播放界面。
 
 在「我来开房」点「退出账号」并确认，会清除本机配置及备份中的对应凭证，不中断运行中的房间；旧播放会话需应用并重启后更新。网页个人收藏账号可单独退出，独立扫码登录的个人账号不会被房主退出操作清除。
 
-若原生窗口提示 WebView2 进程崩溃，且本机运行 RTSS 叠加层，可先临时退出 RTSS 作对照。本轮验收机的崩溃转储指向 `RTSSHooks64.dll`，退出后扫码成功；程序尚未自动解决这一注入兼容问题，也不会修改 RTSS 设置。
+**WebView2 黑屏与 RTSS**　如果崩溃记录指向 `RTSSHooks64.dll`，可以保留 RTSS 运行，在 RTSS 里点「Add」，选择出错的 `msedgewebview2.exe`，将该程序的「Application detection level」设为「None」。保留「Global」与游戏配置。等听歌结束后，完整退出并重开 ListenTogether 再观察。这个设置也可能影响其他使用同名 WebView2 进程的应用。要撤销，恢复该程序原来的检测级别，或删除这次新建的配置。ListenTogether 不会自行更改 RTSS 设置。
 
 ## 这次增加了什么
 
@@ -85,7 +85,9 @@ Windows 版加入朋友的公网房间时，会读取当前用户的手动代理
 
 持有链接的人可以访问听歌页面，请先在页面设置房间密码。Cookie 不会放入邀请链接，网易云登录接口始终只监听本机。现有 Cloudflare 配置不会被读取或改写；启动器使用 `bin/quick-tunnel.yml` 作为独立空配置，不安装系统服务，也不修改防火墙或系统代理。
 
-该功能采用官方 Cloudflare 临时隧道（https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/），不保证持续可用；受房主和访客网络影响。出现错误可关闭后重新开启。Cloudflare 组件版本及 SHA256 固定于 `cloudflared-release.json`，构建脚本核验后放入 `bin/`，无需另外安装。
+申请邀请链接时若出现 **HTTP 429**，说明 Cloudflare 暂时限制了申请频率。建议等 15 分钟再点「重新开启远程房间」，实际恢复时间由 Cloudflare 决定。无需重启本机房间，本机播放和局域网一起听不受影响。
+
+该功能采用 [Cloudflare 临时隧道](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，可用性受服务状态和双方网络影响。Cloudflare 组件版本及 SHA256 固定于 `cloudflared-release.json`，构建脚本核验后放入 `bin/`，无需另外安装。
 
 构建后运行 `scripts/package-integrated.ps1`，生成 `delivery/ListenTogether-Integrated-Friends.zip`。可用 `-OutputPath` 指定其他 ZIP。打包脚本只归档启动器、配套组件和说明。在同一台电脑试新版时，先退出旧启动器，再从新解压的目录双击 `ListenTogether.exe`。
 
@@ -117,7 +119,7 @@ Windows 正式版默认使用 `%LOCALAPPDATA%\ListenTogether\profile`。「接�
 
 待播放列表只在本轮房间运行期间保留。停止「一起听」或退出启动器后，下次开房从空列表开始。单独关闭播放窗口或远程邀请时，房间继续保留待播列表。播放历史、聊天记录和房间设置仍会保存。
 
-本版网页及 Java 后台版本为 **1.3.9-integrated-webui.31**。网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。手动升级时，先退出程序并备份原 EXE 和 `bin/`，再用新版整套替换这两项；不要覆盖本机账号、设置或记录。
+本版网页及 Java 后台版本为 **1.3.9-integrated-webui.32**。网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。手动升级时，先退出程序并备份原 EXE 和 `bin/`，再用新版整套替换这两项；不要覆盖本机账号、设置或记录。
 
 ## 上游项目与开源致谢
 

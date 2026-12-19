@@ -206,7 +206,7 @@ func failureHint(line string) string {
 	if m := provisionStatus.FindStringSubmatch(line); m != nil {
 		switch m[1] {
 		case "429":
-			return "Cloudflare 限制了邀请链接的申请频率（HTTP 429），请稍后再开启"
+			return "Cloudflare 暂时限制申请频率（HTTP 429）。建议 15 分钟后再试。本机播放和局域网一起听不受影响。"
 		case "401", "403":
 			return "Cloudflare 拒绝了邀请链接申请（HTTP " + m[1] + "），请查看服务访问限制"
 		}

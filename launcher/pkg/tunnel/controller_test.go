@@ -195,27 +195,46 @@ func TestRealQuickTunnel(t *testing.T) {
 	}
 	t.Log("Tunnel stopped and invitation cleared")
 }
-func TestProvisionErrorSurvivesExitWithoutDisclosingOutput(t *testing.T) {
+func TestProvisionRateLimitGivesAdviceAndAllowsManualRetry(t *testing.T) {
 	c, exe, dir := helperController(t, "limited")
-	if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
+	const origin = "http://127.0.0.1:8080"
+	if err := c.Start(exe, origin, dir); err != nil {
 		t.Fatal(err)
 	}
 	got := waitPhase(t, c, "error")
-	if !strings.Contains(got.Message, "429") || !strings.Contains(got.Message, "稍后") || strings.Contains(got.Message, "sensitive-fixture") || got.URL != "" {
-		t.Fatalf("wrong diagnosis: %s", got.Message)
+	if got.Running || got.URL != "" || strings.Contains(got.Message, "sensitive-fixture") {
+		t.Fatal("rate limit retained a live link or exposed provider output")
+	}
+	for _, want := range []string{"HTTP 429", "建议", "15 分钟", "本机播放", "局域网", "不受影响"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("rate limit message missing %q: %s", want, got.Message)
+		}
+	}
+
+	// The wait is advice, not a lockout. A new link replaces the old error.
+	t.Setenv("MUSICPARTY_TUNNEL_HELPER", "ready")
+	if err := c.Start(exe, origin, dir); err != nil {
+		t.Fatal(err)
+	}
+	if retry := waitPhase(t, c, "ready"); !retry.Running || retry.URL == "" || strings.Contains(retry.Message, "429") {
+		t.Fatal("manual retry did not replace the rate limit message with a live invitation")
 	}
 }
 func TestFailureClassificationAndRecovery(t *testing.T) {
 	for _, x := range []struct{ line, want string }{
+		{"quick tunnel provisioning failed with status 403: secret", "HTTP 403"},
 		{"quick tunnel provisioning failed with status 503: secret", "HTTP 503"},
 		{"failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host", "DNS"},
 		{"failed to request quick Tunnel: tls: handshake timeout", "握手超时"},
 		{"failed to dial: connection reset by peer", "被重置"},
 		{"error: x509: certificate signed by unknown authority", "证书"},
 	} {
-		if s := failureHint(strings.ToLower(x.line)); (x.want == "" && s != "") || (x.want != "" && !strings.Contains(s, x.want)) {
+		if s := failureHint(strings.ToLower(x.line)); !strings.Contains(s, x.want) || strings.Contains(s, "15 分钟") {
 			t.Errorf("hint = %s, want %s", s, x.want)
 		}
+	}
+	if s := failureHint("origin returned http 429"); s != "" {
+		t.Errorf("unrelated HTTP response classified as a provisioning error: %s", s)
 	}
 	c := New(nil)
 	c.state = State{Phase: "starting", Running: true}
