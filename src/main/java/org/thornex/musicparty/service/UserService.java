@@ -1,6 +1,7 @@
 package org.thornex.musicparty.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -11,8 +12,9 @@ import org.thornex.musicparty.enums.PlayerAction;
 import org.thornex.musicparty.event.SystemMessageEvent;
 import org.thornex.musicparty.event.UserCountChangeEvent;
 
+import java.io.File;
 import java.util.*;
-import java.util.concurrent.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -27,15 +29,20 @@ public class UserService {
 
     private final ApplicationEventPublisher eventPublisher;
 
-    // 延迟任务调度器，用于处理断连抖动
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final Map<String, ScheduledFuture<?>> pendingLeaveEvents = new ConcurrentHashMap<>();
-
+    // 只延长成员展示和进出提示。播放、投票和队列继续按原有的在线规则计算。
+    private record PendingLeave(long disconnectedAt, long confirmAt) {}
+    private final Map<String, PendingLeave> pendingLeaves = new HashMap<>();
     private static final long USER_EXPIRATION_MS = 1 * 60 * 60 * 1000L;
-    private static final long LEAVE_DELAY_SEC = 10; // 10秒延迟判定真正离开
+    private static final long LEAVE_DELAY_MS = 10_000;
+    private static final long TUNNEL_GRACE_MS = 65_000;
+    private static final long SOCKET_CLOSE_LAG_MS = 20_000;
+    private final long startedAt = System.currentTimeMillis();
+    private final File interruptionFile;
 
-    public UserService(ApplicationEventPublisher eventPublisher) {
+    public UserService(ApplicationEventPublisher eventPublisher,
+                       @Value("${app.tunnel-interruption-file:}") String interruptionPath) {
         this.eventPublisher = eventPublisher;
+        this.interruptionFile = interruptionPath.isBlank() ? null : new File(interruptionPath);
     }
 
     /**
@@ -46,26 +53,17 @@ public class UserService {
      * @return 最终确定的 User 对象
      */
     public User handleConnect(String sessionId, String tokenFront, String nameFront) {
-        User user;
+        User user = connectSession(sessionId, tokenFront, nameFront);
+        eventPublisher.publishEvent(new UserCountChangeEvent(this, getOnlineUserSummaries().size()));
+        return user;
+    }
 
-        // 1. 尝试找回老用户
-        if (StringUtils.hasText(tokenFront) && usersByToken.containsKey(tokenFront)) {
-            user = usersByToken.get(tokenFront);
-
-            // 🟢 检查是否有待执行的“离开”任务，如果有，说明是快速重连，直接取消
-            ScheduledFuture<?> pendingLeave = pendingLeaveEvents.remove(user.getToken());
-            if (pendingLeave != null) {
-                pendingLeave.cancel(false);
-                log.info("User {} reconnected quickly, suppressed leave/join logs.", user.getName());
-            } else {
-                // 如果没有待执行任务，且用户之前是离线状态，且不是游客，则发布加入日志
-                if (user.getSessionId() == null && !user.isGuest()) {
-                    eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.USER_JOIN, user.getToken(), null));
-                }
+    private synchronized User connectSession(String sessionId, String tokenFront, String nameFront) {
+        User user = StringUtils.hasText(tokenFront) ? usersByToken.get(tokenFront) : null;
+        if (user != null) {
+            if (pendingLeaves.remove(user.getToken()) == null && user.getSessionId() == null && !user.isGuest()) {
+                eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.USER_JOIN, user.getToken(), null));
             }
-
-            log.info("User Reconnected: {} (Token: {}) -> New Session: {}", user.getName(), user.getToken(), sessionId);
-            // ... (保持原有逻辑)
             if (user.getSessionId() != null) {
                 sessionToToken.remove(user.getSessionId());
             }
@@ -85,42 +83,55 @@ public class UserService {
 
         user.setLastActiveTime(System.currentTimeMillis());
         sessionToToken.put(sessionId, user.getToken());
-        eventPublisher.publishEvent(new UserCountChangeEvent(this, getOnlineUserSummaries().size()));
         return user;
     }
 
     public Optional<User> disconnectUser(String sessionId) {
+        User user = disconnectSession(sessionId);
+        if (user == null) return Optional.empty();
+        eventPublisher.publishEvent(new UserCountChangeEvent(this, getOnlineUserSummaries().size()));
+        return Optional.of(user);
+    }
+
+    private synchronized User disconnectSession(String sessionId) {
         String token = sessionToToken.remove(sessionId);
-        if (token == null) return Optional.empty();
+        User user = token == null ? null : usersByToken.get(token);
+        // 新连接可能比旧连接的断开事件更早到达。
+        if (user == null || !sessionId.equals(user.getSessionId())) return null;
+        long now = System.currentTimeMillis();
+        user.setSessionId(null);
+        user.setLastActiveTime(now);
+        pendingLeaves.put(token, new PendingLeave(now, now + LEAVE_DELAY_MS));
+        return user;
+    }
 
-        User user = usersByToken.get(token);
-        if (user != null) {
-            // 🟢 关键修复：多标签页支持
-            // 只有当断开的 Session ID 等于用户当前的主 Session ID 时，才认为用户真的掉线了
-            // 如果不等，说明用户已经连接了新的 Session (比如打开了新标签页，关闭了旧标签页)，此时忽略旧连接的断开
-            if (sessionId.equals(user.getSessionId())) {
-                user.setSessionId(null); // 标记离线
-                user.setLastActiveTime(System.currentTimeMillis());
-                log.info("User Offline (Pending Confirmation): {}", user.getName());
-
-                // 延迟发送离开日志
-                if (!user.isGuest()) {
-                    String userToken = user.getToken();
-                    ScheduledFuture<?> future = scheduler.schedule(() -> {
-                        pendingLeaveEvents.remove(userToken);
-                        log.info("User Leave Confirmed: {}", user.getName());
-                        eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.USER_LEAVE, userToken, null));
-                    }, LEAVE_DELAY_SEC, TimeUnit.SECONDS);
-                    pendingLeaveEvents.put(userToken, future);
+    // 在原 10 秒确认点检查一次，兼容隧道通知和 WebSocket 断开先后到达。
+    // 同一轮掉线只延长一次，持续的隧道抖动不会无限保留已离开的成员。
+    public synchronized boolean confirmPendingLeaves(long now) {
+        Long interruptedAt = null;
+        boolean changed = false;
+        var iterator = pendingLeaves.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            PendingLeave leave = entry.getValue();
+            if (now < leave.confirmAt()) continue;
+            long lost = leave.disconnectedAt();
+            if (leave.confirmAt() == lost + LEAVE_DELAY_MS && interruptionFile != null) {
+                if (interruptedAt == null) interruptedAt = interruptionFile.lastModified();
+                if (interruptedAt >= startedAt && interruptedAt >= lost - SOCKET_CLOSE_LAG_MS
+                        && interruptedAt <= leave.confirmAt() && now < lost + TUNNEL_GRACE_MS) {
+                    entry.setValue(new PendingLeave(lost, lost + TUNNEL_GRACE_MS));
+                    continue;
                 }
-
-                eventPublisher.publishEvent(new UserCountChangeEvent(this, getOnlineUserSummaries().size()));
-                return Optional.of(user);
-            } else {
-                log.debug("Ignored disconnect for stale session {} (Current: {})", sessionId, user.getSessionId());
+            }
+            iterator.remove();
+            changed = true;
+            User user = usersByToken.get(entry.getKey());
+            if (user != null && !user.isGuest()) {
+                eventPublisher.publishEvent(new SystemMessageEvent(this, SystemMessageEvent.Level.INFO, PlayerAction.USER_LEAVE, user.getToken(), null));
             }
         }
-        return Optional.empty();
+        return changed;
     }
 
     public Optional<User> getUserBySession(String sessionId) {
@@ -199,26 +210,36 @@ public class UserService {
         }).orElse(false);
     }
 
-    public List<UserSummary> getOnlineUserSummaries() {
-        return usersByToken.values().stream()
-                // 只返回在线用户 (sessionId != null)
-                .filter(u -> u.getSessionId() != null)
-                .map(user -> new UserSummary(user.getToken(), user.getSessionId(), user.getName(), user.isGuest()))
-                .toList();
+    public synchronized List<UserSummary> getOnlineUserSummaries() {
+        return usersByToken.values().stream().filter(u -> u.getSessionId() != null)
+                .map(UserService::summary).toList();
     }
 
-    /**
-     * 获取最近活跃的用户 Token (包括当前在线和正在等待断连确认的用户)
-     */
-    public Set<String> getRecentlyActiveUserTokens() {
+    // 同一快照拆分在线、重连中两组，避免换会话时同一成员消失或重复。
+    public synchronized List<UserSummary> getRoomMembers() {
         return usersByToken.values().stream()
-                .filter(u -> u.getSessionId() != null || pendingLeaveEvents.containsKey(u.getToken()))
-                .map(User::getToken)
-                .collect(Collectors.toSet());
+                .filter(u -> u.getSessionId() != null || pendingLeaves.containsKey(u.getToken()))
+                .map(UserService::summary).toList();
+    }
+
+    private static UserSummary summary(User user) {
+        return new UserSummary(user.getToken(), user.getSessionId(), user.getName(), user.isGuest());
+    }
+
+    public Set<String> getRecentlyActiveUserTokens() {
+        return recentlyActiveAt(System.currentTimeMillis());
+    }
+
+    synchronized Set<String> recentlyActiveAt(long now) {
+        return usersByToken.values().stream().filter(u -> {
+            if (u.getSessionId() != null) return true;
+            PendingLeave leave = pendingLeaves.get(u.getToken());
+            return !u.isGuest() && leave != null && now < leave.disconnectedAt() + LEAVE_DELAY_MS;
+        }).map(User::getToken).collect(Collectors.toSet());
     }
 
     @Scheduled(fixedRate = 3600000)
-    public void cleanupExpiredUsers() {
+    public synchronized void cleanupExpiredUsers() {
         long now = System.currentTimeMillis();
         int initialSize = usersByToken.size();
 

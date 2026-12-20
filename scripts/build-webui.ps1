@@ -1,4 +1,4 @@
-param([string] $Revision = '1.3.9-integrated-webui.32')
+param([string] $Revision = '1.3.9-integrated-webui.33')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (-not $env:JAVA_HOME) {

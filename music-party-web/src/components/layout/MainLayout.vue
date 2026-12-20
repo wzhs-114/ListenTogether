@@ -19,7 +19,7 @@ const settings = useSettingsStore();
 
 const requesterId = computed(() => playerStore.nowPlaying?.enqueuedById);
 const friends = computed(() => {
-  const users = userStore.onlineUsers;
+  const users = userStore.roomMembers;
   const requester = users.find(user => user.token === requesterId.value);
   return (requester ? [requester, ...users.filter(user => user !== requester)] : users).slice(0, 5);
 });
@@ -37,7 +37,7 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
        :class="settings.isImmersive ? 'immersive-root' : uiStore.isLiteMode ? 'bg-canvas' : ['standard-room', { 'cover-tint': settings.coverTint && playerStore.nowPlaying }]">
     <header v-if="!uiStore.isLiteMode && !settings.isImmersive"
             class="room-header relative z-50 flex h-12 shrink-0 items-center justify-between gap-2 px-2.5 sm:px-[4vw]">
-      <div class="flex min-w-0 items-center gap-3">
+      <div class="room-brand-space flex min-w-0 flex-1 items-center gap-3">
         <RoomBrand />
         <span v-if="customAuthor" class="hidden max-w-28 truncate border-l border-line pl-3 text-xs text-muted 2xl:inline">{{ customAuthor }}</span>
       </div>
@@ -47,11 +47,16 @@ watch(() => settings.isImmersive, () => uiStore.closeDrawer());
                 :aria-expanded="uiStore.activeDrawer === 'users'" title="在线成员" @click="uiStore.toggleDrawer('users')">
           <span v-if="friends.length" class="hidden items-center -space-x-1.5 lg:flex">
             <MemberAvatar v-for="user in friends" :key="user.token" :name="user.name" class="size-[22px] border border-surface text-[10px]"
+                          :class="{ 'opacity-60': user.reconnecting }"
                           :requesting="user.token === requesterId"
                           :liked="playerStore.nowPlaying?.likedUserIds?.includes(user.token)" />
           </span>
-          <Users class="size-4 lg:hidden" aria-hidden="true" />
-          <span class="tabular-nums">{{ userStore.onlineUsers.length }}<span class="sr-only sm:not-sr-only"> 人在线</span></span>
+          <Users class="size-4 lg:hidden" :class="{ 'max-sm:hidden': userStore.reconnectingCount || !playerStore.roomStateReady }" aria-hidden="true" />
+          <span class="tabular-nums whitespace-nowrap" aria-live="polite">
+            <span v-if="!playerStore.roomStateReady && friends.length" class="text-accent-ink">正在重连</span>
+            <span v-else-if="userStore.reconnectingCount" class="text-accent-ink"><span class="hidden sm:inline">{{ userStore.reconnectingCount }} 人</span>正在重连</span>
+            <template v-else>{{ userStore.onlineUsers.length }}<span class="sr-only sm:not-sr-only"> 人在线</span></template>
+          </span>
           <span v-if="playerStore.streamListenerCount > 0" class="sr-only border-l border-line pl-2 text-muted xl:not-sr-only">
             {{ playerStore.streamListenerCount }} 位直播听众
           </span>
@@ -193,8 +198,19 @@ html[data-theme="dark"] .standard-room.cover-tint {
   background-color: var(--console-base, rgb(var(--mp-bg)));
 }
 
-@media (max-width: 399px) {
-  .room-header :deep(.room-brand-badge) { display: none; }
+.room-brand-space { container: brand / inline-size; }
+@container brand (max-width: 235px) {
+  .room-brand-space :deep(.room-brand-badge) { display: none; }
+}
+@container brand (max-width: 180px) {
+  .room-brand-space :deep(.room-wordmark) { font-size: 14px; }
+}
+@container brand (max-width: 139px) {
+  .room-brand-space :deep(.room-wordmark) { display: none; }
+  .room-brand-space :deep(.room-brand-badge) { display: inline; }
+}
+@container brand (max-width: 86px) {
+  .room-brand-space :deep(.room-brand-badge) { display: none; }
 }
 .slide-fade-enter-active, .slide-fade-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
 .slide-fade-enter-from, .slide-fade-leave-to { transform: translateX(8px); opacity: 0; }

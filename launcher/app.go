@@ -407,6 +407,7 @@ func (a *App) StartServices() error {
 
 	args := []string{
 		"-jar", jarPath,
+		"--app.tunnel-interruption-file=" + tunnel.InterruptionFile,
 		fmt.Sprintf("--server.address=%s", a.cfg.ServerIP),
 		fmt.Sprintf("--server.port=%s", a.cfg.ServerPort),
 		fmt.Sprintf("--app.music-api.base-url=%s", a.cfg.BaseURL),

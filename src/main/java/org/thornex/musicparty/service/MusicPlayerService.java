@@ -706,6 +706,7 @@ public class MusicPlayerService {
         int eligibleCount = calculateEligibleUsers(onlineTokens, enqueuerTokenSnapshot);
 
         PlayMode currentPlayMode = playMode.get();
+        List<UserSummary> members = userService.getRoomMembers();
         return new PlayerState(
                 infoSnapshot,
                 getQueueWithUpdatedStatus(),
@@ -713,7 +714,8 @@ public class MusicPlayerService {
                 currentPlayMode == PlayMode.SHUFFLE,
                 isFairShuffle.get(),
                 allowOfflineShuffle.get(),
-                userService.getOnlineUserSummaries(),
+                members.stream().filter(member -> member.sessionId() != null).toList(),
+                members.stream().filter(member -> member.sessionId() == null).toList(),
                 pausedSnapshot,
                 isPauseLocked.get(),
                 isSkipLocked.get(),

@@ -205,8 +205,9 @@
         <ListMusic class="w-5 h-5" :stroke-width="1.75" />
       </button>
       <template v-if="settings.isImmersive">
-        <button class="ctl-btn" title="在线成员" aria-label="在线成员" @click="ui.toggleDrawer('members')">
-          <Users class="w-5 h-5" :stroke-width="1.75" />
+        <button class="ctl-btn" :title="memberStatus" :aria-label="memberStatus" @click="ui.toggleDrawer('members')">
+          <Loader2 v-if="userStore.reconnectingCount" class="size-5 motion-safe:animate-spin text-accent-ink" />
+          <Users v-else class="w-5 h-5" :stroke-width="1.75" />
         </button>
         <button class="ctl-btn" title="搜索歌曲" aria-label="搜索歌曲" @click="ui.openSearch()">
           <Search class="w-5 h-5" :stroke-width="1.75" />
@@ -406,6 +407,8 @@ import { copyPlaybackDiagnostics } from '../utils/audioDiagnostics';
 const player = usePlayerStore();
 const ui = useUiStore();
 const userStore = useUserStore();
+const memberStatus = computed(() => userStore.reconnectingCount
+    ? `在线成员，${userStore.reconnectingCount} 人正在重连` : '在线成员');
 const adminStore = useAdminStore();
 const settings = useSettingsStore();
 const personal = usePersonalAccountStore();

@@ -3,6 +3,7 @@ package org.thornex.musicparty.config;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.messaging.SessionConnectEvent;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
@@ -41,8 +42,14 @@ public class WebSocketEventListener {
     public void handleWebSocketDisconnectListener(SessionDisconnectEvent event) {
         StompHeaderAccessor headerAccessor = StompHeaderAccessor.wrap(event.getMessage());
         String sessionId = headerAccessor.getSessionId();
-        if (sessionId != null) {
-            userService.disconnectUser(sessionId);
+        if (sessionId != null && userService.disconnectUser(sessionId).isPresent()) {
+            musicPlayerService.broadcastOnlineUsers();
+        }
+    }
+
+    @Scheduled(fixedDelay = 500)
+    public void confirmLeaves() {
+        if (userService.confirmPendingLeaves(System.currentTimeMillis())) {
             musicPlayerService.broadcastOnlineUsers();
         }
     }

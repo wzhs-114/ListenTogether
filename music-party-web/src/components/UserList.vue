@@ -1,8 +1,12 @@
 <template>
   <div class="p-4">
-    <div class="mb-3 flex items-center gap-2 text-xs text-muted">
-      <span class="size-1.5 shrink-0 rounded-full bg-live" aria-hidden="true"></span>
-      <span class="tabular-nums">{{ users.length }} 人在线</span>
+    <div class="mb-3 flex items-center gap-2 text-xs text-muted" role="status">
+      <span v-if="!player.roomStateReady" class="text-accent-ink">正在重连，恢复后会自动同步房间进度</span>
+      <template v-else>
+        <span class="size-1.5 shrink-0 rounded-full bg-live" aria-hidden="true"></span>
+        <span class="tabular-nums">{{ userStore.onlineUsers.length }} 人在线</span>
+        <span v-if="userStore.reconnectingCount" class="text-accent-ink tabular-nums">· {{ userStore.reconnectingCount }} 人正在重连</span>
+      </template>
     </div>
     <ul class="space-y-1">
       <li v-for="member in members" :key="member.token"
@@ -20,7 +24,8 @@
           <span class="pl-2 text-[11px] text-muted">你 · 点击修改称呼</span>
         </div>
         <span v-else class="min-w-0 flex-1 truncate text-sm font-medium text-title" :title="member.name">{{ member.name }}</span>
-        <span v-if="member.token === requesterId" class="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-accent-ink">
+        <span v-if="member.reconnecting" class="shrink-0 rounded-full bg-accent/10 px-2 py-1 text-[11px] font-medium text-accent-ink">正在重连</span>
+        <span v-else-if="member.token === requesterId" class="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-accent-ink">
           <span class="member-wave flex h-3 items-end gap-0.5" :class="{ 'is-playing': !player.isPaused }" aria-hidden="true"><i></i><i></i><i></i></span>
           {{ player.isPaused ? '当前点歌人' : '正在点播' }}
         </span>
@@ -46,12 +51,11 @@ import MemberAvatar from './MemberAvatar.vue';
 
 const userStore = useUserStore();
 const player = usePlayerStore();
-const users = computed(() => userStore.onlineUsers);
 const me = computed(() => userStore.currentUser);
 const requesterId = computed(() => player.nowPlaying?.enqueuedById);
 const members = computed(() => [
   { token: userStore.userToken, name: me.value.name, self: true },
-  ...users.value.filter(user => user.token !== userStore.userToken)
+  ...userStore.roomMembers.filter(user => user.token !== userStore.userToken)
 ]);
 const newName = ref(me.value.name);
 const nameError = ref('');

@@ -10,6 +10,7 @@ public record PlayerState(
         boolean isFairShuffle,
         boolean allowOfflineShuffle,
         List<UserSummary> onlineUsers,
+        List<UserSummary> reconnectingUsers,
         boolean isPaused,
         boolean isPauseLocked,
         boolean isSkipLocked,

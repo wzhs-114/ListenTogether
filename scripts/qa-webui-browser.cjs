@@ -129,6 +129,84 @@ async function verifyBackgroundPlayback(normal, immersive, observer) {
  console.log('PASS background follows pause/seek/reconnect/skip without replacing audio; restores display mode and respects opt-out');
 }
 
+// --presence: simulate a host tunnel drop without changing Windows networking.
+async function verifyPresence(host, friend, peer) {
+ const page = host.page, button = page.locator('#tutorial-rename-mobile');
+ const drawer = page.getByRole('dialog', {name:'在线成员'});
+ const audio = p => p.locator('audio').evaluate(el => Math.round(el.currentTime * 1000));
+ const state = async (label, pending) => {
+  await waitFor(async () => (await button.innerText()).includes(label), label);
+  await waitFor(async () => await drawer.locator('li').count() === 3 &&
+   await drawer.getByText('正在重连', {exact:true}).count() === pending, 'member badges');
+  assert.deepEqual(await drawer.locator('li span[title]').evaluateAll(nodes=>nodes.map(n=>n.title)), order);
+  const times = await Promise.all([audio(page), audio(friend.page)]);
+  console.log('presence', Date.now()-start, 'ms', label, 'audio ms', times);
+  return times;
+ };
+ await waitFor(async () => (await button.innerText()).includes('3 人在线'), 'initial roster');
+ await button.click();
+ await drawer.waitFor();
+ const order = await drawer.locator('li span[title]').evaluateAll(nodes=>nodes.map(n=>n.title));
+ assert.deepEqual([...order].sort(), ['浏览器乙', 'QA-Observer'].sort());
+ await page.evaluate(() => {
+  window.qaNotices = [];
+  window.qaRoomSocket.addEventListener('message', e => {
+   if (/USER_(JOIN|LEAVE)|加入了派对|离开了派对/.test(e.data)) window.qaNotices.push(e.data);
+  });
+ });
+ await waitFor(async () => (await audio(friend.page)) > 3500, 'both clients playing');
+ const start = Date.now();
+ const initial = await state('3 人在线', 0);
+ await friend.context.setOffline(true);
+ await friend.page.evaluate(() => window.qaRoomSocket.close());
+ peer.close();
+ await state('2 人正在重连', 2);
+ fs.mkdirSync(path.join(env.runDir, 'bin'), {recursive:true});
+ fs.writeFileSync(path.join(env.runDir, 'bin', 'remote-interrupted'), '1\n');
+ const shot = (p, name) => p.screenshot({path:path.join(env.runDir,name+'.png'), animations:'disabled'});
+ await shot(page, 'members');
+ await page.getByRole('button',{name:'关闭列表'}).click();
+ await shot(page, 'header');
+ for (const width of [320,375,400,640]) {
+  await page.setViewportSize({width,height:760});
+  const right = await page.locator('.room-header button:visible').last().boundingBox();
+  const brand = await page.locator('.room-header img:visible,.room-wordmark:visible,.room-brand-badge:visible').last().boundingBox();
+  if (width >= 375) assert.ok(await page.locator('.room-wordmark').isVisible(), 'room name fits');
+  assert.ok(right && right.x + right.width <= width, 'mobile header must fit');
+  assert.ok(brand && brand.x + brand.width < (await button.boundingBox()).x, 'brand must clear member button');
+  await shot(page, 'mobile-'+width);
+ }
+ await page.setViewportSize({width:1366,height:768});
+ await page.locator('#tutorial-immersive').click();
+ await page.getByRole('button',{name:'在线成员，2 人正在重连'}).click();
+ await drawer.waitFor();
+ await shot(page, 'immersive');
+ await page.getByRole('button',{name:'关闭列表'}).click();
+ await page.locator('#tutorial-immersive-exit').click();
+ await button.click();
+ await sleep(Math.max(0, start+19000-Date.now()));
+ await state('2 人正在重连', 2);
+ const returned = await env.newPeer(peer.name,peer.token);
+ await state('1 人正在重连', 1);
+ await sleep(Math.max(0, start+43000-Date.now()));
+ const during = await state('1 人正在重连', 1);
+ assert.ok(during.every((time,i) => time-initial[i] > 39000), 'buffered audio continues');
+ await friend.context.setOffline(false);
+ const recovered = await state('3 人在线', 0);
+ assert.ok(Math.abs(recovered[0]-recovered[1]) < 1500, 'audio alignment');
+ assert.equal(await page.evaluate(()=>window.qaNotices.length), 0, 'no false joins/leaves in events or chat');
+ await shot(page, 'recovered');
+ const left = Date.now();
+ returned.close();
+ await state('1 人正在重连', 1);
+ await waitFor(async()=>await drawer.locator('li').count() === 2, 'confirmed departure');
+ await waitFor(()=>page.evaluate(()=>window.qaNotices.some(s=>s.includes('离开了派对'))), 'chat leave');
+ const elapsed = Date.now()-left;
+ assert.ok(elapsed >= 9900 && elapsed < 15000, 'ordinary exit grace');
+ assert.equal(await page.evaluate(()=>window.qaNotices.filter(s=>s.includes('USER_LEAVE')).length), 1);
+ console.log('PASS no presence churn, ordinary leave after', elapsed, 'ms, screenshots:',env.runDir);
+}
+
 async function main(){
  env=await launchRoom();entryUrl=env.baseUrl+'/';
  if(!process.env.MUSICPARTY_QA_PRODUCTION){process.chdir(path.join(root,'music-party-web'));const {createServer}=await import(pathToFileURL(path.join(root,'music-party-web/node_modules/vite/dist/node/index.js')));
@@ -136,9 +214,11 @@ async function main(){
  vite=await createServer({root:path.join(root,'music-party-web'),configFile:path.join(root,'music-party-web/vite.config.js'),server:{host:'127.0.0.1',port:18782,strictPort:true,proxy,watch:{usePolling:true}}});await vite.listen();entryUrl='http://127.0.0.1:18782/';}
  browser=await chromium.launch({executablePath: process.env.MUSICPARTY_QA_CHROME,
   channel: process.env.MUSICPARTY_QA_CHROME ? undefined : 'chrome',headless:true,args:['--autoplay-policy=no-user-gesture-required']});
- const a=await openClient('浏览器甲','light',{locked:true}),b=await openClient('浏览器乙','dark');
+ const presence = process.argv.includes('--presence');
+ const a=await openClient('浏览器甲',presence?'dark':'light',{locked:true}),b=await openClient('浏览器乙',presence?'light':'dark');
  const observer=await env.newPeer('QA-Observer','qa-browser-observer');observer.send('/app/enqueue',{platform:'netease',musicId:'101'});await observer.state(s=>s.nowPlaying?.music.id==='101'&&!s.isLoading);
  await a.page.getByText('第一行',{exact:true}).waitFor();await b.page.getByText('第一行',{exact:true}).waitFor();console.log('PASS two real browser clients display API original and translated lyrics');
+ if(presence) return verifyPresence(a,b,observer);
  await b.page.locator('button[title="设置"]:visible').click();await b.page.getByRole('checkbox',{name:'沉浸播放',exact:true}).check();await b.page.getByRole('button',{name:'关闭设置',exact:true}).click();await sleep(250);const immersiveStage=await b.page.locator('.console-stage').boundingBox();assert.equal(immersiveStage.width,1366);assert.equal(immersiveStage.height,768);assert.equal(await b.page.evaluate(()=>localStorage.getItem('mp_immersive')),'true');assert.equal(await a.page.evaluate(()=>localStorage.getItem('mp_immersive')),null);console.log('PASS immersive setting is local to one client and fills the web page');
  const settings=a.page.locator('button[title="设置"]:visible');await settings.click();await a.page.getByRole('button',{name:'房间管理',exact:false}).click();await a.page.locator('#room-admin-password').fill(env.admin);await a.page.getByRole('button',{name:'验证并进入',exact:true}).click();await a.page.getByText('管理员已验证',{exact:true}).first().waitFor();
  await a.page.screenshot({path:path.join(out,'room-management-dark-or-light.png'),fullPage:true});

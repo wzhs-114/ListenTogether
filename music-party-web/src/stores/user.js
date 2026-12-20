@@ -27,7 +27,9 @@ const currentUser = ref({
 });
 
 export const useUserStore = defineStore('user', () => {
-    const onlineUsers = ref([]);
+    const roomMembers = ref([]);
+    const onlineUsers = computed(() => roomMembers.value.filter(user => !user.reconnecting));
+    const reconnectingCount = computed(() => roomMembers.value.length - onlineUsers.value.length);
 
     const isAuthPassed = ref(false);
 
@@ -81,7 +83,7 @@ export const useUserStore = defineStore('user', () => {
         if (id === userToken.value) return currentUser.value.name;
 
         // 否则去在线列表里找 (通过 u.token 匹配)
-        const u = onlineUsers.value.find(u => u.token === id);
+        const u = roomMembers.value.find(u => u.token === id);
 
         return u ? u.name : (fallbackName || 'Unknown Agent');
     };
@@ -130,8 +132,18 @@ export const useUserStore = defineStore('user', () => {
         return false;
     };
 
-    const setOnlineUsers = (users) => {
-        onlineUsers.value = users;
+    const setOnlineUsers = (users, reconnecting = roomMembers.value.filter(user => user.reconnecting)) => {
+        // 保持原有头像和抽屉行的位置，原会话回来时就地更新。
+        const next = new Map(users.map(user => [user.token, user]));
+        for (const user of reconnecting) {
+            if (!next.has(user.token)) next.set(user.token, { ...user, reconnecting: true });
+        }
+        const ordered = [];
+        for (const { token } of roomMembers.value) {
+            if (next.has(token)) ordered.push(next.get(token));
+            next.delete(token);
+        }
+        roomMembers.value = [...ordered, ...next.values()];
     };
 
     const updateBinding = (platform, accountId) => {
@@ -155,6 +167,8 @@ export const useUserStore = defineStore('user', () => {
 
     return {
         onlineUsers,
+        roomMembers,
+        reconnectingCount,
         currentUser,
         bindings,
         initUser,

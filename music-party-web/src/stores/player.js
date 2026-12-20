@@ -239,7 +239,7 @@ export const usePlayerStore = defineStore('player', () => {
         }
 
         if (state.onlineUsers) {
-            userStore.setOnlineUsers(state.onlineUsers);
+            userStore.setOnlineUsers(state.onlineUsers, state.reconnectingUsers ?? []);
         }
 
         if (state.config) {

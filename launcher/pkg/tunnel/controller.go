@@ -22,18 +22,22 @@ type State struct {
 }
 
 type Controller struct {
-	op           sync.Mutex
-	mu           sync.Mutex
-	runner       *process.ServiceManager
-	state        State
-	candidate    string
-	connected    bool
-	diagnostic   string
-	ready        chan struct{}
-	readyOnce    *sync.Once
-	log          func(string)
-	startTimeout time.Duration
+	op               sync.Mutex
+	mu               sync.Mutex
+	runner           *process.ServiceManager
+	state            State
+	candidate        string
+	connected        bool
+	diagnostic       string
+	ready            chan struct{}
+	readyOnce        *sync.Once
+	log              func(string)
+	startTimeout     time.Duration
+	interruptionFile string
 }
+
+// The room reads only the modification time. No URLs, user data or public control endpoint.
+const InterruptionFile = "bin/remote-interrupted"
 
 func New(log func(string)) *Controller {
 	return &Controller{state: State{Phase: "off", Message: "远程房间未开启"}, log: log, startTimeout: 90 * time.Second}
@@ -102,6 +106,7 @@ func (c *Controller) Start(executable, origin, dir string) error {
 	m := process.NewServiceManager()
 	c.mu.Lock()
 	c.runner = m
+	c.interruptionFile = filepath.Join(dir, InterruptionFile)
 	c.candidate = ""
 	c.connected = false
 	c.ready = make(chan struct{})
@@ -151,8 +156,14 @@ func (c *Controller) Start(executable, origin, dir string) error {
 func (c *Controller) observe(line string) {
 	c.mu.Lock()
 	event := ""
+	marker := ""
 	defer func() {
 		c.mu.Unlock()
+		if marker != "" {
+			if err := os.WriteFile(marker, []byte("1\n"), 0600); err != nil {
+				c.emit("[WARN] 无法通知本机房间延长成员重连等待时间")
+			}
+		}
 		if event != "" {
 			c.emit(event)
 		}
@@ -176,6 +187,9 @@ func (c *Controller) observe(line string) {
 		c.diagnostic = ""
 	}
 	if strings.Contains(lower, "unregistered tunnel connection") || strings.Contains(lower, "failed to serve tunnel connection") || strings.Contains(lower, "connection terminated") {
+		if before == "ready" {
+			marker = c.interruptionFile
+		}
 		if before != "reconnecting" {
 			event = "[WARN] 远程连接中断，正在重连"
 			if c.diagnostic != "" {

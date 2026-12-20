@@ -65,6 +65,7 @@ func TestURLParsingRejectsLookalikes(t *testing.T) {
 }
 func TestAllocatedURLNotReadyUntilConnectedAndClearedOnDisconnect(t *testing.T) {
 	c := New(nil)
+	c.interruptionFile = filepath.Join(t.TempDir(), "interrupted")
 	c.state = State{Phase: "starting", Running: true}
 	c.ready = make(chan struct{})
 	c.readyOnce = &sync.Once{}
@@ -77,6 +78,16 @@ func TestAllocatedURLNotReadyUntilConnectedAndClearedOnDisconnect(t *testing.T) 
 		t.Fatal("connection not ready")
 	}
 	c.observe("Unregistered tunnel connection")
+	if b, err := os.ReadFile(c.interruptionFile); err != nil || string(b) != "1\n" {
+		t.Fatal("ready tunnel interruption not signalled")
+	}
+	if err := os.Remove(c.interruptionFile); err != nil {
+		t.Fatal(err)
+	}
+	c.observe("connection terminated")
+	if _, err := os.Stat(c.interruptionFile); !os.IsNotExist(err) {
+		t.Fatal("repeated diagnostics extended the interruption")
+	}
 	if c.State().URL != "" || c.State().Phase != "reconnecting" {
 		t.Fatal("stale link remained available")
 	}
@@ -95,6 +106,9 @@ func TestStartStopAndRestartClearLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitPhase(t, c, "ready")
+	if c.interruptionFile != filepath.Join(dir, InterruptionFile) {
+		t.Fatal("interruption signal must use the room working directory")
+	}
 	if err := c.Start(exe, "http://127.0.0.1:8080", dir); err != nil {
 		t.Fatal(err)
 	}
