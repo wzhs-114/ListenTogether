@@ -2,7 +2,9 @@
 
 ListenTogether 基于 PluvIIter/MusicParty 的源码深度重构，基准提交为 `9969835fba5611d72f44e4c1030e0d96c6af55db`。上游源自 EveElseIf/MusicParty，上游 README 声明采用 MIT License。 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) · [EveElseIf/MusicParty](https://github.com/EveElseIf/MusicParty)
 
-## 本次本机试用包
+## Windows 发行包和运行组件
+
+GitHub 发行包内有 ListenTogether 主程序、房间服务、首次使用工具、cloudflared 和许可材料。首次使用工具从 [MusicParty v1.3.9 发布页](https://github.com/PluvIIter/MusicParty/releases/tag/v1.3.9) 获取原始 Windows 文件，或读取用户自行放置的同名文件。文件 SHA256 为 `fb99675ba28806864a4bd30ebd92ce73ccd08dbf5ccdb276772c7dac085c4019`。校验通过后，只提取下列 Java、FFmpeg 与网易云接口组件，不执行上游程序。这三项未随公开 ZIP 分发。
 
 - ListenTogether 网页及后台：基于上述源码重构，使用 Java 21 / Spring Boot 3.2.5。包含主题、双语歌词、设置页、封面场景取色与过渡及全房间进度调整。缓冲期间可手动重试本机播放。以独立 CSS 实现封面连续融合，接入经校验的 CDN 分区色，不包含网易云官方特效引擎或着色器代码。
 - 网易云接口：复用原版 `netease-api.exe`，上游引用 NeteaseCloudMusicApiEnhanced/api-enhanced。现有声明见 `launcher/THIRDPARTY-LICENSE.md`，其中原始 Binaryify 版权及 MIT 文本保留。
@@ -11,7 +13,7 @@ ListenTogether 基于 PluvIIter/MusicParty 的源码深度重构，基准提交�
 - Cloudflare 远程隧道：cloudflared 2026.10.7，Apache-2.0；官方源 https://github.com/cloudflare/cloudflared 。固定下载地址与 SHA256 见 `cloudflared-release.json`，许可证保留于 `third-party/cloudflared/LICENSE` 并随分发包提供。
 - 启动器使用 Wails v2.12.0、Vue 3 等依赖，依赖版本由 `launcher/go.mod` / `go.sum` 与前端 lockfile 记录。
 
-`delivery/` 下的本机试用产物不纳入源码仓库。公开发布完整二进制整合包前，需要按实际选用的组件版本整理许可证、来源及对应源码材料；当前交付没有宣称完成完整二进制再分发材料核验。源码发布与本机使用不依赖上传账号配置或这些二进制组件。
+项目源码许可见 `LICENSE`。公开 ZIP 中的 `licenses/` 收录 Go 和前端依赖许可、Java 依赖版本清单及网易云接口的原始声明。各 JAR 自带的声明原样保留在 `bin/server.jar` 中。Logback 1.4.14 使用 [EPL 1.0 或 LGPL 2.1](https://github.com/qos-ch/logback/blob/v_1.4.14/LICENSE.txt)，[对应源码](https://github.com/qos-ch/logback/tree/v_1.4.14)。Cloudflared 许可见 `bin/licenses/cloudflared/LICENSE`。本机构建的完整包包含额外的第三方二进制文件，公开再分发前需分别核对对应版本的许可和源码材料。
 
 ## Lucide 图标许可
 

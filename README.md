@@ -1,58 +1,69 @@
 # ListenTogether · 一起听
 
-> 朋友发来链接，推门就能一起听的 Windows 桌面同步听歌房。
+在 Windows 电脑上开一间听歌房，把链接发给朋友。对方用手机或电脑浏览器打开，就能和你一起点歌、看歌词、同步听歌。
 
-![Java 21](https://img.shields.io/badge/Java-21-orange)
-![Spring Boot 3.2.5](https://img.shields.io/badge/Spring_Boot-3.2.5-6DB33F)
-![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D)
-![Go](https://img.shields.io/badge/Go-Launcher-00ADD8)
-![Wails 2.12.0](https://img.shields.io/badge/Wails-2.12.0-DF0000)
-![WebView2](https://img.shields.io/badge/Windows-WebView2-0078D4)
+**[下载 Windows x64 版](https://github.com/wzhs-114/ListenTogether/releases/download/listentogether-v1.0.0/ListenTogether-v1.0.0-Windows-x64.zip)**　·　[发行说明](https://github.com/wzhs-114/ListenTogether/releases/latest)　·　[使用手册与常见问题](README-INTEGRATED.md)
 
-## 为什么要做这个版本？
+> 第一次用请完整解压，双击 **首次使用.exe**。工具会从 GitHub 下载约 202 MiB 的上游文件，校验并提取运行组件。以后直接打开 **ListenTogether.exe**。只想进朋友房间的人可以直接用浏览器，无需下载。
 
-原版开源项目 [MusicParty](https://github.com/PluvIIter/MusicParty) 提供了非常扎实的多人同步听歌内核，但它默认面向自托管服务器：需要自己配 Docker、搭网易云 API、从浏览器开发者工具里抠 Cookie、再折腾域名反代——对只想周末拉朋友一起听会儿歌的普通 Windows 用户来说，门槛太高了。
+![深色播放页，四位朋友一起听「落日余温」，右侧是大家点的下一首歌](docs/images/player-standard.png)
 
-**ListenTogether** 基于 MusicParty 做了深度二次开发与桌面整合，目标很简单：**把部署门槛降到“解压双击”，把听歌体验打磨到日常顺手**。你不再需要买服务器或手动敲命令，扫码登录、一键开房、甩个临时 HTTPS 链接给朋友，大家就能同步听同一秒的旋律。
+## 开一间听歌房
 
-## 核心功能
+1. **准备音源**　打开「我来开房」，设置管理员密码，按需扫码登录网易云音乐或哔哩哔哩。
+2. **开房**　点击「启动本机听歌房」，在播放页面设置房间密码。管理员密码自己保管。
+3. **邀请朋友**　同一网络用局域网地址。异地选择「开启远程房间」，把临时链接和房间密码发给朋友。房主保持电脑联网、服务运行即可。
 
-- **零门槛开房 & 远程联机**：启动器提供「我来开房 / 我去赴约」双入口，内置固定版本校验的 `cloudflared`，一键拉起临时 HTTPS 邀请链接，异地联机无需公网 IP 或域名。
-- **双音源混排同步**：支持在启动器内直接**扫码登录网易云音乐与 B 站**，双音源可混排在同一待播队列中，按点歌者公平随机轮流播放；基于 WebSocket（STOMP）同步播放进度、切歌、歌词、队列与聊天。
-- **沉浸播放 & 桌面歌词**：重做了整套网页播放器与独立 WebView2 播放窗，支持封面取色沉浸画布、双语聚焦歌词、**Windows 置顶无底框桌面歌词**（跟随封面配色、支持锁定鼠标穿透），也支持低动效精简模式。
-- **个人红心不泄露 Cookie**：朋友用整合版「我去赴约」进房时，点亮红心收藏走的是**访客自己电脑上的本地网易云接口**，个人 Cookie 不会发给房主；普通浏览器打开邀请链接也能直接听歌、点歌与导入歌单。
+远程邀请使用 Cloudflare Quick Tunnel，无需自备公网 IP 或域名。临时服务可能限流或断开，申请失败时仍能在本机和局域网听歌。
 
----
+## 房间里能做什么
+
+- **大家轮流点歌**　网易云歌曲和 B 站音频可以混排。支持歌单内搜索、按点歌者轮流播放、聊天和点赞。暂停、切歌和拖动进度会按房间权限同步。
+- **每个人独立选外观**　深浅主题、封面取色和沉浸模式只影响自己的画面。Windows 客户端还能显示置顶桌面歌词。
+- **等一等掉队的朋友**　缓冲不足时可选「本机等缓冲」，其他人继续听。房主换网时，短暂失联的名字会保留并标记「正在重连」，及时连回不会刷出进出消息。
+- **收藏到自己的歌单**　用 Windows 客户端的「我去赴约」进入朋友的房间，个人网易云红心由本机接口处理。房间点赞和个人收藏分开。
 
 ## 界面预览
 
-### Windows 双入口启动器
+### 从早到晚
 
-有人发来邀请，就选「我去赴约」。想自己开一间，就在「我来开房」看本机服务状态、复制远程邀请。图中的称呼和地址均为演示。
+启动器默认在早上 7 点和晚上 7 点切换海岸风景。左图可以粘贴朋友的邀请，右图可以在自己的电脑开房。
 
-![Windows 双入口启动器，左侧我去赴约，右侧我来开房，显示本机服务、远程邀请和底部运行状态](docs/images/launcher-home.png)
+| 晨光 · 我去赴约 | 夜色 · 我来开房 |
+| :---: | :---: |
+| ![晨光下的加入房间入口](docs/images/launcher-home.png) | ![夜色下的房主开房入口](docs/images/launcher-host.png) |
 
 ### 沉浸播放
-封面色彩分区提取并平滑融入整屏画布，当前双语歌词聚焦高亮，半透明底栏同步沿用封面取色：
 
-![沉浸播放界面，黑胶封面融入取色背景，当前句双语歌词和透明底栏清晰可见](docs/images/player-immersive.png)
+把队列和聊天收起来，让封面铺到歌词旁边。
 
-### 常规播放
-左侧大封面与双语歌词，右侧网易云 / B 站混排待播队列（含下一首提示、搜索筛选与点歌人标签），底栏区分房间赞与个人红心：
+![沉浸播放，落日海面延伸到双语歌词背景](docs/images/player-immersive.png)
 
-![常规播放界面，展示封面、双语歌词、五首待播歌曲、在线成员和播放控制](docs/images/player-standard.png)
+<details>
+<summary>查看浅色播放页、欢迎页和精简模式</summary>
 
-### 入房门牌与精简模式
+![浅色主题与封面取色](docs/images/player-light.png)
 
-| 入房门牌（点击推门进房，称呼可留空） | 精简模式（低动效挂后台，支持暂停画面更新） |
+| 推门进房 | 精简模式 |
 | :---: | :---: |
-| ![ListenTogether 入房门牌，展示品牌字标、称呼输入框和入房按钮](docs/images/entry-gate.png) | ![精简播放界面，展示当前曲目、音量和后台暂停画面更新开关](docs/images/player-compact.png) |
+| ![欢迎页与称呼输入框](docs/images/entry-gate.png) | ![精简播放与后台暂停画面更新开关](docs/images/player-compact.png) |
 
----
+</details>
 
-## 二次开发做了哪些关键重构？
+截图使用演示房间、虚构成员和示例曲目。实际可用音质和曲目取决于平台和账号权益。
 
-从最初的整合启动脚本一路迭代到现在的完整桌面版，核心改动集中在三个真正影响体验的维度：
+## 安装与更新
+
+- 在 [Releases](https://github.com/wzhs-114/ListenTogether/releases) 选择文件名带 **Windows-x64** 的 ZIP。GitHub 自动生成的 Source code 压缩包只包含源码。
+- 如首次下载不方便，可提前下载 [MusicParty v1.3.9 的 MusicParty.exe](https://github.com/PluvIIter/MusicParty/releases/download/v1.3.9/MusicParty.exe)，保留原文件名放在「首次使用.exe」旁，再运行「首次使用.exe」。工具只读取并校验上游文件，不启动它。
+- 换版前退出旧启动器，解压到新文件夹。请保留原来的安装目录，不要把包含账号或播放记录的目录发给别人。
+
+## 项目与开发
+
+ListenTogether 基于 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) 深度二次开发。桌面端使用 Go、Wails 和 WebView2，房间服务使用 Java 21 和 Spring Boot，网页播放器使用 Vue 3。
+
+<details>
+<summary>桌面整合、播放器与弱网恢复的实现</summary>
 
 ### 1. 桌面化工程与进程治理（Go + Wails + WebView2）
 - **双入口启动器 & 独立播放窗**：启动器只负责账号、房间生命周期和邀请管理，进房后交给原生 WebView2 独立窗口（注入融入背景的原生窗口控制栏），关掉播放窗也不中断后台听歌房。
@@ -72,7 +83,7 @@
 - **不让一个人网卡拖垮全房间**：弱网时可开启**「本机等缓冲」**，当前设备自己在本地缓好约 3 秒后再追上房间，其他成员正常播放不受打断；底栏悬停胶囊同时标出房间实时位置与本机位置。
 - **落地的脱敏诊断链**：启动器输出 `service-lifecycle.log` 覆盖开房、隧道、扫码与赴约故障，播放端也在本机保留最近 100 条可复制的脱敏播放诊断，排查问题时无需暴露 Cookie 或邀请链接。
 
----
+</details>
 
 ## 系统架构
 
@@ -118,17 +129,8 @@ flowchart TD
 
 ---
 
-## 快速开始
-
-### 直接使用 Windows 整合版
-1. 将完整整合包 ZIP 解压到独立可写目录（保留 `ListenTogether.exe` 旁的 `bin/`），双击启动。
-2. **房主**：进入「我来开房」，设置管理员密码，按需扫码登录网易云 / B 站，点击「启动本机听歌房」并在播放页设置房间密码。
-3. **邀请朋友**：点击「开启远程房间」复制临时链接发给朋友。朋友可直接用浏览器听，或在整合版选「我去赴约」粘贴链接以启用桌面歌词与个人红心。
-
-完整使用手册、端口排查与口令仓说明见 [README-INTEGRATED.md](README-INTEGRATED.md)。
-
-### 从源码构建与打包
-准备 Java 21 JDK、Node.js、Go、Wails CLI 以及配套运行组件（放入 `launcher/bin/`，配置 `JAVA_HOME`），在仓库根目录执行：
+## 从源码构建与打包
+准备 Java 21 JDK、Node.js、Go 1.24 和 Wails CLI v2.12.0。配置 `JAVA_HOME`，把已准备好的运行组件放在 `launcher/bin/`。在仓库根目录执行以下命令即可构建本机完整包。公开版打包步骤见[发行说明](README-INTEGRATED.md#公开发行)。
 
 ```powershell
 .\scripts\build-webui.ps1
