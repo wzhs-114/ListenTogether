@@ -1,5 +1,7 @@
 # ListenTogether · 一起听
 
+[![ListenTogether original contributions: MITNC-1.0](https://img.shields.io/badge/Original_work-MITNC--1.0-red.svg)](LICENSE) [![MusicParty: MIT](https://img.shields.io/badge/MusicParty-MIT-blue.svg)](LICENSE-UPSTREAM-MIT)
+
 在 Windows 电脑上开一间听歌房，把链接发给朋友。对方用手机或电脑浏览器打开，就能和你一起点歌、看歌词、同步听歌。
 
 **[下载 Windows x64 版](https://github.com/wzhs-114/ListenTogether/releases/download/listentogether-v1.0.0/ListenTogether-v1.0.0-Windows-x64.zip)**　·　[发行说明](https://github.com/wzhs-114/ListenTogether/releases/latest)　·　[使用手册与常见问题](README-INTEGRATED.md)
@@ -170,8 +172,12 @@ docker compose up -d
 
 ---
 
-## 上游致谢与声明
+## 许可与上游致谢
 
-ListenTogether 基于开源项目 **MusicParty** 深度二次开发，感谢原作者 PluvIIter、EveElseIf 提供扎实的多人同步听歌基础实现，也感谢 `NeteaseCloudMusicApiEnhanced`、`cloudflared` 等上游开源组件维护者。完整第三方来源与许可证见 [NOTICE-INTEGRATED.md](NOTICE-INTEGRATED.md)。
+本次修订中，wzhs-114 的原创部分采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。第 2 条将 Anthropic 等指定对象排除在授权范围外，分发和衍生作品也须保留该条款。MusicParty 上游代码保留 [MIT 声明](LICENSE-UPSTREAM-MIT)，第三方组件沿用各自许可。详见[授权范围与来源](NOTICE-INTEGRATED.md)。
+
+已发布的 [ListenTogether v1.0.0](https://github.com/wzhs-114/ListenTogether/blob/listentogether-v1.0.0/LICENSE) 保留原许可。
+
+ListenTogether 基于开源项目 **MusicParty** 深度二次开发，感谢原作者 PluvIIter、EveElseIf 提供扎实的多人同步听歌基础实现，也感谢 `NeteaseCloudMusicApiEnhanced`、`cloudflared` 等上游开源组件维护者。
 
 > 本项目并非“破解版”。VIP 曲目与高音质依赖具有对应权益的合法账号凭证，实际可用内容由音源平台决定。

@@ -125,9 +125,13 @@ Windows 正式版默认使用 `%LOCALAPPDATA%\ListenTogether\profile`。「接�
 
 本版网页及 Java 后台版本为 **1.3.9-integrated-webui.33**。网易云 API、Java 运行时与 FFmpeg 7.0.1 沿用原安装配套组件。上游源码基准：`9969835fba5611d72f44e4c1030e0d96c6af55db`。手动升级时，先退出程序并备份原 EXE 和 `bin/`，再用新版整套替换这两项；不要覆盖本机账号、设置或记录。
 
-## 上游项目与开源致谢
+## 许可范围与上游致谢
 
-ListenTogether 基于 PluvIIter 的 MusicParty 深度重构，后者源自 EveElseIf 的 MusicParty。感谢两位作者提供多人同步听歌的基础实现。上游采用 MIT License，第三方组件的许可见随包声明。 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) · [EveElseIf/MusicParty](https://github.com/EveElseIf/MusicParty) · [第三方许可声明](NOTICE-INTEGRATED.md)
+本次修订中，wzhs-114 的原创部分采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。第 2 条将 Anthropic 等指定对象排除在授权范围外，分发和衍生作品也须保留该条款。MusicParty 上游代码保留 [MIT 声明](LICENSE-UPSTREAM-MIT)，第三方组件沿用各自许可。详见[授权范围与来源](NOTICE-INTEGRATED.md)。
+
+已发布的 [ListenTogether v1.0.0](https://github.com/wzhs-114/ListenTogether/blob/listentogether-v1.0.0/LICENSE) 保留原许可。
+
+ListenTogether 基于 PluvIIter 的 MusicParty 深度重构，后者源自 EveElseIf 的 MusicParty。感谢两位作者提供多人同步听歌的基础实现。 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) · [EveElseIf/MusicParty](https://github.com/EveElseIf/MusicParty)
 
 手动独立运行 Java 服务时，在启动前通过环境变量 `ADMIN_PASSWORD` 设置管理员密码。省略时会生成随机值。整合版仍使用启动器里设置的管理员密码。
 

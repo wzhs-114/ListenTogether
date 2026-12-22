@@ -81,7 +81,7 @@ try {
     $zip = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
     try {
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$executable,'ListenTogether.exe') | Out-Null
-        foreach ($name in 'README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json') {
+        foreach ($name in 'LICENSE','LICENSE-UPSTREAM-MIT','README-INTEGRATED.md','NOTICE-INTEGRATED.md','cloudflared-release.json') {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $projectRoot $name),$name) | Out-Null
         }
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $projectRoot 'third-party/cloudflared/LICENSE'),'CLOUDFLARED-LICENSE.txt') | Out-Null

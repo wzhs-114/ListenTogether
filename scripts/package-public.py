@@ -117,7 +117,7 @@ def package(args):
                 dst.writestr('bin/' + name, checked(src, 'bin/' + name, m['runtime_sha256'][name]))
             dst.writestr('build-manifest.json', manifest)
             dst.writestr('开始使用.txt', ('\r\n'.join(quick) + '\r\n').encode('utf-8-sig'))
-            for name in ('LICENSE', 'NOTICE-INTEGRATED.md', 'README-INTEGRATED.md', 'cloudflared-release.json'):
+            for name in ('LICENSE', 'LICENSE-UPSTREAM-MIT', 'NOTICE-INTEGRATED.md', 'README-INTEGRATED.md', 'cloudflared-release.json'):
                 dst.write(ROOT / name, name)
             licenses(dst, args.frontend, launcher, server)
         candidate.rename(output)

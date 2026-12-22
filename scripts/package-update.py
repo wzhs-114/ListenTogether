@@ -197,6 +197,7 @@ def build(options, scratch):
 
 如需回退，先退出程序并移走新版启动器，再把备份目录的旧版启动器放回原处；如有 server.jar，把它放回 bin 目录。
 新装、旧版校验不符、运行组件缺失或有变化时，使用完整包。若要在旧目录解压完整包，先退出程序，{full_install}不要复制试用目录里的个人设置和数据。
+请保留随包的 LICENSE、LICENSE-UPSTREAM-MIT 和 NOTICE-INTEGRATED.md。既有版本及其第三方组件的许可继续有效。
 本更新程序包含 Xdelta 3.2.2 解码器，许可证见 XDELTA-LICENSE.txt。
 来源：{XDELTA_SOURCE}
 """
@@ -205,6 +206,8 @@ def build(options, scratch):
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         archive.write(updater, updater.name)
         archive.writestr("更新说明.txt", readme.encode("utf-8-sig"))
+        for name in ("LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE-INTEGRATED.md"):
+            archive.write(ROOT / name, name)
         archive.write(ROOT / "third-party/xdelta/LICENSE", "XDELTA-LICENSE.txt")
     # Publish only a complete archive, keeping any previous result if copying fails.
     with tempfile.NamedTemporaryFile(dir=options.output.parent, suffix=".tmp", delete=False) as output:

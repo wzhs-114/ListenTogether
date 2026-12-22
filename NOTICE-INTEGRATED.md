@@ -1,6 +1,20 @@
-# ListenTogether 来源与第三方组件
+# ListenTogether 授权范围、来源与第三方组件
 
 ListenTogether 基于 PluvIIter/MusicParty 的源码深度重构，基准提交为 `9969835fba5611d72f44e4c1030e0d96c6af55db`。上游源自 EveElseIf/MusicParty，上游 README 声明采用 MIT License。 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicParty) · [EveElseIf/MusicParty](https://github.com/EveElseIf/MusicParty)
+
+## 授权范围
+
+| 内容 | 适用条款 |
+| --- | --- |
+| wzhs-114 在本次修订中提供的原创代码、测试、文档及原创改动 | [MITNC-1.0](LICENSE)。第 2 条的排除条件随受许可内容的再分发和衍生作品保留。 |
+| 继承自 MusicParty 的代码和文档，包括修改过的文件里的上游部分 | 保留[上游 MIT 声明及原署名](LICENSE-UPSTREAM-MIT)。 |
+| 第三方库、工具、资源、生成文件内的第三方内容及运行组件 | 适用各自的许可和声明，见下文及各组件随附文件。 |
+
+**如何核对来源**　[本仓库的上游快照](https://github.com/wzhs-114/ListenTogether/tree/ac5fdc9b8f88d8c6b5912f6bff804d5e1801b608)与上述 MusicParty 基准的文件树相同。[首笔整合改动](https://github.com/wzhs-114/ListenTogether/commit/5b7d841)之后新增的 `launcher/pkg/gateway/`、`launcher/pkg/secretbox/` 和 `scripts/prepare-runtime/` 中的原创实现属于第一类。对 `launcher/app.go`、`music-party-web/src/App.vue` 等混合文件，按相对于基准的原创改动区分。第三方内容无论何时引入，均保留原许可。
+
+[上游 README](https://github.com/wzhs-114/ListenTogether/blob/ac5fdc9b8f88d8c6b5912f6bff804d5e1801b608/README.md) 的 License 一节标明 MIT，免责声明另有仅供学习交流、请勿商用的提示。拟商用上游部分时，请先向上游作者确认。本项目不授予第三方平台内容、音乐、封面或商标的权利。
+
+已按 MIT 分发的副本（包括 [v1.0.0](https://github.com/wzhs-114/ListenTogether/blob/listentogether-v1.0.0/LICENSE) 中按 MIT 授权的部分）保留原许可。再分发含两类代码的版本时，请同时保留 `LICENSE`、`LICENSE-UPSTREAM-MIT`、本声明及所含第三方组件的许可材料。
 
 ## Windows 发行包和运行组件
 
@@ -13,7 +27,7 @@ GitHub 发行包内有 ListenTogether 主程序、房间服务、首次使用工
 - Cloudflare 远程隧道：cloudflared 2026.10.7，Apache-2.0；官方源 https://github.com/cloudflare/cloudflared 。固定下载地址与 SHA256 见 `cloudflared-release.json`，许可证保留于 `third-party/cloudflared/LICENSE` 并随分发包提供。
 - 启动器使用 Wails v2.12.0、Vue 3 等依赖，依赖版本由 `launcher/go.mod` / `go.sum` 与前端 lockfile 记录。
 
-项目源码许可见 `LICENSE`。公开 ZIP 中的 `licenses/` 收录 Go 和前端依赖许可、Java 依赖版本清单及网易云接口的原始声明。各 JAR 自带的声明原样保留在 `bin/server.jar` 中。Logback 1.4.14 使用 [EPL 1.0 或 LGPL 2.1](https://github.com/qos-ch/logback/blob/v_1.4.14/LICENSE.txt)，[对应源码](https://github.com/qos-ch/logback/tree/v_1.4.14)。Cloudflared 许可见 `bin/licenses/cloudflared/LICENSE`。本机构建的完整包包含额外的第三方二进制文件，公开再分发前需分别核对对应版本的许可和源码材料。
+公开 ZIP 中的 `licenses/` 收录 Go 和前端依赖许可、Java 依赖版本清单及网易云接口的原始声明。各 JAR 自带的声明原样保留在 `bin/server.jar` 中。Logback 1.4.14 使用 [EPL 1.0 或 LGPL 2.1](https://github.com/qos-ch/logback/blob/v_1.4.14/LICENSE.txt)，[对应源码](https://github.com/qos-ch/logback/tree/v_1.4.14)。Cloudflared 许可见 `bin/licenses/cloudflared/LICENSE`。本机构建的完整包包含额外的第三方二进制文件，公开再分发前需分别核对对应版本的许可和源码材料。
 
 ## Lucide 图标许可
 

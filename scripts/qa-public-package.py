@@ -28,10 +28,14 @@ def check(package, original, upstream):
         root = Path(temp)
         names = z.namelist()
         assert len(names) == len(set(n.casefold() for n in names)) and z.testzip() is None
-        allowed = {'LICENSE', 'README-INTEGRATED.md', 'NOTICE-INTEGRATED.md', 'cloudflared-release.json',
+        allowed = {'LICENSE', 'LICENSE-UPSTREAM-MIT', 'README-INTEGRATED.md', 'NOTICE-INTEGRATED.md',
+                   'cloudflared-release.json',
                    'build-manifest.json', '开始使用.txt', '首次使用.exe', 'ListenTogether.exe',
                    'bin/cloudflared.exe', 'bin/licenses/cloudflared/LICENSE', 'bin/server.jar'}
         assert allowed.issubset(names)
+        project = Path(__file__).resolve().parents[1]
+        for name in ('LICENSE', 'LICENSE-UPSTREAM-MIT', 'NOTICE-INTEGRATED.md'):
+            assert z.read(name).replace(b'\r\n', b'\n') == (project / name).read_bytes().replace(b'\r\n', b'\n'), name
         for name in names:
             assert not name.startswith('/') and not any(x in name for x in ('\\', ':'))
             assert '..' not in PurePosixPath(name).parts
