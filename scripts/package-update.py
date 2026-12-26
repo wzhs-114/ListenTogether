@@ -143,6 +143,15 @@ def build(options, scratch):
 
     env = {**os.environ, "XDELTA": "", "GOOS": "windows", "GOARCH": "amd64"}
     bases = {}
+    public_bases = {}
+    for path in options.public_base:
+        meta, _ = read_release(path, scratch / "public-base.exe")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", meta.get("release", "")):
+            raise ValueError(f"Invalid public version in {path.name}")
+        with zipfile.ZipFile(path) as archived, archived.open("bin/server.jar") as jar_file:
+            if hashlib.file_digest(jar_file, "sha256").hexdigest() != meta["backend_sha256"]:
+                raise ValueError(f"Public backend does not match its manifest in {path.name}")
+        public_bases[meta["launcher_sha256"]] = meta
     backend_changed = False
     exe_sizes = {target.stat().st_size}
     old = scratch / "base.exe"
@@ -168,9 +177,15 @@ def build(options, scratch):
         delta = payload / f"{base_hash}.vcdiff"
         subprocess.run([encoder, "-D", "-e", "-S", "none", "-s", old, target, delta],
                        env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
-        bases[base_hash] = manifest["backend"]
+        public_base = public_bases.pop(base_hash, None)
+        if public_base and any(public_base[k] != manifest[k] for k in ("backend_sha256", "runtime_sha256")):
+            raise ValueError(f"Public and full release components differ for {path.name}")
+        bases[base_hash] = "v" + public_base["release"] if public_base else manifest["backend"]
         exe_sizes.add(old.stat().st_size)
         print(f"{manifest['backend']}: {delta.stat().st_size:,} bytes", flush=True)
+
+    if public_bases:
+        raise ValueError("Missing matching complete --base for a public release")
 
     # A launcher-only update must not download another copy of the same JAR.
     if runtime is not None and not backend_changed:
@@ -259,6 +274,8 @@ def build(options, scratch):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", action="append", required=True, type=Path)
+    parser.add_argument("--public-base", action="append", default=[], type=Path,
+                        help="Check the public release against its complete --base and show its public version")
     parser.add_argument("--target", required=True, type=Path)
     parser.add_argument("--backend", type=Path, help="Legacy embedded release JAR (defaults to launcher/bin/server.jar); optional cross-check for a split release")
     parser.add_argument("--xdelta-archive", required=True, type=Path)

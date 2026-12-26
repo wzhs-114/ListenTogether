@@ -63,6 +63,7 @@ foreach ($file in $runtimeFiles) {
 if ($runtimeHashes['cloudflared.exe'] -ne $release.sha256) { throw 'Cloudflare 运行组件与固定版本不符' }
 $manifest = @{
     variant = 'ListenTogether integrated Windows'
+    release = (Get-Item -LiteralPath $executable).VersionInfo.ProductVersion
     runtime_layout = 'split-v1'
     runtime_sha256 = $runtimeHashes
     upstream_commit = '9969835fba5611d72f44e4c1030e0d96c6af55db'
