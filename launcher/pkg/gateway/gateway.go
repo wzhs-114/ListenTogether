@@ -107,6 +107,7 @@ type Gateway struct {
 	cookieName string
 
 	mu       sync.Mutex
+	entry    string
 	ticket   string
 	expires  time.Time
 	sessions map[string]time.Time
@@ -196,6 +197,14 @@ func (g *Gateway) Port() int { return g.port }
 
 // Origin is the exact browser origin this instance accepts.
 func (g *Gateway) Origin() string { return g.origin }
+
+// SetRoomEntry controls the trusted page's wording only. Both kinds of room
+// use a loopback gateway. Neither this hint nor the URL grants admin rights.
+func (g *Gateway) SetRoomEntry(mode string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.entry = mode
+}
 
 // BootstrapURL is the current one-time URL. It is never logged.
 func (g *Gateway) BootstrapURL() string {
@@ -342,7 +351,10 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 		g.proxy.ServeHTTP(w, r)
 		return
 	}
-	g.assets.ServeHTTP(w, r)
+	g.mu.Lock()
+	entry := g.entry
+	g.mu.Unlock()
+	g.assets.serve(w, r, entry)
 }
 
 func (g *Gateway) allowedHost(host string) bool {

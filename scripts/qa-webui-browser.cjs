@@ -7,6 +7,26 @@ const {pathToFileURL}=require('node:url');
 const root=path.resolve(__dirname,'..');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let browser,env,vite,entryUrl;const out=path.join(root,'.tools/real-browser-review');fs.mkdirSync(out,{recursive:true});
 function silentWav(){const frames=120*8000,b=Buffer.alloc(44+frames*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(8000,24);b.writeUInt32LE(16000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(frames*2,40);return b;}
+// Go tests cover stamping the bundled HTML. Exercise the same document contract
+// here, keeping the page address and initialized room identical in all cases.
+async function verifyRoomEntrances(){
+ const page=await browser.newPage();
+ try {
+  for (const [entry,title] of [['local','进入我的听歌房'],['remote','受邀加入朋友的听歌房'],['direct','进入听歌房']]) {
+   await page.route(entryUrl,async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace('data-room-entry="direct"',`data-room-entry="${entry}"`);
+    await route.fulfill({response,body});
+   },{times:1});
+   await page.goto(entryUrl);
+   await page.getByRole('button',{name:'推门进入听歌房',exact:true}).waitFor();
+   assert.equal(await page.locator('#entry-title').innerText(),title);
+   assert.equal(await page.locator('form').getByText(/登录凭证不发给房主/).count(),entry==='remote'?1:0);
+   assert.equal(await page.locator('form').getByText(/远程邀请已就绪/).count(),entry==='local'?1:0);
+  }
+  console.log('PASS host, invitation and direct entry render distinct copy for the same room');
+ } finally {await page.close();}
+}
 async function openClient(name,colorScheme,{locked=false}={}){
  const c=await browser.newContext({viewport:{width:1366,height:768},colorScheme});
  await c.addInitScript(({name,room,locked})=>{
@@ -215,6 +235,7 @@ async function main(){
  browser=await chromium.launch({executablePath: process.env.MUSICPARTY_QA_CHROME,
   channel: process.env.MUSICPARTY_QA_CHROME ? undefined : 'chrome',headless:true,args:['--autoplay-policy=no-user-gesture-required']});
  const presence = process.argv.includes('--presence');
+ await verifyRoomEntrances();
  const a=await openClient('浏览器甲',presence?'dark':'light',{locked:true}),b=await openClient('浏览器乙',presence?'light':'dark');
  const observer=await env.newPeer('QA-Observer','qa-browser-observer');observer.send('/app/enqueue',{platform:'netease',musicId:'101'});await observer.state(s=>s.nowPlaying?.music.id==='101'&&!s.isLoading);
  await a.page.getByText('第一行',{exact:true}).waitFor();await b.page.getByText('第一行',{exact:true}).waitFor();console.log('PASS two real browser clients display API original and translated lyrics');

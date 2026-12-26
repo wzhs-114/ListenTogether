@@ -56,11 +56,12 @@ func (a *App) openLocalWebLocked(target *url.URL, mode string) error {
 			return err
 		}
 	}
-	a.gatewayMode = mode
+	a.gateway.SetRoomEntry(mode)
 	// The display identity includes the gateway generation: rebuilding the
 	// gateway for the same room (for example after a port retry) must navigate
-	// the window again instead of only focusing a page whose listener is gone.
-	return a.presentLocalWebLocked(fmt.Sprintf("%s#%d", key, a.gatewayGen))
+	// the window again. Changing entry on the same address also needs a new
+	// document, but must keep this room's origin and stored preferences.
+	return a.presentLocalWebLocked(fmt.Sprintf("%s#%d:%s", key, a.gatewayGen, mode))
 }
 
 // startGatewayLocked creates the private gateway that serves the trusted JAR
@@ -295,5 +296,4 @@ func (a *App) stopGatewayLocked() {
 		a.personalAccount.Close()
 		a.personalAccount = nil
 	}
-	a.gatewayMode = ""
 }

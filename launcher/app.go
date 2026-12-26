@@ -65,7 +65,6 @@ type App struct {
 	gatewayKey      string
 	gatewayGen      uint64
 	personalAccount *personal.Store
-	gatewayMode     string
 	newGateway      func(gateway.Options) (*gateway.Gateway, error)
 	loadAssets      func(string) (*gateway.Assets, error)
 

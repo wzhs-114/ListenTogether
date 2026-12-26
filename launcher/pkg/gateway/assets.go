@@ -143,6 +143,10 @@ func assetContentType(name string) string {
 // ServeHTTP serves the trusted UI. Unknown extension-less paths fall back to
 // index.html so the single-page app can route them.
 func (a *Assets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.serve(w, r, "")
+}
+
+func (a *Assets) serve(w http.ResponseWriter, r *http.Request, entry string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -159,10 +163,16 @@ func (a *Assets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	file, ok := a.files[name]
 	if !ok && path.Ext(name) == "" {
 		file, ok = *a.index, true
+		name = "index.html"
 	}
 	if !ok {
 		http.NotFound(w, r)
 		return
+	}
+	// Use a response-local copy. Different gateways can share the same assets.
+	if name == "index.html" && (entry == "local" || entry == "remote") {
+		file.data = bytes.Replace(file.data, []byte(`data-room-entry="direct"`),
+			[]byte(`data-room-entry="`+entry+`"`), 1)
 	}
 	w.Header().Set("Content-Type", file.contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -202,6 +202,45 @@ func TestOpenLocalWebServesTrustedPageAndStopClosesEverything(t *testing.T) {
 	}
 }
 
+func TestRoomEntryFollowsLauncherEvenWhenAddressIsReused(t *testing.T) {
+	a := localTestApp(t)
+	defer a.StopServices()
+	index, err := os.ReadFile("../music-party-web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets := gateway.NewAssets(map[string][]byte{"index.html": index})
+	a.loadAssets = func(string) (*gateway.Assets, error) { return assets, nil }
+	target, _ := url.Parse("http://127.0.0.1:28765")
+	var first *gateway.Gateway
+	for i, mode := range []string{"local", "remote", "local"} {
+		a.mu.Lock()
+		err = a.openLocalWebLocked(target, mode)
+		a.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == nil {
+			first = a.gateway
+		}
+		if a.gateway != first || windowHost(t, a).minted() != i+1 {
+			t.Fatal("a change of entry must navigate without replacing the room gateway")
+		}
+		client := pairTestGateway(t, a.gateway)
+		for _, path := range []string{"/", "/index.html", "/room/deep"} {
+			resp, err := client.Get(a.gateway.Origin() + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || !strings.Contains(string(page), `data-room-entry="`+mode+`"`) {
+				t.Fatalf("%s entry missing on %s (status %d)", mode, path, resp.StatusCode)
+			}
+		}
+	}
+}
+
 func TestSameRoomReusesGatewayAndSingleWindow(t *testing.T) {
 	a := localTestApp(t)
 	defer a.StopServices()
