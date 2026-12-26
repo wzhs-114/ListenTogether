@@ -22,7 +22,7 @@ ListenTogether 提供扫码启动器、远程房间和网页播放界面。
 
 ## 使用
 
-1. 将 [Windows x64 发行包](https://github.com/wzhs-114/ListenTogether/releases/latest) 完整解压到新的可写文件夹，保留 `bin/`。双击 `首次使用.exe`，工具会从 GitHub 下载约 202 MiB 的上游文件，完成校验和组件准备后自动打开启动器。以后直接打开 `ListenTogether.exe`。自行构建的本机完整包已有运行组件，可直接打开启动器。
+1. 将 [Windows x64 发行包](https://github.com/wzhs-114/ListenTogether/releases/latest) 完整解压到新的可写文件夹，保留 `bin/`。双击 `首次使用.exe`，工具会从 GitHub 补齐并校验组件，然后自动打开启动器。以后直接打开 `ListenTogether.exe`。v1.1.0 随附 Java 组件的版本通常需补约 120 MiB。v1.0.0 或不支持分段下载的网络需约 202 MiB。无需下载 Java 源码附件。
 2. 换新版时先退出旧启动器，再打开新包。若提示已继承旧版账号，可以直接使用；没有找到旧包时，到「接口与音质 → 从旧版文件夹导入…」选回旧目录。尚未登录或凭证已过期时，点「扫码登录」，在手机网易云音乐中确认。
 3. 在「我来开房」设置管理员密码，点击「启动本机听歌房」。服务就绪后默认打开最大化的独立播放窗口，保留 Windows 任务栏（可在「高级设置」关闭自动打开）。关闭播放窗口会保留房间服务；退出启动器才会停止其启动的服务与播放窗口。
 4. 在听歌页面设置房间密码。同一网络的朋友使用局域网地址；异地一起听时，点击“开启远程房间”，等待连接成功后复制邀请链接，把链接和房间密码发给朋友。无需自己申请公网 IP、域名或手动输入命令。
@@ -190,13 +190,15 @@ $env:MUSICPARTY_RUNTIME_SMOKE = '1'
 
 ## 公开发行
 
-ListenTogether 的发行版本独立编号，Git 标签使用 `listentogether-vX.Y.Z`，避免与上游的 `v*` 标签和工作流冲突。应用构建号、源码提交和组件校验值保留在 `build-manifest.json` 中。公开发行包保留经验证的主程序和服务器，Java、FFmpeg 与网易云接口由首次使用工具在用户电脑上准备。
+ListenTogether 的发行版本独立编号，Git 标签使用 `listentogether-vX.Y.Z`，避免与上游的 `v*` 标签和工作流冲突。应用构建号、源码提交和组件校验值保留在 `build-manifest.json` 中。首次使用工具只下载缺失组件所在的区间，每个组件都要通过内置清单校验。已有且匹配的组件直接复用。若服务器返回完整文件，则校验整个文件后再提取。
 
 在 Windows 上使用 Python 3.11+ 和 Go 1.24 打包。先在 `launcher/frontend` 与 `music-party-web` 执行 `npm ci` 准备依赖许可。使用干净提交构建的分离式完整包，以及上游未经修改的 v1.3.9 文件。
 
 ```powershell
-python scripts/package-public.py .\delivery\ListenTogether-Integrated-Friends.zip .\MusicParty.exe 1.0.0
+python scripts/package-public.py .\delivery\ListenTogether-Integrated-Friends.zip .\MusicParty.exe 1.1.0 --temurin .\temurin-inputs
 ```
+
+按 [Temurin 构建材料](docs/TEMURIN-RUNTIME.md) 准备三份输入，程序包和 Java 源码附件须同时提供。省略 `--temurin` 可制作不含 Java 的小包，此时首次补齐约 164 MiB。两种包都不随附 FFmpeg、网易云接口或 Microsoft 运行库。
 
 打包工具核对上游文件和每个运行组件的摘要，只归档发行清单规定的文件。将发行包解压到空目录，运行 `& .\首次使用.exe --prepare-only` 可只准备组件，不打开客户端。发布前检查联网和离线两条路径，测试本机房间与浏览器进房。请勿上传个人工作目录、本机完整包、账号配置、备份、缓存或播放记录。
 

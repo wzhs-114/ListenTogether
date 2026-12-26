@@ -18,11 +18,11 @@ ListenTogether 基于 PluvIIter/MusicParty 的源码深度重构，基准提交�
 
 ## Windows 发行包和运行组件
 
-GitHub 发行包内有 ListenTogether 主程序、房间服务、首次使用工具、cloudflared 和许可材料。首次使用工具从 [MusicParty v1.3.9 发布页](https://github.com/PluvIIter/MusicParty/releases/tag/v1.3.9) 获取原始 Windows 文件，或读取用户自行放置的同名文件。文件 SHA256 为 `fb99675ba28806864a4bd30ebd92ce73ccd08dbf5ccdb276772c7dac085c4019`。校验通过后，只提取下列 Java、FFmpeg 与网易云接口组件，不执行上游程序。这三项未随公开 ZIP 分发。
+GitHub 发行包内有 ListenTogether 主程序、房间服务、首次使用工具、cloudflared 和许可材料。含 Java 的版本另有下述 Temurin 文件和配套源码附件。公开 ZIP 均不包含 FFmpeg、网易云接口或 Microsoft 运行库。首次使用工具从 [MusicParty v1.3.9 发布页](https://github.com/PluvIIter/MusicParty/releases/tag/v1.3.9) 获取缺失组件所在的文件区间。分段下载按内置清单逐文件校验。若网络返回整份文件或用户自行放置了原版 `MusicParty.exe`，还会核对整份文件 SHA-256 为 `fb99675ba28806864a4bd30ebd92ce73ccd08dbf5ccdb276772c7dac085c4019`。准备工具不执行上游程序。
 
 - ListenTogether 网页及后台：基于上述源码重构，使用 Java 21 / Spring Boot 3.2.5。包含主题、双语歌词、设置页、封面场景取色与过渡及全房间进度调整。缓冲期间可手动重试本机播放。以独立 CSS 实现封面连续融合，接入经校验的 CDN 分区色，不包含网易云官方特效引擎或着色器代码。
-- 网易云接口：复用原版 `netease-api.exe`，上游引用 NeteaseCloudMusicApiEnhanced/api-enhanced。现有声明见 `launcher/THIRDPARTY-LICENSE.md`，其中原始 Binaryify 版权及 MIT 文本保留。
-- Java：复用原版精简运行时 21.0.12；具体许可证位于包内 `bin/jre/legal/`，随组件保留。
+- 网易云接口沿用原版 `netease-api.exe`。其中的 [API Enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) 4.40.0 及其依赖各有独立许可，包括 [@unblockneteasemusic/server 0.28.0](https://github.com/UnblockNeteaseMusic/server/tree/v0.28.0) 的 LGPL-3.0-only。原始 Binaryify MIT 版权声明仅适用于对应内容。
+- Java 采用 [Temurin 21.0.12+8](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.12%2B8) 裁剪运行时。随附 Java 文件的版本在 `bin/jre/legal/` 中保留各模块的许可与例外。请从同一 Release 获取 `ListenTogether-v版本号-Java-Sources.zip`，下载地址与校验值见 `licenses/java-source.txt`，构建说明见 `docs/TEMURIN-RUNTIME.md`。未随附 Java 的版本由首次使用工具准备整套运行时。
 - FFmpeg：原版 `7.0.1-essentials_build-www.gyan.dev`，构建参数包含 `--enable-gpl --enable-version3`。这是 GPL 构建，不应将整个二进制包统称为 MIT。来源 https://www.gyan.dev/ffmpeg/builds/ ，上游 https://ffmpeg.org/ 。
 - Cloudflare 远程隧道：cloudflared 2026.10.7，Apache-2.0；官方源 https://github.com/cloudflare/cloudflared 。固定下载地址与 SHA256 见 `cloudflared-release.json`，许可证保留于 `third-party/cloudflared/LICENSE` 并随分发包提供。
 - 启动器使用 Wails v2.12.0、Vue 3 等依赖，依赖版本由 `launcher/go.mod` / `go.sum` 与前端 lockfile 记录。

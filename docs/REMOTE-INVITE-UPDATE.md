@@ -51,6 +51,32 @@ go test -count=1 -tags split_runtime -v -run 'TestSystemInviteRoute|TestBundledS
 
 给 `scripts/package-update.py` 同时传入 `--public-base <v1.0.0 公开包>` 和 `--base <同期完整包>`，打包时校验启动器、后台和组件一致性，更新说明使用公开版号。使用 `--public-target <v1.1.0 公开包>` 配齐首次使用工具和清单。v1.0.0 需要手动运行一次更新器。该次本地构建未配置线上签名密钥。
 
+## v1.1.0 按需补齐组件的本地发行候选（2026-12-26）
+
+保留 `6690e64` 的启动器、房间服务和全部运行组件。只重建本项目的首次使用工具和配套更新器，未重编第三方组件。候选包在本机 `delivery/ListenTogether-v1.1.0-candidate/`。本轮未推送、发布、安装或注入正式更新公钥。
+
+| 本地文件 | 大小 | 使用范围 |
+| --- | ---: | --- |
+| `ListenTogether-v1.1.0-Windows-x64.zip` | 89.2 MiB | 新用户解压后运行首次使用工具。支持分段时实测补齐 119.5 MiB。 |
+| `ListenTogether-Update-v1.0.0-to-v1.1.0.zip` | 33.8 MiB | 已完成首次准备的原版 v1.0.0，复用本机 189 项运行文件。 |
+| `ListenTogether-v1.1.0-Java-Sources.zip` | 110.4 MiB | 与 Windows ZIP 在同一 Release 共同提供。普通用户无需下载。 |
+
+### 选型与证据
+
+- [Temurin 21.0.12+8](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.12%2B8) 原版 JDK 与上游使用的模块清单一致。首次 jlink 比对仅 `lib/modules` 不同，解开 17,390 项后定位到 19 个生成类的末尾属性。按 [复现步骤](TEMURIN-RUNTIME.md) 固定裁剪工具的参数后，185 个文件与原包全部逐字节匹配。未从源码重新编译 JDK。另核对源码归档及 Temurin 构建仓库提交。
+- 在 JRE 内按 Windows 文件产品信息核到 49 个 Microsoft 文件。鉴于 [Microsoft 的再分发条件](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files/)，保留由上游补齐的路径。其余 136 项随程序包提供，保留模块声明，打包脚本锁定清单和对应源码。更换 JRE 时必须重新核对。
+- [Gyan 7.0.1](https://github.com/GyanD/codexffmpeg/releases/tag/7.0.1) 的 Windows 预编译原件可取得，但尚未核齐静态链接库对应的源码和构建材料。[API Enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) 已归档，原可执行文件中含 LGPL 依赖，尚未验证其完整可替换材料。两项继续从 [MusicParty v1.3.9](https://github.com/PluvIIter/MusicParty/releases/tag/v1.3.9) 按需取回。上游提供下载不等于取得重新托管授权。本记录不对全部第三方权利作法律保证。
+- Windows 包中缺少的 51 项合并成 5 个区间。严格校验 HTTP 206 范围及最终文件摘要。已收到部分数据时，同一进程对每段最多再续两次，退出后不保留临时片段。HTTP 200 则直接使用该响应并校验约 202 MiB 的完整上游文件。准备工具从不执行上游主程序。离线可放置同名原件。已准备好的组件可重复校验。
+
+### 回归及界限
+
+1. 设置 `LISTENTOGETHER_QA_UPSTREAM` 为上游原件的绝对路径，执行 `go test scripts/prepare-runtime/main.go scripts/prepare-runtime/main_test.go` 以及相同文件的 `go vet`。模拟了中途截断及续传、异常范围、429、错误长度、整文件回退。实际 GitHub 下载走 206。损坏源码输入、替换或多出的 Java 文件均被拒绝。
+2. `python scripts/qa-public-package.py <Windows包> <原构建完整包> <上游原件> --online` 在隔离目录验证真实下载、本地原件、重复准备、单个缺失、清单篡改、已有文件冲突和源码附件。全部 189 项与原构建一致。未带 Java 的兼容打包模式通过本地原件测试。
+3. 使用与 GitHub 资产摘要一致的 v1.0.0 包，在隔离目录从原件准备一次，移走原件并给子进程设置不可达的 HTTP/HTTPS 代理。更新后再次运行 `首次使用.exe --prepare-only` 成功，确认主程序、后台、工具、清单、189 项组件和测试数据。另用 `qa-update-locks.py` 复测持久占用回退、短暂占用恢复、升级后离线准备。未断开整机网络。
+4. 使用升级后的 Java 与 JAR 运行 `qa-webui-browser.cjs`。本地合成房间的两个 Chrome 上下文通过歌词、沉浸、管理员和成员拖动、暂停、小幅跳转、切歌、后台恢复和重连检查。没有真实账号、公网房或异地联调。
+
+回退打包方式可撤销本次打包提交，保留旧版成品。正式发布前仍需核对上游的可用性、附件和版本链接。启用在线更新时须以正式公钥重新构建并复测。原本机完整包不能替代上述候选文件直接上传。
+
 ## 退出时更新
 
 - v1.0.0 仍需一次手动升级。试用包未注入正式公钥，不联网检查更新。只有带公开版本和公钥的正式构建才显示软件更新。默认自动下载，可改为仅提醒或手动，也可取消当次安装。

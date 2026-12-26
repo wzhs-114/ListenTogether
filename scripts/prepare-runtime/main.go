@@ -49,37 +49,113 @@ func verifyFile(name, hash string) bool {
 	return verify(f, hash)
 }
 
-type progress struct{ n int64 }
+type progress struct{ n, total int64 }
 
 func (p *progress) Write(b []byte) (int, error) {
 	prev := p.n
 	p.n += int64(len(b))
-	if prev>>21 != p.n>>21 {
-		fmt.Printf("\r  已下载 %d / 202 MiB", p.n>>20)
+	if prev>>21 != p.n>>21 || p.n == p.total {
+		fmt.Printf("\r  已下载 %.1f / %.1f MiB", float64(p.n)/(1<<20), float64(p.total)/(1<<20))
 	}
 	return len(b), nil
 }
 
-func download(dst *os.File) error {
-	client := http.Client{Timeout: 20 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+func githubClient() *http.Client {
+	return &http.Client{Timeout: 20 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		host := r.URL.Hostname()
 		if r.URL.Scheme != "https" || (host != "github.com" && !strings.HasSuffix(host, ".githubusercontent.com")) || len(via) > 5 {
 			return errors.New("unexpected redirect")
 		}
 		return nil
 	}}
-	response, err := client.Get(sourceURL)
-	if err != nil {
-		return errors.New("无法连接 GitHub，请检查网络或使用离线方式")
+}
+
+type span struct{ start, end int64 } // half-open interval in the upstream file
+
+// Coalesce adjacent sections (including duplicated strings inside the image).
+// Fetching small gaps saves a round trip per small DLL.
+func ranges(m manifest, missing []string) ([]span, error) {
+	var parts []span
+	for _, name := range missing {
+		p := m.Parts[name]
+		if p[0] < 0 || p[1] <= 0 || p[0] > sourceSize-p[1] {
+			return nil, fmt.Errorf("无效的组件位置：%s", name)
+		}
+		parts = append(parts, span{p[0], p[0] + p[1]})
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub 下载失败（HTTP %d）", response.StatusCode)
+	sort.Slice(parts, func(i, j int) bool { return parts[i].start < parts[j].start })
+	var merged []span
+	for _, part := range parts {
+		if n := len(merged); n > 0 && part.start-merged[n-1].end <= 1<<20 {
+			if part.end > merged[n-1].end {
+				merged[n-1].end = part.end
+			}
+		} else {
+			merged = append(merged, part)
+		}
 	}
-	n, err := io.Copy(io.MultiWriter(dst, &progress{}), io.LimitReader(response.Body, sourceSize+1))
-	fmt.Println()
-	if err != nil || n != sourceSize {
-		return errors.New("文件没有下载完整，请检查网络和磁盘空间")
+	return merged, nil
+}
+
+// Only a matching 206 may be placed at an offset. Servers ignoring Range
+// return 200: use that same response, but require the full upstream digest.
+func download(client *http.Client, dst *os.File, parts []span) error {
+	var meter progress
+	for _, part := range parts {
+		meter.total += part.end - part.start
+	}
+	fmt.Printf("正在从 GitHub 准备缺少的组件，约 %.1f MiB。\n", float64(meter.total)/(1<<20))
+	defer fmt.Println()
+	for _, part := range parts {
+		for attempt := 0; part.start < part.end; attempt++ {
+			req, err := http.NewRequest(http.MethodGet, sourceURL, nil)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Accept-Encoding", "identity")
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", part.start, part.end-1))
+			res, err := client.Do(req)
+			if err != nil {
+				return errors.New("无法连接 GitHub，请检查网络或使用离线方式")
+			}
+			switch res.StatusCode {
+			case http.StatusOK:
+				fmt.Println("\n当前网络不支持分段下载，改为校验完整的上游文件。")
+				meter = progress{total: sourceSize}
+				part = span{0, sourceSize}
+			case http.StatusPartialContent:
+				want := fmt.Sprintf("bytes %d-%d/%d", part.start, part.end-1, sourceSize)
+				if res.Header.Get("Content-Range") != want {
+					res.Body.Close()
+					return errors.New("上游返回的文件范围不匹配，请使用指定版本的原始文件")
+				}
+			default:
+				res.Body.Close()
+				return fmt.Errorf("GitHub 下载失败（HTTP %d）", res.StatusCode)
+			}
+			length := part.end - part.start
+			if res.ContentLength >= 0 && res.ContentLength != length {
+				res.Body.Close()
+				return errors.New("上游返回的文件长度不匹配")
+			}
+			writer := io.MultiWriter(io.NewOffsetWriter(dst, part.start), &meter)
+			n, copyErr := io.Copy(writer, io.LimitReader(res.Body, length+1))
+			res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				if n != sourceSize || copyErr != nil || !verify(io.NewSectionReader(dst, 0, sourceSize), sourceSHA) {
+					return errors.New("上游文件未下完整或校验失败")
+				}
+				return nil
+			}
+			if n == length && copyErr == nil {
+				break
+			}
+			if n <= 0 || n >= length || attempt >= 2 {
+				return errors.New("文件没有下载完整，请检查网络和磁盘空间")
+			}
+			part.start += n
+			fmt.Println("\n连接中断，正在从断点继续…")
+		}
 	}
 	return nil
 }
@@ -112,21 +188,25 @@ func install(root string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	sort.Strings(missing)
+	parts, err := ranges(m, missing)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.MkdirTemp(root, ".prepare-")
 	if err != nil {
 		return errors.New("目录不可写，请先解压到有写入权限的文件夹")
 	}
 	defer os.RemoveAll(tmp)
 	source := filepath.Join(root, "MusicParty.exe")
-	if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-		fmt.Println("正在从 GitHub 下载上游运行组件，约 202 MiB。")
+	_, statErr := os.Stat(source)
+	local := !errors.Is(statErr, os.ErrNotExist)
+	if !local {
 		source = filepath.Join(tmp, "upstream.download")
 		out, err := os.Create(source)
 		if err != nil {
 			return err
 		}
-		err = download(out)
+		err = download(githubClient(), out, parts)
 		closeErr := out.Close()
 		if err != nil {
 			return err
@@ -142,10 +222,10 @@ func install(root string) error {
 		return err
 	}
 	defer f.Close()
-	if !verify(f, sourceSHA) {
+	if local && !verify(f, sourceSHA) {
 		return errors.New("上游文件校验失败，请使用指定版本的原始文件")
 	}
-	fmt.Println("正在验证并准备 Java、FFmpeg 和网易云接口…")
+	fmt.Println("正在逐项校验运行组件…")
 	// Verify everything before installing. Existing files are never replaced.
 	for _, name := range missing {
 		part := m.Parts[name]

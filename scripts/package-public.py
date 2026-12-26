@@ -1,4 +1,4 @@
-"""Package an existing verified split build without redistributing the upstream runtime."""
+"""Build a public ZIP, optionally with an audited Java subset and companion source archive."""
 import argparse
 import hashlib
 import io
@@ -8,6 +8,8 @@ import re
 import subprocess
 import tempfile
 import zipfile
+
+import temurin_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_SHA = 'fb99675ba28806864a4bd30ebd92ce73ccd08dbf5ccdb276772c7dac085c4019'
@@ -74,17 +76,28 @@ def package(args):
         raise ValueError('Use the original MusicParty.exe from upstream v1.3.9')
     args.output.mkdir(parents=True, exist_ok=True)
     output = args.output / f'ListenTogether-v{args.version}-Windows-x64.zip'
+    companion = args.output / f'ListenTogether-v{args.version}-Java-Sources.zip'
     if output.exists():
         raise FileExistsError(output)
+    if args.temurin and companion.exists():
+        raise FileExistsError(companion)
     with tempfile.TemporaryDirectory(dir=args.output) as temp, zipfile.ZipFile(args.split) as src:
         m = json.loads(src.read('build-manifest.json').decode('utf-8-sig'))
         if m['runtime_layout'] != 'split-v1' or m['source_dirty'] or m['private_data_included']:
             raise ValueError('Require a clean split build')
+        if m.get('release', args.version) != args.version:
+            raise ValueError('Release version differs from the split build')
         launcher = Path(temp) / 'ListenTogether.exe'
         launcher.write_bytes(checked(src, launcher.name, m['launcher_sha256']))
         server = checked(src, 'bin/server.jar', m['backend_sha256'])
         m.update(release=args.version, upstream_asset_sha256=UPSTREAM_SHA, upstream_sections={})
         shipped = {'cloudflared.exe', 'licenses/cloudflared/LICENSE'}
+        if args.temurin:
+            java = temurin_runtime.java_subset(m['runtime_sha256'])
+            kit = Path(temp) / companion.name
+            temurin_runtime.source_bundle(args.temurin, kit, m['runtime_sha256'], java)
+            m['java_sources'] = {'asset': companion.name, 'sha256': sha(kit.read_bytes())}
+            shipped.update(java)
         for name, digest in m['runtime_sha256'].items():
             if name in shipped:
                 continue
@@ -104,8 +117,10 @@ def package(args):
             '-o', helper, 'scripts/prepare-runtime/main.go')
         quick = src.read('开始使用.txt').decode('utf-8-sig').splitlines()
         quick = [line.replace('bin 已包含运行组件，不必另装 Java、FFmpeg 或 Cloudflare。', '') for line in quick]
-        quick[0] = ('1. 完整解压到新的可写目录。双击「首次使用.exe」，约需从 GitHub 下载 202 MiB，完成后自动打开。'
+        amount = '120' if args.temurin else '164'
+        quick[0] = (f'1. 完整解压到新的可写目录。双击「首次使用.exe」，从 GitHub 补齐约 {amount} MiB 的组件，完成后自动打开。'
                     '以后直接双击 ListenTogether.exe。\n'
+                    '   若网络不支持分段，可能下载约 202 MiB 的完整上游文件。\n'
                     '   离线准备可将下列文件保留原名放在首次使用工具旁，再双击该工具。无需运行 MusicParty.exe。\n'
                     '   https://github.com/PluvIIter/MusicParty/releases/download/v1.3.9/MusicParty.exe')
         candidate = Path(temp) / output.name
@@ -119,7 +134,17 @@ def package(args):
             dst.writestr('开始使用.txt', ('\r\n'.join(quick) + '\r\n').encode('utf-8-sig'))
             for name in ('LICENSE', 'LICENSE-UPSTREAM-MIT', 'NOTICE-INTEGRATED.md', 'README-INTEGRATED.md', 'cloudflared-release.json'):
                 dst.write(ROOT / name, name)
+            dst.write(temurin_runtime.GUIDE, 'docs/TEMURIN-RUNTIME.md')
             licenses(dst, args.frontend, launcher, server)
+            if args.temurin:
+                dst.writestr('licenses/java-source.txt',
+                             f'Temurin 21.0.12+8 (GPLv2 with Classpath Exception)\n'
+                             f'https://github.com/wzhs-114/ListenTogether/releases/download/'
+                             f'listentogether-v{args.version}/{companion.name}\n'
+                             f'SHA-256: {m["java_sources"]["sha256"]}\n')
+        if args.temurin:
+            kit.rename(companion)
+            print(companion, m['java_sources']['sha256'])
         candidate.rename(output)
     print(output)
     print(sha(output.read_bytes()))
@@ -131,5 +156,6 @@ if __name__ == '__main__':
     cli.add_argument('upstream', type=Path)
     cli.add_argument('version')
     cli.add_argument('--frontend', type=Path, default=ROOT, help='Source tree with npm ci for both UIs')
+    cli.add_argument('--temurin', type=Path, help='Verified Java source inputs (see docs/TEMURIN-RUNTIME.md)')
     cli.add_argument('--output', type=Path, default=ROOT / 'delivery')
     package(cli.parse_args())

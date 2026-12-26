@@ -6,7 +6,7 @@
 
 **[下载 Windows x64 版](https://github.com/wzhs-114/ListenTogether/releases/download/listentogether-v1.0.0/ListenTogether-v1.0.0-Windows-x64.zip)**　·　[发行说明](https://github.com/wzhs-114/ListenTogether/releases/latest)　·　[使用手册与常见问题](README-INTEGRATED.md)
 
-> 第一次用请完整解压，双击 **首次使用.exe**。工具会从 GitHub 下载约 202 MiB 的上游文件，校验并提取运行组件。以后直接打开 **ListenTogether.exe**。只想进朋友房间的人可以直接用浏览器，无需下载。
+> 第一次用请完整解压，双击 **首次使用.exe**。工具会从 GitHub 补齐并校验运行组件。以后直接打开 **ListenTogether.exe**。只想进朋友房间的人可以直接用浏览器，无需下载。
 
 ![深色播放页，四位朋友一起听「落日余温」，右侧是大家点的下一首歌](docs/images/player-standard.png)
 
@@ -70,7 +70,7 @@ ListenTogether 基于 [PluvIIter/MusicParty](https://github.com/PluvIIter/MusicP
 ### 1. 桌面化工程与进程治理（Go + Wails + WebView2）
 - **双入口启动器 & 独立播放窗**：启动器只负责账号、房间生命周期和邀请管理，进房后交给原生 WebView2 独立窗口（注入融入背景的原生窗口控制栏），关掉播放窗也不中断后台听歌房。
 - **彻底解决“关不干净”和“端口撞车”**：通过 **Windows Job Object** 托管 Java 房间服务、FFmpeg、网易云接口和远程隧道进程树，启动器异常退出时自动回收，防止孤儿进程残留；遇到端口冲突时精准定位占用进程名与 PID，并支持直接改端口或自动清理无主旧进程。
-- **免配置完整包 & Xdelta 离线差分更新**：完整 ZIP 随包携带所需运行组件，开箱即用；后续升级支持生成带旧版校验与备份回滚的离线差分更新包，不用每次重下整包。
+- **首次准备与离线更新**　公开包首次运行时补齐组件，也支持从指定的上游原件离线准备。已有匹配版本可使用带校验和备份的 Xdelta 离线更新包。
 - **跨版本安全口令仓**：登录凭证和管理员密码使用 **Windows DPAPI** 绑定本机与当前 Windows 账户加密存储，换新版本自动继承旧配置，不再每次升级重新扫码；访客赴约公网房间时也会自动沿用系统手动代理规则。
 
 ### 2. 播放器 UI 重构与听歌细节打磨（Vue 3 + `DESIGN.md`）

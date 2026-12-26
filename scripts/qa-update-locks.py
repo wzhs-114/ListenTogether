@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -77,6 +78,15 @@ def main(args):
             check((code != 0) == persistent, 'unexpected updater exit code')
             check(hashes(root) == (before if persistent else after), 'unexpected file contents')
             print('PASS persistent lock, rollback' if persistent else 'PASS transient lock, recovery')
+        # An installed public base already owns the runtime, even when the
+        # new public ZIP ships a different subset. Never fetch it again.
+        subprocess.run([root / '首次使用.exe', '--prepare-only'], cwd=root, capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=60,
+                       env={**os.environ, 'HTTPS_PROXY': 'http://127.0.0.1:1', 'NO_PROXY': ''})
+        for name, expected in meta['runtime_sha256'].items():
+            check(sha256((root / 'bin' / name).read_bytes()).hexdigest() == expected, name)
+        check(hashes(root) == after, 'offline verification changed the installation')
+        print('PASS offline preparation after upgrade, all runtime hashes match')
 
 
 if __name__ == '__main__':
