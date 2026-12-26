@@ -14,8 +14,8 @@ app:
   music-api:
     admin-password: ${ADMIN_PASSWORD:${random.uuid}}
     base-url: ${BASE_URL:http://localhost:8080}
-    author-name: ${APP_AUTHOR_NAME:ThorNex}
-    back-words: ${APP_BACK_WORDS:THORNEX}
+    author-name: ${APP_AUTHOR_NAME:Vzhs}
+    back-words: ${APP_BACK_WORDS:Vzhs}
     netease:
       # The base URL of your deployed NeteaseCloudMusicApi instance
       base-url: ${NETEASE_API_URL:http://netease-api:3000}

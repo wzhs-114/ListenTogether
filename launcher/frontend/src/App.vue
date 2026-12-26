@@ -8,12 +8,70 @@ import LauncherDialog from './components/LauncherDialog.vue';
 import StatusNotes from './components/StatusNotes.vue';
 import '../../../music-party-web/src/assets/coast/coast.css';
 import AdvancedSettings from './components/AdvancedSettings.vue';
-import { EventsOn, ClipboardGetText, ClipboardSetText } from './wailsjs/runtime';
+import NetworkPanel from './components/NetworkPanel.vue';
+import { CheckRemoteNetwork, CheckForUpdate, GetUpdateVersion, CancelUpdate } from './wailsjs/go/main/App';
+import { EventsOn, ClipboardGetText, ClipboardSetText, BrowserOpenURL } from './wailsjs/runtime';
 
-const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'ThorNex', backWords:'THORNEX', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
+const config = reactive({ serverIp:'0.0.0.0', serverPort:'8080', baseUrl:'http://localhost:8080', adminPassword:'', authorName:'Vzhs', backWords:'Vzhs', neteaseCookie:'', neteaseQuality:'exhigh', neteaseEnabled:true, neteaseApiPort:'3000', biliCookie:'', bilibiliEnabled:true, queueMaxSize:1000, queueHistorySize:50, queueMaxUserSongs:100, maxPlaylistImportSize:100, chatMaxHistorySize:1000, chatMinIntervalMs:1000, chatMaxMessageLength:200, cacheMaxSize:'1GB', authRateLimitEnabled:true, authMaxAttempts:5, authWindowSeconds:60, authBlockDuration:300, autoStart:false, openOnStart:true });
 const logs=ref([]), logContainer=ref(null), activeTab=ref('');
 const serviceStatuses=reactive({NETEASE_API:false,JAVA_SERVER:false,API_READY:false,JAVA_READY:false});
 const remote=reactive({phase:'off',url:'',message:'远程房间未开启',running:false});
+const remoteHint=computed(()=>{
+ if(remote.phase!=='error')return remote.message;
+ if(remote.stage==='edge')return '已分配链接，但隧道连接失败。请检测 7844 端口。';
+ if(remote.message.includes('HTTP 429'))return '申请受限（HTTP 429）。建议等 15 分钟，或检查代理。';
+ if(remote.stage==='invite' && remote.proxy)return '通过系统代理申请失败，请检测代理连接。';
+ return remote.message;
+});
+const network=reactive({busy:false, error:'', checks:[], time:''});
+async function checkNetwork(){
+ if(network.busy)return;
+ network.busy=true;network.error='';
+ try{
+  const result=await CheckRemoteNetwork();
+  network.checks=result.checks;
+  network.time=new Date().toLocaleTimeString('zh-CN',{hour12:false});
+ }catch(e){network.error=String(e?.message||e||'检测失败，请重试');}
+ finally{network.busy=false;}
+}
+function showNetwork(){openPanel('network');checkNetwork();}
+const updates=reactive({version:'',mode:'auto',busy:false,status:'',message:'',failure:''});
+let updateRun=0;
+async function checkUpdates(download=false){
+ if(updates.busy||!updates.version)return;
+ const id=++updateRun;
+ updates.busy=true;updates.failure='';
+ try{
+  const {status,version}=await CheckForUpdate(download);
+  if(id!==updateRun)return;
+  updates.status=status;
+  updates.message={
+   available:'发现新版本 v'+version,
+   ready:'v'+version+' 已校验，退出启动器后安装',
+   current:'当前已是最新版本',
+   full:'v'+version+' 需要下载完整包'
+  }[status];
+ }catch(e){if(id===updateRun)updates.failure=String(e?.message||e);}
+ finally{if(id===updateRun)updates.busy=false;}
+}
+async function initUpdates(){
+ if(typeof window.go?.main?.App?.GetUpdateVersion!=='function')return;
+ updates.version=await GetUpdateVersion();
+ if(!updates.version)return;
+ const mode=localStorage.getItem('listen-update-mode');
+ if(['manual','notify','auto'].includes(mode))updates.mode=mode;
+ if(updates.mode!=='manual')checkUpdates(updates.mode==='auto');
+}
+async function changeUpdates(){
+ ++updateRun;
+ updates.busy=true;
+ try{
+  await CancelUpdate();
+  localStorage.setItem('listen-update-mode',updates.mode);
+  updates.status=updates.message=updates.failure='';
+ }catch{updates.failure='更新设置未能保存。';}
+ finally{updates.busy=false;}
+}
 const isRunning=computed(()=>serviceStatuses.JAVA_SERVER);
 const isJavaReady=computed(()=>serviceStatuses.JAVA_READY);
 const isApiReady=computed(()=>serviceStatuses.API_READY);
@@ -122,6 +180,7 @@ onMounted(async()=>{
  try{Object.assign(config,await LoadConfig());passwordSaved.value=!!config.adminPassword;rememberEndpoint();await refreshAddresses();await refreshStatus();if(hosting.value)side.value='host';}catch(e){fatal.value=true;report(e);}
  try{await refreshVault(true);}catch(e){report(e);}
  if(!mounted)return;
+ initUpdates().catch(()=>{updates.failure='无法读取更新设置。';});
  window.addEventListener('focus',onLauncherFocus);
  document.addEventListener('visibilitychange',syncStatusTimer);
  syncStatusTimer();
@@ -323,7 +382,7 @@ async function logoutAccount(){
               <section class="remote" :class="{ connected: remote.running }">
                 <div class="remote-top">
                   <div><h3>{{ remote.phase === 'ready' ? '● 远程邀请已就绪' : '异地一起听 · 远程邀请' }}</h3>
-                    <p class="help" role="status">{{ remote.message }}</p></div>
+                    <p class="help" role="status">{{ remoteHint }}</p></div>
                   <button v-if="!remote.running" class="small" :disabled="restartRequired" @click="startRemote">{{ remote.phase === 'error' ? '重新开启远程房间' : '开启远程房间' }}</button>
                   <button v-else class="quiet" @click="stopRemote">{{ remote.phase === 'ready' ? '关闭远程房间' : '取消连接' }}</button>
                 </div>
@@ -331,7 +390,10 @@ async function logoutAccount(){
                   <code :title="remote.url">{{ remote.url }}</code>
                   <button v-if="remote.phase === 'ready'" class="small primary" :disabled="restartRequired" @click="copyAddress(remote.url)">复制远程邀请链接</button>
                 </div>
-                <p v-if="!remote.running" class="help">持有链接即可访问听歌页。请在听歌页设置房间密码。</p>
+                <div class="group-head">
+                  <p class="help">{{ remote.running ? (remote.proxy ? '通过系统代理申请邀请链接' : '通过默认网络申请邀请链接') : '持有链接即可访问听歌页。请设置房间密码。' }}</p>
+                  <button class="quiet shrink-0" @click="showNetwork"><Activity :size="14"/>网络检测</button>
+                </div>
               </section>
               <div v-if="isJavaReady && shareAddresses.length" class="lan">
                 <button v-for="address in shareAddresses" :key="address" class="quiet" :disabled="restartRequired" @click="copyAddress(address)">
@@ -353,10 +415,18 @@ async function logoutAccount(){
       <span class="indicator" :class="{ online: isJavaReady, starting: isRunning && !isJavaReady }"><i/>本机房间：{{ isRunning ? (isJavaReady ? '就绪' : '启动中') : '已停止' }}</span>
       <span v-if="isRunning">本机地址：<code>{{ systemUrl }}</code></span>
       <button v-if="serviceStatuses.NETEASE_API && !isRunning" class="small" :disabled="locked" @click="stopAll">停止后台服务</button>
+      <button v-if="['ready','available','full'].includes(updates.status)" class="quiet shrink-0" @click="openPanel('advanced','update-mode')">{{ updates.status==='ready'?'退出时更新':'发现新版' }}</button>
       <button class="logs-trigger" @click="openPanel('logs')" title="运行状态与脱敏日志"><Activity :size="17"/>运行状态</button>
     </footer>
 
-    <LauncherDialog v-if="activeTab" :key="activeTab" :title="{api:'接口与音质',advanced:'高级设置',logs:'运行状态与脱敏日志'}[activeTab]" @dismiss="activeTab=''">
+    <LauncherDialog v-if="activeTab==='network'" title="远程邀请 · 网络检测" @dismiss="activeTab=''">
+      <NetworkPanel :remote="remote" :network="network"/>
+      <template #footer>
+        <span class="help mr-auto">{{ network.time ? '上次检测 '+network.time : '预计 1 至 5 秒' }} · 不申请邀请链接</span>
+        <button class="primary action min-w-28" :disabled="network.busy" @click="checkNetwork">{{ network.busy?'检测中…':'重新检测' }}</button>
+      </template>
+    </LauncherDialog>
+    <LauncherDialog v-else-if="activeTab" :key="activeTab" :title="{api:'接口与音质',advanced:'高级设置',logs:'运行状态与脱敏日志'}[activeTab]" @dismiss="activeTab=''">
       <StatusNotes :error="visibleError" :notice="notice" :restart="restartRequired" :bili-restart="bili.restartRequired" :busy="!!busy" @apply="applyRestart" />
       <template v-if="activeTab==='logs'">
         <p v-if="!logs.length" class="help">暂无日志，服务运行消息会显示在这里。</p>
@@ -403,6 +473,22 @@ async function logoutAccount(){
           </section>
         </template>
       </fieldset>
+      <section v-if="activeTab==='advanced' && updates.version" class="settings-group">
+        <div class="group-head">
+          <h3>软件更新 · v{{ updates.version }}</h3>
+          <button v-if="updates.status==='full'" class="small" @click="BrowserOpenURL('https://github.com/wzhs-114/ListenTogether/releases/latest')">前往下载</button>
+          <button v-else-if="updates.status==='ready'" class="small" :disabled="updates.busy" @click="changeUpdates">取消本次更新</button>
+          <button v-else class="small" :disabled="updates.busy" @click="checkUpdates(updates.status==='available'||updates.mode==='auto')">{{ updates.busy?'请稍候…':updates.status==='available'?'下载更新':'检查更新' }}</button>
+        </div>
+        <label>更新方式（立即保存）
+          <select id="update-mode" v-model="updates.mode" @change="changeUpdates">
+            <option value="auto">自动下载，退出时安装</option>
+            <option value="notify">仅提醒有新版本</option>
+            <option value="manual">手动检查</option>
+          </select>
+        </label>
+        <p role="status" class="help">{{ updates.failure||updates.message||'从 GitHub 检查更新，不打断正在播放的房间。' }}</p>
+      </section>
       <template #footer>
         <button v-if="activeTab==='api' && isJavaReady" class="tool" :disabled="!!busy || restartRequired" @click="openWeb">打开播放窗口</button>
         <button v-if="activeTab==='logs'" class="primary action" :disabled="!!busy || !logs.length" @click="copyLogs">复制日志</button>

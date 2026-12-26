@@ -179,7 +179,55 @@ export namespace main {
 
 export namespace tunnel {
 	
+	export class Check {
+	    id: string;
+	    ms: number;
+	    issue: string;
+
+	    static createFrom(source: any = {}) {
+	        return new Check(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.ms = source["ms"];
+	        this.issue = source["issue"];
+	    }
+	}
+	export class NetworkReport {
+	    checks: Check[];
+
+	    static createFrom(source: any = {}) {
+	        return new NetworkReport(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.checks = this.convertValues(source["checks"], Check);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class State {
+	    proxy: boolean;
+	    stage: string;
 	    phase: string;
 	    url: string;
 	    message: string;
@@ -191,10 +239,31 @@ export namespace tunnel {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.proxy = source["proxy"];
+	        this.stage = source["stage"];
 	        this.phase = source["phase"];
 	        this.url = source["url"];
 	        this.message = source["message"];
 	        this.running = source["running"];
+	    }
+	}
+
+}
+
+export namespace updates {
+
+	export class Result {
+	    version: string;
+	    status: string;
+
+	    static createFrom(source: any = {}) {
+	        return new Result(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.status = source["status"];
 	    }
 	}
 

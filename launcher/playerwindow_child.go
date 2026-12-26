@@ -93,6 +93,7 @@ func buildPlayerWindowOptions(dataPath string) *options.App {
 			Handler: http.HandlerFunc(servePlayerShell),
 		},
 		Windows: &winoptions.Options{
+			Messages:            crashMessages("播放窗口", rtssRunning()),
 			WebviewUserDataPath: dataPath,
 			Theme:               winoptions.SystemDefault,
 		},

@@ -22,8 +22,8 @@ export const useUiStore = defineStore('ui', () => {
     const visibility = useDocumentVisibility();
     // 后台只暂停画面，不改用户手动选择的显示模式。
     const visualsSuspended = computed(() => autoLiteMode.value && visibility.value === 'hidden');
-    const authorName = ref('ThorNex');
-    const backWords = ref('THORNEX');
+    const authorName = ref('Vzhs');
+    const backWords = ref('Vzhs');
 
     // 全局临时抽屉与搜索面板（底栏/头部/沉浸入口共用）
     const activeDrawer = ref(null);   // 'queue' | 'users' | 'members' | null

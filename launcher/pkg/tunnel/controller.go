@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"launcher/pkg/process"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 )
 
 type State struct {
+	Proxy   bool   `json:"proxy"`
+	Stage   string `json:"stage"`
 	Phase   string `json:"phase"`
 	URL     string `json:"url"`
 	Message string `json:"message"`
@@ -80,6 +83,17 @@ func validateOrigin(origin string) error {
 	return fmt.Errorf("远程房间只能转发本机听歌页面")
 }
 func (c *Controller) Start(executable, origin, dir string) error {
+	return c.StartWithProxy(executable, origin, dir, nil)
+}
+
+func (c *Controller) StartWithProxy(executable, origin, dir string, proxy *url.URL) error {
+	if proxy == nil {
+		return c.start(executable, origin, dir, nil)
+	}
+	return c.start(executable, origin, dir, inviteTransport(proxy))
+}
+
+func (c *Controller) start(executable, origin, dir string, proxy http.RoundTripper) error {
 	c.op.Lock()
 	defer c.op.Unlock()
 	if err := validateOrigin(origin); err != nil {
@@ -103,6 +117,16 @@ func (c *Controller) Start(executable, origin, dir string) error {
 		c.emit("[ERROR] 开启远程邀请失败：远程连接配置无法写入")
 		return fmt.Errorf("无法准备远程连接配置，请检查目录是否可写")
 	}
+	args := []string{"tunnel", "--config", cfg, "--no-autoupdate", "--url", origin, "--protocol", "http2", "--metrics", "127.0.0.1:0", "--loglevel", "info"}
+	closeInvite := func() {}
+	if proxy != nil {
+		service, closeServer, err := serveInvite(proxy)
+		if err != nil {
+			return fmt.Errorf("无法启动本机邀请服务，请检查系统代理后重试")
+		}
+		args = append(args, "--quick-service", service)
+		closeInvite = closeServer
+	}
 	m := process.NewServiceManager()
 	c.mu.Lock()
 	c.runner = m
@@ -113,16 +137,21 @@ func (c *Controller) Start(executable, origin, dir string) error {
 	c.readyOnce = &sync.Once{}
 	c.diagnostic = ""
 	c.state = State{Phase: "starting", Message: "正在申请远程邀请链接…", Running: true}
+	c.state.Proxy = proxy != nil
+	if c.state.Proxy {
+		c.state.Message = "正在通过系统代理申请邀请链接…"
+	}
 	ready := c.ready
 	c.mu.Unlock()
 	m.OnLifecycle = func(event string) { c.emit("[SYSTEM] " + event) }
 	m.OnOutput = func(_ string, line string) { c.observe(line) }
-	m.OnExit = func(_ string) { c.exited() }
+	m.OnExit = func(_ string) { closeInvite(); c.exited() }
 	go func() {
 		for range m.LogChannel { /* State changes provide useful messages without raw tunnel diagnostics. */
 		}
 	}()
-	if err := m.StartProcess("CLOUDFLARED", executable, dir, nil, "tunnel", "--config", cfg, "--no-autoupdate", "--url", origin, "--protocol", "http2", "--metrics", "127.0.0.1:0", "--loglevel", "info"); err != nil {
+	if err := m.StartProcess("CLOUDFLARED", executable, dir, nil, args...); err != nil {
+		closeInvite()
 		c.mu.Lock()
 		c.state = State{Phase: "error", Message: "远程连接组件启动失败，请重试"}
 		c.mu.Unlock()
@@ -145,7 +174,7 @@ func (c *Controller) Start(executable, origin, dir string) error {
 			return
 		}
 		msg := c.failureMessage("等待超时")
-		c.state = State{Phase: "error", Message: msg}
+		c.fail(msg)
 		c.candidate = ""
 		c.mu.Unlock()
 		m.StopAll()
@@ -219,6 +248,8 @@ var provisionStatus = regexp.MustCompile(`quick tunnel provisioning failed with 
 func failureHint(line string) string {
 	if m := provisionStatus.FindStringSubmatch(line); m != nil {
 		switch m[1] {
+		case "599":
+			return "系统代理未能完成邀请请求，请检测连接"
 		case "429":
 			return "Cloudflare 暂时限制申请频率（HTTP 429）。建议 15 分钟后再试。本机播放和局域网一起听不受影响。"
 		case "401", "403":
@@ -268,12 +299,26 @@ func (c *Controller) failureMessage(fallback string) string {
 	return stage + "失败：" + reason
 }
 
+// Called with mu held, before clearing the allocated (not necessarily usable) URL.
+func (c *Controller) fail(msg string) {
+	stage := "invite"
+	if c.candidate != "" {
+		stage = "edge"
+		select {
+		case <-c.ready:
+			stage = "lost"
+		default:
+		}
+	}
+	c.state = State{Phase: "error", Message: msg, Stage: stage, Proxy: c.state.Proxy}
+}
+
 func (c *Controller) exited() {
 	c.mu.Lock()
 	msg := ""
 	if c.state.Running {
 		msg = c.failureMessage("组件已退出")
-		c.state = State{Phase: "error", Message: msg}
+		c.fail(msg)
 		c.candidate = ""
 	}
 	if c.readyOnce != nil {

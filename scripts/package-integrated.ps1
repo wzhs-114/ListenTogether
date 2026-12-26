@@ -1,8 +1,9 @@
-﻿param([string] $OutputPath)
+﻿param([string] $OutputPath, [string] $BuildDirectory)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'integrated-runtime.ps1')
 $build = Join-Path $projectRoot 'launcher/build/bin'
+if ($BuildDirectory) { $build = (Resolve-Path -LiteralPath $BuildDirectory).Path }
 $executable = Join-Path $build 'ListenTogether.exe'
 $marker = Join-Path $build '.split-runtime-exe'
 if (!(Test-Path -LiteralPath $executable -PathType Leaf) -or !(Test-Path -LiteralPath $marker -PathType Leaf)) {
@@ -33,6 +34,7 @@ $quickStart = @'
 18. 提示端口不可用时，先看占用进程和 PID。要保留原程序，或遇到 Windows 保留端口，点右上角「高级设置」，改「服务端口」（例如 8081）或「网易云接口端口」（例如 3001），点弹窗底部的「保存配置」，再点「启动本机听歌房」或重试扫码。
 
 19. 启动器默认 07:00 显示晨光，19:00 切换夜色。右上角可预览或更改。播放页在“设置 → 外观”单独设置明暗、封面取色与沉浸播放。
+20. 远程邀请不顺时，先点「网络检测」。开启 Windows 系统代理后，申请链接会自动跟随手动代理设置，不用特意开 TUN。若提示 7844 连不上，展开「代理设置与端口分流」查看建议。无需改本机房间端口。
 
 bin 已包含运行组件，不必另装 Java、FFmpeg 或 Cloudflare。申请远程邀请链接遇到 HTTP 429 时，建议等 15 分钟再试。实际恢复时间由 Cloudflare 决定。本机播放和局域网一起听不受影响。
 换新包时请先退出旧启动器。新版会沿用这位 Windows 用户的本机口令仓；首次没有找到旧包时，打开「接口与音质 → 从旧版文件夹导入…」，选中旧解压目录即可。

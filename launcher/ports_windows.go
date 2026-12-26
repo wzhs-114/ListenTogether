@@ -67,6 +67,16 @@ type processEntry struct {
 	name   string
 }
 
+func rtssRunning() bool {
+	entries, _ := processEntries()
+	for _, p := range entries {
+		if strings.EqualFold(p.name, "RTSS.exe") {
+			return true
+		}
+	}
+	return false
+}
+
 func processEntries() (map[uint32]processEntry, error) {
 	h, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {

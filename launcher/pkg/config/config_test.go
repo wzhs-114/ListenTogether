@@ -10,6 +10,20 @@ import (
 	"launcher/pkg/secretbox"
 )
 
+func TestRoomCreditMigration(t *testing.T) {
+	for _, tc := range []struct{ json, name, words string }{
+		{`{}`, "Vzhs", "Vzhs"},
+		{`{"authorName":"ThorNex","backWords":"THORNEX"}`, "Vzhs", "Vzhs"},
+		{`{"authorName":"PluvIIter","backWords":"海岸"}`, "Vzhs", "海岸"},
+		{`{"authorName":"自定义","backWords":""}`, "自定义", ""},
+	} {
+		cfg, err := Decode([]byte(tc.json))
+		if err != nil || cfg.AuthorName != tc.name || cfg.BackWords != tc.words {
+			t.Fatalf("unexpected room credits for %s", tc.json)
+		}
+	}
+}
+
 func TestMigrationPreservesSettingsAndAddsDefaults(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "launcher_config.json")
 	old := []byte(`{"serverPort":"8123","neteaseCookie":"MUSIC_U=synthetic","neteaseEnabled":false,"autoStart":false}`)

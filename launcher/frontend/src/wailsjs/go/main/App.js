@@ -18,8 +18,20 @@ export function CancelNeteaseLogin() {
   return window['go']['main']['App']['CancelNeteaseLogin']();
 }
 
+export function CancelUpdate() {
+  return window['go']['main']['App']['CancelUpdate']();
+}
+
+export function CheckForUpdate(arg1) {
+  return window['go']['main']['App']['CheckForUpdate'](arg1);
+}
+
 export function CheckNeteaseAccount() {
   return window['go']['main']['App']['CheckNeteaseAccount']();
+}
+
+export function CheckRemoteNetwork() {
+  return window['go']['main']['App']['CheckRemoteNetwork']();
 }
 
 export function GetBilibiliLoginState() {
@@ -36,6 +48,10 @@ export function GetServiceStatuses() {
 
 export function GetShareAddresses() {
   return window['go']['main']['App']['GetShareAddresses']();
+}
+
+export function GetUpdateVersion() {
+  return window['go']['main']['App']['GetUpdateVersion']();
 }
 
 export function GetVaultStatus() {

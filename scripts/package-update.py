@@ -106,6 +106,7 @@ def build(options, scratch):
         raise ValueError("Unexpected Xdelta Windows x86-64 archive hash")
     encoder = scratch / "xdelta3.exe"
     decoder = payload / "xdelta3decode.exe"
+    shutil.copyfile(ROOT / "third-party/xdelta/LICENSE", payload / "XDELTA-LICENSE.txt")
     with zipfile.ZipFile(options.xdelta_archive) as archive:
         for destination in (encoder, decoder):
             name, = (n for n in archive.namelist() if PurePosixPath(n).name == destination.name)
@@ -142,10 +143,12 @@ def build(options, scratch):
 
     env = {**os.environ, "XDELTA": "", "GOOS": "windows", "GOARCH": "amd64"}
     bases = {}
+    backend_changed = False
     exe_sizes = {target.stat().st_size}
     old = scratch / "base.exe"
     for path in options.base:
         manifest, base_name = read_release(path, old)
+        backend_changed |= manifest["backend_sha256"] != backend_hash
         base_hash = manifest["launcher_sha256"]
         if base_hash == release["launcher_sha256"] or base_hash in bases:
             raise ValueError(f"Base is the target or appears twice: {path.name}")
@@ -155,7 +158,7 @@ def build(options, scratch):
             raise ValueError(f"Base must be older than the target: {path.name}")
         rename = base_name == LAUNCHER_NAMES[1] and target_name == LAUNCHER_NAMES[0]
         if base_version == target_version and (
-            not options.launcher_label or (not rename and manifest["backend_sha256"] != backend_hash)
+            not (options.launcher_label or options.public_target) or (not rename and manifest["backend_sha256"] != backend_hash)
         ):
             raise ValueError(f"Same-version updates require a launcher label and identical backend, except for the rename: {path.name}")
         if runtime is not None:
@@ -169,10 +172,25 @@ def build(options, scratch):
         exe_sizes.add(old.stat().st_size)
         print(f"{manifest['backend']}: {delta.stat().st_size:,} bytes", flush=True)
 
+    # A launcher-only update must not download another copy of the same JAR.
+    if runtime is not None and not backend_changed:
+        (payload / "server.jar").unlink()
+    public = {}
+    if options.public_target:
+        with zipfile.ZipFile(options.public_target) as archive:
+            meta = json.loads(archive.read("build-manifest.json").decode("utf-8-sig"))
+            if not runtime or any(meta[k] != release[k] for k in ("runtime_sha256", "launcher_sha256", "backend_sha256")):
+                raise ValueError("Public target differs from the complete build")
+            if not re.fullmatch(r"\d+\.\d+\.\d+", meta["release"]):
+                raise ValueError("Invalid public version")
+            version = "v" + meta["release"]
+            for name in ("首次使用.exe", "build-manifest.json"):
+                extract(archive, name, payload / name)
+                public[name] = sha(payload / name)
     (payload / "release.json").write_text(json.dumps({
         "Version": version, "ExeHash": release["launcher_sha256"], "ExeName": target_name,
         "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": jar_size, "Bases": bases,
-        "Runtime": runtime,
+        "Runtime": runtime, "Public": public,
         "ExeSizes": sorted(exe_sizes),
     }), encoding="utf-8")
     sources = [scratch / name for name in ("main_windows.go", "discovery_windows.go")]
@@ -195,7 +213,7 @@ def build(options, scratch):
 2. 将 ListenTogether-Update.exe 解压到任意本机目录并双击。更新程序会通过快捷方式和常见位置寻找旧版。
 3. 确认找到的目录。找到多份或没找到时，按提示选择旧版启动器。更新完成后打开目录中的新版启动器。若原快捷方式指向旧文件名，请为新版建立快捷方式。
 
-如需回退，先退出程序并移走新版启动器，再把备份目录的旧版启动器放回原处；如有 server.jar，把它放回 bin 目录。
+如需回退，先退出程序并移走新版启动器，再把备份目录的旧版启动器放回原处。如有 server.jar，把它放回 bin 目录。如有首次使用.exe 和 build-manifest.json，把它们一起放回启动器目录。
 新装、旧版校验不符、运行组件缺失或有变化时，使用完整包。若要在旧目录解压完整包，先退出程序，{full_install}不要复制试用目录里的个人设置和数据。
 请保留随包的 LICENSE、LICENSE-UPSTREAM-MIT 和 NOTICE-INTEGRATED.md。既有版本及其第三方组件的许可继续有效。
 本更新程序包含 Xdelta 3.2.2 解码器，许可证见 XDELTA-LICENSE.txt。
@@ -218,6 +236,14 @@ def build(options, scratch):
     finally:
         pending.unlink(missing_ok=True)
     print(f"{options.output} ({options.output.stat().st_size:,} bytes)")
+    if options.signing_key:
+        dest = options.output.parent.resolve()
+        shutil.copyfile(updater, dest / updater.name)
+        body = json.dumps(dict(Version=meta["release"], SHA256=sha(updater), Size=updater.stat().st_size,
+                               Bases=list(bases)), separators=(",", ":")).encode()
+        subprocess.run([options.go, "run", "../scripts/sign-update/main_windows.go", "-key",
+                        options.signing_key.resolve(), "-out", dest / "listentogether-update.json"],
+                       cwd=ROOT / "launcher", input=body, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
 
 if __name__ == "__main__":
@@ -229,7 +255,11 @@ if __name__ == "__main__":
     parser.add_argument("--go", default="go")
     parser.add_argument("--launcher-label", help="Display label for a launcher-only revision of the same backend")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--public-target", type=Path, help="Matching public ZIP with first-run helper and manifest")
+    parser.add_argument("--signing-key", type=Path, help="Local DPAPI signing key. Also prepare signed online update assets")
     options = parser.parse_args()
+    if options.signing_key and not options.public_target:
+        parser.error("--signing-key requires --public-target")
     # Keep the compiler and decoder staging files private and disposable.
     with tempfile.TemporaryDirectory(prefix="listentogether-update-") as folder:
         build(options, Path(folder))

@@ -45,6 +45,14 @@ func Decode(data []byte) (*AppConfig, error) {
 	if json.Unmarshal(data, &cfg) != nil || cfg == nil {
 		return nil, errors.New("配置文件损坏，请从 launcher_config.json.bak 恢复")
 	}
+	// Only migrate the old shipped placeholders. Leave blank and custom
+	// room labels alone, including when just one of the two fields was edited.
+	for _, label := range []*string{&cfg.AuthorName, &cfg.BackWords} {
+		switch strings.ToLower(strings.TrimSpace(*label)) {
+		case "thornex", "pluviiter":
+			*label = "Vzhs"
+		}
+	}
 	var warning error
 	for i, field := range cfg.secrets() {
 		stored := *field

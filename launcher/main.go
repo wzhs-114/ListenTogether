@@ -69,6 +69,7 @@ func runLauncherWindow() error {
 
 	// Create application with options
 	opts := &options.App{
+		Windows:   &winoptions.Options{Messages: crashMessages("启动器", rtssRunning())},
 		Title:     "ListenTogether · 一起听",
 		Width:     1280,
 		MinWidth:  960,
@@ -104,11 +105,21 @@ func runLauncherWindow() error {
 	if biliLoginQA {
 		opts.Title += " · 本机验收"
 		opts.SingleInstanceLock.UniqueId = "a129317f-9921-4740-8f5d-b7a7f4ab0578"
-		opts.Windows = &winoptions.Options{WebviewUserDataPath: filepath.Join(config.GetBaseDir(), "qa-launcher-profile")}
+		opts.Windows.WebviewUserDataPath = filepath.Join(config.GetBaseDir(), "qa-launcher-profile")
 	}
 	err := wails.Run(opts)
 	if err != nil {
 		return fmt.Errorf("启动器窗口启动失败：%w", err)
 	}
 	return nil
+}
+
+// Wails displays this only when its WebView2 browser process exits unexpectedly.
+func crashMessages(window string, rtss bool) *winoptions.Messages {
+	m := winoptions.DefaultMessages()
+	m.WebView2ProcessCrash = "WebView2 意外退出，请重新打开" + window + "。"
+	if rtss {
+		m.WebView2ProcessCrash += "\n\n启动时检测到 RTSS，可能存在兼容问题。若反复黑屏，可在 RTSS 中添加 msedgewebview2.exe，将该项的 Application detection level 设为 None 后重开一起听。保留 Global 和游戏设置。此项也会影响其他 WebView2 应用。"
+	}
+	return m
 }

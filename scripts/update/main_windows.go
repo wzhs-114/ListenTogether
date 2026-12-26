@@ -14,8 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -38,6 +40,7 @@ type release struct {
 	JarOffset, JarSize                 int64
 	Bases                              map[string]string // old EXE SHA-256 -> version
 	ExeSizes                           []int64
+	Public                             map[string]string
 	Runtime                            map[string]string // split release: unchanged files under bin, excluding server.jar
 }
 
@@ -54,6 +57,12 @@ func otherLauncherName(name string) string {
 
 func main() {
 	quiet := len(os.Args) == 2 && os.Args[1] == "--quiet"
+	if len(os.Args) > 1 && os.Args[1] == "--after-exit" {
+		if len(os.Args) != 3 || !waitForLauncher(os.Args[2]) {
+			os.Exit(1)
+		}
+		quiet = true
+	}
 	message, err := run(quiet)
 	if err != nil {
 		if quiet {
@@ -70,6 +79,23 @@ func main() {
 			dialog(message, windows.MB_OK|windows.MB_ICONINFORMATION)
 		}
 	}
+}
+
+func waitForLauncher(value string) bool {
+	pid, err := strconv.ParseUint(value, 10, 32)
+	if err != nil || pid == 0 {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return true
+	} // already exited
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	state, err := windows.WaitForSingleObject(h, 30000)
+	return err == nil && state == windows.WAIT_OBJECT_0
 }
 
 func run(quiet bool) (string, error) {
@@ -220,6 +246,35 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		changes = append([]change{{jar, stagedJar, "server.jar", oldJarHash}}, changes...)
 	}
 
+	if len(manifest.Public) > 0 {
+		// Public installs must keep the pinned first-run verifier and its
+		// manifest together. An offline full install has no such helper.
+		_, err := os.Lstat(filepath.Join(root, "首次使用.exe"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if err == nil {
+			for _, name := range []string{"首次使用.exe", "build-manifest.json"} {
+				target := filepath.Join(root, name)
+				before, err := fileHash(target)
+				if err != nil {
+					return "", err
+				}
+				data, err := payload.ReadFile("payload/" + name)
+				if err != nil {
+					return "", err
+				}
+				next := filepath.Join(stage, name)
+				if err = os.WriteFile(next, data, 0600); err != nil {
+					return "", err
+				}
+				if err = verifyHash(next, manifest.Public[name]); err != nil {
+					return "", err
+				}
+				changes = append([]change{{target, next, name, before}}, changes...)
+			}
+		}
+	}
 	backup, err := os.MkdirTemp(root, "ListenTogether-backup-")
 	if err != nil {
 		return "", err
@@ -241,14 +296,14 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		}
 	}
 	for i, file := range changes {
-		apply := func() error { return os.Rename(file.staged, file.target) }
+		apply := func() error { return replaceFile(file.staged, file.target) }
 		if file.target == exe && exe != destination {
 			apply = func() error { return replaceRenamedLauncher(exe, file.staged, destination, backup) }
 		}
 		if err := apply(); err != nil {
 			for j := i - 1; j >= 0; j-- {
 				previous := changes[j]
-				if rollbackErr := os.Rename(filepath.Join(backup, previous.backup), previous.target); rollbackErr != nil {
+				if rollbackErr := replaceFile(filepath.Join(backup, previous.backup), previous.target); rollbackErr != nil {
 					return "", fmt.Errorf("更新失败且自动回退未完成。请从备份目录恢复：%s\n%w", backup, rollbackErr)
 				}
 			}
@@ -258,15 +313,27 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	return fmt.Sprintf("已更新到 %s，可以打开目录中的新版启动器。\n旧版备份：%s", manifest.Version, backup), nil
 }
 
+// Windows file scanners and hash readers can briefly block replacement.
+// Retry only the atomic rename, never the whole install or the download.
+func replaceFile(source, target string) error {
+	for attempt := 0; ; attempt++ {
+		err := os.Rename(source, target)
+		if attempt == 8 || !(errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)) {
+			return err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 func replaceRenamedLauncher(old, staged, destination, backup string) error {
 	retired := staged + ".previous"
-	if err := os.Rename(old, retired); err != nil {
+	if err := replaceFile(old, retired); err != nil {
 		return err
 	}
 	// MoveFile refuses to overwrite a new-name executable added during the update.
 	err := windows.MoveFile(windows.StringToUTF16Ptr(staged), windows.StringToUTF16Ptr(destination))
 	if err != nil {
-		if rollbackErr := os.Rename(retired, old); rollbackErr != nil {
+		if rollbackErr := replaceFile(retired, old); rollbackErr != nil {
 			return fmt.Errorf("启动器回退未完成，请从备份目录恢复：%s：%w", backup, errors.Join(err, rollbackErr))
 		}
 	}
@@ -278,6 +345,9 @@ func stageBackend(manifest release, targetExe, stagedJar string) error {
 		return copyRange(targetExe, stagedJar, manifest.JarOffset, manifest.JarSize)
 	}
 	data, err := payload.ReadFile("payload/server.jar")
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("原版后台与更新包不匹配，请使用完整包")
+	}
 	if err != nil {
 		return err
 	}

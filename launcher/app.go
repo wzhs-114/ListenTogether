@@ -12,6 +12,7 @@ import (
 	"launcher/pkg/profile"
 	"launcher/pkg/secretbox"
 	"launcher/pkg/tunnel"
+	"launcher/pkg/updates"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,7 @@ type App struct {
 	personalUpgradeErr  error
 	manager             *process.ServiceManager
 	remote              *tunnel.Controller
+	updater             *updates.Manager
 	lifecycleMu         sync.Mutex
 	lifecyclePath       string
 	assetsReady         chan struct{}
@@ -102,6 +104,7 @@ func newLauncherShell() *App {
 		a.recordLifecycle(message)
 		a.logToTerminal(message)
 	})
+	a.updater = releaseUpdater()
 	a.newWindowHost = func() (playerWindowHost, error) {
 		exe, err := os.Executable()
 		if err != nil {
@@ -534,6 +537,11 @@ func (a *App) beforeClose(context.Context) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.stopLocked("主启动器关闭")
+	if a.updater != nil {
+		if err := a.updater.Finish(true); err != nil {
+			a.recordLifecycle("未能启动更新程序，已保留当前版本")
+		}
+	}
 	return false
 }
 

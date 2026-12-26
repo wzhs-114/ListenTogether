@@ -2,6 +2,8 @@
 
 This project (ListenTogether) bundles or interacts with the following third-party software:
 
+The three public Cloudflare CA certificates in `pkg/tunnel/cloudflare_roots.pem` are from the bundled [cloudflared 2026.10.7](https://github.com/cloudflare/cloudflared/blob/2026.10.7/tlsconfig/cloudflare_ca.go) (Cloudflare, Inc., Apache-2.0, distributed in `bin/licenses/cloudflared/LICENSE`). They are used only to verify the two tunnel edge probes.
+
 ## 1. NeteaseCloudMusicApi (api-enhanced)
 - **Source**: [https://github.com/Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi)
 - **License**: MIT License

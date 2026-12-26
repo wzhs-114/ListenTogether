@@ -12,3 +12,4 @@ func portBindErrors(err error) (inUse, denied bool) {
 }
 
 func inspectPort(uint16) (portSnapshot, error) { return portSnapshot{}, errNoTCPTable }
+func rtssRunning() bool                        { return false }

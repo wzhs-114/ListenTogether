@@ -9,11 +9,12 @@
   "frontend:dev:serverUrl": "http://localhost:5173",
   "info": {
     "productName": "ListenTogether",
+    "companyName": "Vzhs",
+    "copyright": "ListenTogether additions © Vzhs",
     "productVersion": "1.3.9",
     "comments": "ListenTogether · 一起听"
   },
   "author": {
-    "name": "ThorNex",
-    "email": "thor@example.com"
+    "name": "Vzhs"
   }
 }

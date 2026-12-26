@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory = $true)] [string] $RuntimeDirectory
+    [Parameter(Mandatory = $true)] [string] $RuntimeDirectory,
+    [string] $ReleaseVersion, [string] $UpdatePublicKey
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -29,7 +30,12 @@ $priorFlags = $env:GOFLAGS
 Push-Location $launcherRoot
 try {
     Enable-ListenTogetherWebviewBuild
-    wails build -trimpath -platform windows/amd64 -tags split_runtime
+    $flags=@()
+    if ($ReleaseVersion -or $UpdatePublicKey) {
+        if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+$' -or $UpdatePublicKey -notmatch '^[0-9a-f]{64}$') { throw '请提供公开版本号和 64 位十六进制更新公钥' }
+        $flags=@('-ldflags',"-X main.releaseVersion=$ReleaseVersion -X main.updatePublicKey=$UpdatePublicKey")
+    }
+    wails build -trimpath -platform windows/amd64 -tags split_runtime @flags
     if ($LASTEXITCODE -ne 0) { throw '启动器构建失败' }
     go test -tags split_runtime ./...
     if ($LASTEXITCODE -ne 0) { throw '测试失败' }
