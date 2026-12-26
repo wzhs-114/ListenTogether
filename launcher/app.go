@@ -207,6 +207,12 @@ func (a *App) startup(ctx context.Context) {
 			a.logToTerminal("[ERROR] " + configErr.Error())
 			return
 		}
+		// Only the primary launcher reaches this point, after asset preparation.
+		if a.assetErr == nil && !profile.Isolated() {
+			if exe, err := os.Executable(); err == nil {
+				_ = profile.RememberLauncher(exe)
+			}
+		}
 		if autoStart {
 			if err := a.StartServices(); err != nil {
 				a.logToTerminal("[ERROR] " + err.Error())

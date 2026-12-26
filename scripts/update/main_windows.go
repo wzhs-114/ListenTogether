@@ -27,6 +27,7 @@ import (
 var payload embed.FS
 
 var errChooseAnother = errors.New("choose another installation")
+var errRunning = errors.New("一起听还在运行，请退出启动器和播放窗口后再更新")
 
 const (
 	dialogYes          = 6 // IDYES
@@ -41,6 +42,7 @@ type release struct {
 	Bases                              map[string]string // old EXE SHA-256 -> version
 	ExeSizes                           []int64
 	Public                             map[string]string
+	SplitManifest                      string
 	Runtime                            map[string]string // split release: unchanged files under bin, excluding server.jar
 }
 
@@ -155,7 +157,7 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("无法读取所选目录的启动器：%w", err)
 	}
-	oldVersion, supported := manifest.Bases[oldHash]
+	_, supported := manifest.Bases[oldHash]
 	replaceExe := oldHash != manifest.ExeHash || exe != destination
 	if oldHash != manifest.ExeHash && !supported {
 		return "", errors.New("当前启动器与更新包支持的旧版不匹配，请使用完整包")
@@ -174,15 +176,25 @@ func update(root string, manifest release, quiet bool) (string, error) {
 	}
 	replaceJar := oldJarHash != "" && oldJarHash != manifest.JarHash
 	if !replaceExe && !replaceJar {
+		if !quiet {
+			showPanel(panel{title: "已经是这个版本了", line: "无需重复更新，可以直接打开一起听。", primary: "完成"}, nil)
+			return "", nil
+		}
 		return "已经是 " + manifest.Version + "。", nil
 	}
-	if !replaceExe {
-		oldVersion = "当前启动器"
-	}
 	if !quiet {
-		message := fmt.Sprintf("从 %s 更新到 %s？请先退出一起听。\n\n目录：%s\n\n选“否”可以改选位置。",
-			oldVersion, manifest.Version, root)
-		switch dialog(message, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION) {
+		if err := requireStopped(root); errors.Is(err, errRunning) {
+			if selected, err := guideInstall(root, manifest); err != nil || selected == "" {
+				return "", err
+			}
+		} else if err != nil {
+			return "", err
+		}
+		title := "准备更新一起听"
+		if strings.HasPrefix(manifest.Version, "v") {
+			title = "更新到 " + manifest.Version
+		}
+		switch showPanel(panel{title: title, line: "更新前会自动备份旧版，保留你的设置和房间数据。", detail: root, primary: "开始更新", secondary: "更换位置"}, nil) {
 		case dialogYes:
 		case dialogNo:
 			return "", errChooseAnother
@@ -246,33 +258,42 @@ func update(root string, manifest release, quiet bool) (string, error) {
 		changes = append([]change{{jar, stagedJar, "server.jar", oldJarHash}}, changes...)
 	}
 
-	if len(manifest.Public) > 0 {
-		// Public installs must keep the pinned first-run verifier and its
-		// manifest together. An offline full install has no such helper.
-		_, err := os.Lstat(filepath.Join(root, "首次使用.exe"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", err
+	// Public copies need a matching first-run verifier. A full offline copy
+	// retains its own manifest layout and must never acquire that helper.
+	stageMetadata := func(name, source, hash string) error {
+		target := filepath.Join(root, name)
+		before, err := fileHash(target)
+		if err != nil {
+			return err
 		}
-		if err == nil {
-			for _, name := range []string{"首次使用.exe", "build-manifest.json"} {
-				target := filepath.Join(root, name)
-				before, err := fileHash(target)
-				if err != nil {
-					return "", err
-				}
-				data, err := payload.ReadFile("payload/" + name)
-				if err != nil {
-					return "", err
-				}
-				next := filepath.Join(stage, name)
-				if err = os.WriteFile(next, data, 0600); err != nil {
-					return "", err
-				}
-				if err = verifyHash(next, manifest.Public[name]); err != nil {
-					return "", err
-				}
-				changes = append([]change{{target, next, name, before}}, changes...)
+		data, err := payload.ReadFile("payload/" + source)
+		if err != nil {
+			return err
+		}
+		next := filepath.Join(stage, name)
+		if err = os.WriteFile(next, data, 0600); err != nil {
+			return err
+		}
+		if err = verifyHash(next, hash); err != nil {
+			return err
+		}
+		changes = append([]change{{target, next, name, before}}, changes...)
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(root, "首次使用.exe")); err == nil {
+		if len(manifest.Public) == 0 {
+			return "", errors.New("此更新包未包含首次使用工具，请下载适用于公开版的更新包")
+		}
+		for _, name := range []string{"首次使用.exe", "build-manifest.json"} {
+			if err := stageMetadata(name, name, manifest.Public[name]); err != nil {
+				return "", err
 			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	} else if manifest.SplitManifest != "" {
+		if err := stageMetadata("build-manifest.json", "split-manifest.json", manifest.SplitManifest); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
 		}
 	}
 	backup, err := os.MkdirTemp(root, "ListenTogether-backup-")
@@ -309,6 +330,14 @@ func update(root string, manifest release, quiet bool) (string, error) {
 			}
 			return "", fmt.Errorf("更新失败。请退出一起听后重试：%w", err)
 		}
+	}
+	if !quiet {
+		if showPanel(panel{title: "更新完成", line: "旧版已备份。像往常一样打开一起听，就能使用新版了。", primary: "完成", secondary: "查看备份"}, nil) == dialogNo {
+			if err := windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), windows.StringToUTF16Ptr(backup), nil, nil, windows.SW_SHOWNORMAL); err != nil {
+				dialog("旧版备份已保存到\n"+backup, windows.MB_OK|windows.MB_ICONINFORMATION)
+			}
+		}
+		return "", nil
 	}
 	return fmt.Sprintf("已更新到 %s，可以打开目录中的新版启动器。\n旧版备份：%s", manifest.Version, backup), nil
 }
@@ -444,9 +473,11 @@ func requireStopped(root string) error {
 		switch name {
 		case "listentogether.exe", "musicparty.exe", "java.exe", "cloudflared.exe", "netease-api.exe":
 			path, err := processPath(pid)
-			if (isLauncherName(name) && errors.Is(err, windows.ERROR_ACCESS_DENIED)) ||
-				strings.HasPrefix(strings.ToLower(path), strings.ToLower(root)+string(filepath.Separator)) {
-				return errors.New("一起听还在运行，请退出启动器和播放窗口后再更新")
+			if isLauncherName(name) && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				return errors.New("无法确认另一份一起听的位置，请先正常退出它再试")
+			}
+			if strings.HasPrefix(strings.ToLower(path), strings.ToLower(root)+string(filepath.Separator)) {
+				return errRunning
 			}
 		}
 		return nil

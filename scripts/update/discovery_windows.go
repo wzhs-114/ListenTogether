@@ -12,6 +12,8 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"launcher/pkg/profile"
+
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
@@ -29,8 +31,21 @@ type searchRoot struct {
 
 func chooseInstall(beside string, manifest release) (string, error) {
 	// Keeping the updater beside the old executable is also an explicit choice.
-	if match, ok := identifyInstall(beside, manifest); ok {
-		return match.root, nil
+	if here := findInstalls([]string{filepath.Join(beside, manifest.ExeName)}, nil, manifest); len(here) == 1 {
+		return here[0].root, nil
+	}
+
+	// A running copy is a stronger signal than yesterday's path. Verify the
+	// image against this update's bases, including on a renamed/moved folder.
+	hints, err := runningLaunchers()
+	if err == nil {
+		if active := findInstalls(hints, nil, manifest); len(active) == 1 && !active[0].current {
+			return active[0].root, nil
+		}
+	}
+	recent := profile.LastLauncher()
+	if recent != "" {
+		hints = append(hints, recent)
 	}
 
 	desktop, downloads := knownFolder(windows.FOLDERID_Desktop), knownFolder(windows.FOLDERID_Downloads)
@@ -45,15 +60,6 @@ func chooseInstall(beside string, manifest release) (string, error) {
 	}
 	roots = append(roots, driveRoots()...)
 
-	var hints []string
-	_ = visitProcesses(func(pid uint32, name string) error {
-		if isLauncherName(name) {
-			if path, err := processPath(pid); err == nil {
-				hints = append(hints, path)
-			}
-		}
-		return nil
-	})
 	hints = append(hints, shortcutTargets([]searchRoot{
 		{desktop, 0}, {knownFolder(windows.FOLDERID_PublicDesktop), 0},
 		{programs, 2}, {commonPrograms, 2},
@@ -63,9 +69,11 @@ func chooseInstall(beside string, manifest release) (string, error) {
 		return matches[0].root, nil
 	}
 	for _, match := range matches {
-		message := fmt.Sprintf("找到多份 ListenTogether 安装。要选择这份吗？\n\n%s\n%s\n\n选“否”查看下一份或手动选择。",
-			match.version, match.root)
-		switch dialog(message, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION) {
+		title := "要更新这一份一起听吗？"
+		if recent != "" && profile.SamePath(match.root, filepath.Dir(recent)) {
+			title = "这是你上次打开的一起听"
+		}
+		switch showPanel(panel{title: title, line: "找到了多份程序，确认一下平时用的是哪一份。", detail: match.root, primary: "选这一份", secondary: "其他位置"}, nil) {
 		case dialogYes:
 			return match.root, nil
 		case dialogNo:
@@ -74,7 +82,24 @@ func chooseInstall(beside string, manifest release) (string, error) {
 			return "", nil
 		}
 	}
-	return pickInstall(downloads)
+	root, err := guideInstall("", manifest)
+	if err == errChooseAnother {
+		return pickInstall(downloads)
+	}
+	return root, err
+}
+
+func runningLaunchers() ([]string, error) {
+	var paths []string
+	err := visitProcesses(func(pid uint32, name string) error {
+		if isLauncherName(name) {
+			if path, err := processPath(pid); err == nil {
+				paths = append(paths, path)
+			}
+		}
+		return nil
+	})
+	return paths, err
 }
 
 func knownFolder(id *windows.KNOWNFOLDERID) string {
@@ -177,6 +202,13 @@ func findInstalls(hints []string, roots []searchRoot, manifest release) []instal
 		match, ok := identifyInstall(canonical, manifest)
 		if !ok {
 			return
+		}
+		// A loose copy of the EXE in Downloads is not a split installation.
+		if manifest.Runtime != nil {
+			jar := filepath.Join(canonical, "bin", "server.jar")
+			if st, err := os.Lstat(jar); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+				return
+			}
 		}
 		if match.current {
 			current = append(current, match)

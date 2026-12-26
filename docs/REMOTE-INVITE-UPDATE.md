@@ -34,6 +34,17 @@ go test -count=1 -tags split_runtime -v -run 'TestSystemInviteRoute|TestBundledS
 
 构建启动器前端后，从仓库根目录运行 `node scripts/qa-launcher-network.cjs`。脚本使用项目的 Playwright 与本机无头 Chrome。截图中的时延和更新状态为模拟值。
 
+## 手动更新与找回目录（2026-12-26，webui.34 启动器第二版）
+
+用户只需解压更新包并双击 ListenTogether-Update.exe。找不到时，保持提示窗口打开，像平时一样打开旧版。更新器识别后会提示正常退出，等启动器、播放窗口和配套服务关好，再让用户点「开始更新」。用户始终可以取消或手动选择。只有点「开始更新」才会写入程序文件。自动更新仍按当前程序所在目录静默执行。
+
+- 新启动器在配置与运行组件准备成功后，将本次路径写入当前 Windows 用户的 `profile/last-launcher.txt`。沿用项目的用户目录，独立于口令仓初始化标记。隔离验收版、播放子窗口不写。没有常驻服务。
+- 手动更新器检查同目录和运行中的旧版，结合上次位置、快捷方式与常用目录查找。多份时优先提示上次使用的副本。路径只供定位，保留磁盘类型、备份目录过滤和版本校验。同名、内容不符、缺少配套后台时都不会自动选中。
+- 查找不到时使用 Windows 的进程快照与 [QueryFullProcessImageNameW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)，每 550 毫秒检查一次，文件校验放在工作线程。识别后固定目录，不强制结束任何进程。等待期间不重复扫描磁盘。
+- 用 [Win32 对话框](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-dialogboxindirectparamw) 和原生按钮绘制海岸界面。按本机 07:00 和 19:00 切换，原生文件选择和异常详情继续使用系统窗口。运行时不依赖 WebView2。品牌图变化后在仓库根目录运行 `node scripts/generate-update-art.cjs` 重新生成两张离线背景。
+- 隔离桌面验证了 v1.0.0 在多层中文目录、无快捷方式、无历史记录的情况下，打开旧版约 1 至 2 秒后识别，正常关闭后确认，验证主程序和后台，重新打开新版记住目录。另测多副本、手选、取消、失效路径、同大小错误文件和备份跳过。首次测试误把同名隐藏窗口当作主窗口，按完整标题重测通过。连续抓图时过早采集会得到空白，改为等待控件内容就绪后检查晨光与夜色各四个状态。未测多屏混合缩放。
+- 更新包沿用公开版和完整离线版各自的清单。公开版的首次使用工具和对应清单一起更新。打包自动跑 `scripts/update/discovery_windows_test.go`。本轮试用包不启用线上检查，保留旧包和回退备份。
+
 ## 退出时更新
 
 - v1.0.0 仍需一次手动升级。试用包未注入正式公钥，不联网检查更新。只有带公开版本和公钥的正式构建才显示软件更新。默认自动下载，可改为仅提醒或手动，也可取消当次安装。

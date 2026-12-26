@@ -176,6 +176,11 @@ def build(options, scratch):
     if runtime is not None and not backend_changed:
         (payload / "server.jar").unlink()
     public = {}
+    split_manifest = None
+    if runtime is not None:
+        with zipfile.ZipFile(options.target) as archive:
+            extract(archive, "build-manifest.json", payload / "split-manifest.json")
+        split_manifest = sha(payload / "split-manifest.json")
     if options.public_target:
         with zipfile.ZipFile(options.public_target) as archive:
             meta = json.loads(archive.read("build-manifest.json").decode("utf-8-sig"))
@@ -190,12 +195,17 @@ def build(options, scratch):
     (payload / "release.json").write_text(json.dumps({
         "Version": version, "ExeHash": release["launcher_sha256"], "ExeName": target_name,
         "JarHash": backend_hash, "JarOffset": jar_offset, "JarSize": jar_size, "Bases": bases,
-        "Runtime": runtime, "Public": public,
+        "Runtime": runtime, "Public": public, "SplitManifest": split_manifest,
         "ExeSizes": sorted(exe_sizes),
     }), encoding="utf-8")
-    sources = [scratch / name for name in ("main_windows.go", "discovery_windows.go")]
+    shutil.copytree(ROOT / "scripts/update/art", scratch / "art")
+    sources = [scratch / name for name in ("main_windows.go", "discovery_windows.go", "guide_windows.go", "panel_windows.go")]
     for source in sources:
         shutil.copyfile(ROOT / "scripts/update" / source.name, source)
+    tests = scratch / "discovery_windows_test.go"
+    shutil.copyfile(ROOT / "scripts/update" / tests.name, tests)
+    subprocess.run([options.go, "test", "-count=1", *sources, tests],
+                   cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
     updater = scratch / "ListenTogether-Update.exe"
     subprocess.run([options.go, "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", updater, *sources],
                    cwd=ROOT / "launcher", env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
@@ -209,11 +219,11 @@ def build(options, scratch):
     readme = f"""ListenTogether 离线更新包 · {version}
 
 支持的旧版：{versions}（按原发行文件校验）。
-1. 退出旧版启动器与播放窗口。
-2. 将 ListenTogether-Update.exe 解压到任意本机目录并双击。更新程序会通过快捷方式和常见位置寻找旧版。
-3. 确认找到的目录。找到多份或没找到时，按提示选择旧版启动器。更新完成后打开目录中的新版启动器。若原快捷方式指向旧文件名，请为新版建立快捷方式。
+1. 将 ListenTogether-Update.exe 解压到任意本机目录并双击。它会自动查找一起听。
+2. 找不到时，请保持提示窗口打开，像平时一样打开旧版。看到“已找到”后，正常退出一起听，更新程序会自动继续。
+3. 点“开始更新”。更新完成后照常打开一起听即可。若原快捷方式指向旧文件名，请为新版建立快捷方式。
 
-如需回退，先退出程序并移走新版启动器，再把备份目录的旧版启动器放回原处。如有 server.jar，把它放回 bin 目录。如有首次使用.exe 和 build-manifest.json，把它们一起放回启动器目录。
+如需回退，先退出程序并移走新版启动器，再把备份目录的旧版启动器放回原处。如有 server.jar，把它放回 bin 目录。备份里的 build-manifest.json 和首次使用.exe 也要放回启动器目录。
 新装、旧版校验不符、运行组件缺失或有变化时，使用完整包。若要在旧目录解压完整包，先退出程序，{full_install}不要复制试用目录里的个人设置和数据。
 请保留随包的 LICENSE、LICENSE-UPSTREAM-MIT 和 NOTICE-INTEGRATED.md。既有版本及其第三方组件的许可继续有效。
 本更新程序包含 Xdelta 3.2.2 解码器，许可证见 XDELTA-LICENSE.txt。
