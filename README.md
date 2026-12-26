@@ -132,7 +132,7 @@ flowchart TD
 ---
 
 ## 从源码构建与打包
-准备 Java 21 JDK、Node.js、Go 1.24 和 Wails CLI v2.12.0。配置 `JAVA_HOME`，把已准备好的运行组件放在 `launcher/bin/`。在仓库根目录执行以下命令即可构建本机完整包。公开版打包步骤见[发行说明](README-INTEGRATED.md#公开发行)。
+准备 Java 21 JDK、Node.js、Go 1.24 和 Wails CLI v2.12.0。配置 `JAVA_HOME`，把已准备好的运行组件放在 `launcher/bin/`。在仓库根目录执行以下命令即可构建本机完整包。公开版请参阅[打包步骤](README-INTEGRATED.md#公开发行)和[版本约定](docs/REMOTE-INVITE-UPDATE.md#公开版本约定)。
 
 ```powershell
 .\scripts\build-webui.ps1
